@@ -254,6 +254,8 @@ const PinnedRow = memo(function PinnedRow({
     return items;
   };
 
+  const twoLine = settings.rowLayout === "two-line";
+
   return (
     <ContextMenuArea
       onContextMenu={(x, y) => onOpenContextMenu(label, x, y, buildMenuItems())}
@@ -273,7 +275,7 @@ const PinnedRow = memo(function PinnedRow({
           borderRadius: 7,
           marginBottom: g.rowGap,
           flexDirection: "row",
-          alignItems: "center",
+          alignItems: twoLine ? "flex-start" : "center",
           gap: 7,
           borderWidth: active && sel.borderColor !== "transparent" ? 1 : 0,
           borderColor: active ? sel.borderColor : "transparent",
@@ -307,27 +309,63 @@ const PinnedRow = memo(function PinnedRow({
             <Icon name="FolderGit2" size={14} color={p.muted} />
           </View>
         )}
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text
-            numberOfLines={1}
-            style={{
-              color: p.foreground,
-              fontSize: g.titleFontSize,
-              lineHeight: g.titleLine,
-              fontWeight: active && settings.boldActiveTitle ? "600" : "400",
-              opacity: hovered || active ? 1 : 0.82,
-            }}
-          >
-            {label}
-          </Text>
-        </View>
-        {ws.projectName ? (
-          <Text numberOfLines={1} style={{ maxWidth: 84, color: p.muted, fontSize: 11, opacity: 0.78 }}>
-            {ws.projectName}
-          </Text>
-        ) : null}
-        <Icon name="Pin" size={11} color={p.muted} />
-        <StatusMark bucket={bucket} p={p} />
+        {twoLine ? (
+          <View style={{ flex: 1, minWidth: 0, gap: g.lineGap }}>
+            <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0 }}>
+              <Text
+                numberOfLines={1}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  color: p.foreground,
+                  fontSize: g.titleFontSize,
+                  lineHeight: g.titleLine,
+                  fontWeight: active && settings.boldActiveTitle ? "600" : "400",
+                  opacity: hovered || active ? 1 : 0.82,
+                }}
+              >
+                {label}
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: g.titleLine }}>
+              <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, overflow: "hidden" }}>
+                {ws.projectName ? (
+                  <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: p.muted, fontSize: 11, opacity: 0.78 }}>
+                    {ws.projectName}
+                  </Text>
+                ) : null}
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                <Icon name="Pin" size={11} color={p.muted} />
+                <StatusMark bucket={bucket} p={p} />
+              </View>
+            </View>
+          </View>
+        ) : (
+          <>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: p.foreground,
+                  fontSize: g.titleFontSize,
+                  lineHeight: g.titleLine,
+                  fontWeight: active && settings.boldActiveTitle ? "600" : "400",
+                  opacity: hovered || active ? 1 : 0.82,
+                }}
+              >
+                {label}
+              </Text>
+            </View>
+            {ws.projectName ? (
+              <Text numberOfLines={1} style={{ maxWidth: 84, color: p.muted, fontSize: 11, opacity: 0.78 }}>
+                {ws.projectName}
+              </Text>
+            ) : null}
+            <Icon name="Pin" size={11} color={p.muted} />
+            <StatusMark bucket={bucket} p={p} />
+          </>
+        )}
       </Pressable>
     </ContextMenuArea>
   );

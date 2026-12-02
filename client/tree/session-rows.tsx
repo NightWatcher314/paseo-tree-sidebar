@@ -249,6 +249,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   const badge = worktreeBadge(worktree);
   const showBadge = !lane?.joinAbove;
   const badgeMode = settings.worktreeBadgeMode;
+  const twoLine = settings.rowLayout === "two-line";
   const showFullBadge = badgeMode === "full" && showBadge;
   const showIconBadge = badgeMode === "icon" || (badgeMode === "full" && !showBadge);
   // Our badge says it better; Paseo's own branch is the fallback when there is no answer.
@@ -376,49 +377,109 @@ export const WorkspaceRow = memo(function WorkspaceRow({
                 <Glyph name="FolderGit2" ctx={ctx} />
               )}
           <View style={{ flex: 1, minWidth: 0, gap: g.lineGap }}>
-            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
-              <Text
-                numberOfLines={1}
-                style={{
-                  ...titleStyle(ctx, hovered || active, active),
-                  // An empty workspace is a place, not a session: it reads quieter than the rows around it.
-                  ...(rootAgent || hovered || active ? null : { color: p.muted, fontStyle: "italic" as const }),
-                }}
-              >
-                {label}
-              </Text>
-              <PinnedProjectChip node={node} depth={depth} ctx={ctx} />
-              {!(hovered && !archive.confirming && !rename.editing) ? <PinMark global={rowPinned} level={ctx.isLevelPinned(node.key)} ctx={ctx} /> : null}
-              {worktree && badge && showIconBadge ? <WorktreeMark info={worktree} spec={badge} p={p} /> : null}
-              <TerminalChips workspaceKey={node.key} ctx={ctx} />
-              {ws.additions !== null && ws.deletions !== null ? (
-                <Text style={{ fontSize: 11, lineHeight: g.titleLine, fontVariant: ["tabular-nums"] }}>
-                  <Text style={{ color: p.success }}>+{ws.additions}</Text>
-                  <Text style={{ color: p.danger }}> -{ws.deletions}</Text>
-                </Text>
-              ) : null}
-              {hovered && !archive.confirming && !rename.editing ? (
-                <View style={{ flexDirection: "row", gap: 2 }}>
-                  <HoverActions items={buildMenuItems()} unpin={rowPinned ? togglePin : undefined} ctx={ctx} />
-                  {bucket === "needs_input" ? <StatusMark bucket={bucket} p={p} /> : null}
+            {twoLine ? (
+              <>
+                <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      ...titleStyle(ctx, hovered || active, active),
+                      // An empty workspace is a place, not a session: it reads quieter than the rows around it.
+                      ...(rootAgent || hovered || active ? null : { color: p.muted, fontStyle: "italic" as const }),
+                    }}
+                  >
+                    {label}
+                  </Text>
                 </View>
-              ) : (
-                <StatusMark bucket={bucket} p={p} />
-              )}
-              <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />
-            </View>
-            {worktree && badge && showFullBadge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : null}
-            <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
-            {branch ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                <View style={{ flexShrink: 0 }}>
-                  <Icon name="GitBranch" size={12} color={p.muted} />
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: g.titleLine }}>
+                  <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, overflow: "hidden" }}>
+                    <PinnedProjectChip node={node} depth={depth} ctx={ctx} />
+                    {!(hovered && !archive.confirming && !rename.editing) ? <PinMark global={rowPinned} level={ctx.isLevelPinned(node.key)} ctx={ctx} /> : null}
+                    {worktree && badge && showFullBadge ? (
+                      <View style={{ flexShrink: 1, minWidth: 0 }}>
+                        <WorktreeBadge info={worktree} spec={badge} p={p} />
+                      </View>
+                    ) : null}
+                    {worktree && badge && showIconBadge ? <WorktreeMark info={worktree} spec={badge} p={p} /> : null}
+                    {branch ? (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 }}>
+                        <View style={{ flexShrink: 0 }}>
+                          <Icon name="GitBranch" size={12} color={p.muted} />
+                        </View>
+                        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: p.muted, fontSize: 11 }}>
+                          {branch}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <TerminalChips workspaceKey={node.key} ctx={ctx} />
+                    {ws.additions !== null && ws.deletions !== null ? (
+                      <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: 11, lineHeight: g.titleLine, fontVariant: ["tabular-nums"] }}>
+                        <Text style={{ color: p.success }}>+{ws.additions}</Text>
+                        <Text style={{ color: p.danger }}> -{ws.deletions}</Text>
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                    {hovered && !archive.confirming && !rename.editing ? (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                        <HoverActions items={buildMenuItems()} unpin={rowPinned ? togglePin : undefined} ctx={ctx} />
+                        {bucket === "needs_input" ? <StatusMark bucket={bucket} p={p} /> : null}
+                      </View>
+                    ) : (
+                      <StatusMark bucket={bucket} p={p} />
+                    )}
+                    <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />
+                  </View>
                 </View>
-                <Text numberOfLines={1} style={{ flexShrink: 1, color: p.muted, fontSize: 11 }}>
-                  {branch}
-                </Text>
-              </View>
-            ) : null}
+                <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
+              </>
+            ) : (
+              <>
+                <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      ...titleStyle(ctx, hovered || active, active),
+                      // An empty workspace is a place, not a session: it reads quieter than the rows around it.
+                      ...(rootAgent || hovered || active ? null : { color: p.muted, fontStyle: "italic" as const }),
+                    }}
+                  >
+                    {label}
+                  </Text>
+                  <PinnedProjectChip node={node} depth={depth} ctx={ctx} />
+                  {!(hovered && !archive.confirming && !rename.editing) ? <PinMark global={rowPinned} level={ctx.isLevelPinned(node.key)} ctx={ctx} /> : null}
+                  {worktree && badge && showIconBadge ? <WorktreeMark info={worktree} spec={badge} p={p} /> : null}
+                  <TerminalChips workspaceKey={node.key} ctx={ctx} />
+                  {ws.additions !== null && ws.deletions !== null ? (
+                    <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: 11, lineHeight: g.titleLine, fontVariant: ["tabular-nums"] }}>
+                      <Text style={{ color: p.success }}>+{ws.additions}</Text>
+                      <Text style={{ color: p.danger }}> -{ws.deletions}</Text>
+                    </Text>
+                  ) : null}
+                  {hovered && !archive.confirming && !rename.editing ? (
+                    <View style={{ flexDirection: "row", gap: 2 }}>
+                      <HoverActions items={buildMenuItems()} unpin={rowPinned ? togglePin : undefined} ctx={ctx} />
+                      {bucket === "needs_input" ? <StatusMark bucket={bucket} p={p} /> : null}
+                    </View>
+                  ) : (
+                    <StatusMark bucket={bucket} p={p} />
+                  )}
+                  <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />
+                </View>
+                {worktree && badge && showFullBadge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : null}
+                <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
+                {branch ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                    <View style={{ flexShrink: 0 }}>
+                      <Icon name="GitBranch" size={12} color={p.muted} />
+                    </View>
+                    <Text numberOfLines={1} style={{ flexShrink: 1, color: p.muted, fontSize: 11 }}>
+                      {branch}
+                    </Text>
+                  </View>
+                ) : null}
+              </>
+            )}
           </View>
         </>
       )}
@@ -517,6 +578,7 @@ export const AgentRow = memo(function AgentRow({
   const badge = worktreeBadge(worktree);
   const showBadge = !lane?.joinAbove;
   const badgeMode = settings.worktreeBadgeMode;
+  const twoLine = settings.rowLayout === "two-line";
   const showFullBadge = badgeMode === "full" && showBadge;
   const showIconBadge = badgeMode === "icon" || (badgeMode === "full" && !showBadge);
   const modal = target ? (
@@ -629,27 +691,65 @@ export const AgentRow = memo(function AgentRow({
           {badgeMode !== "hidden" && !active && worktree && badge?.tone === "linked" ? <WorktreeBar info={worktree} lane={lane} p={p} /> : null}
           <ProviderMark provider={agent.provider} p={ctx.p} />
           <View style={{ flex: 1, minWidth: 0, gap: g.lineGap }}>
-            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
-              <Text numberOfLines={1} style={titleStyle(ctx, hovered || active, active)}>
-                {agent.label}
-              </Text>
-              <PinnedProjectChip node={node} depth={depth} ctx={ctx} />
-              {worktree && badge && showIconBadge ? <WorktreeMark info={worktree} spec={badge} p={p} /> : null}
-              {!(hovered && !archive.confirming && !rename.editing) ? <PinMark global={pinned} level={ctx.isLevelPinned(node.key)} ctx={ctx} /> : null}
-              {node.foreignProject ? <ForeignProjectChip projectKey={node.foreignProject} ctx={ctx} /> : null}
-              {away && node.ownsWorkspace ? <TerminalChips workspaceKey={away} ctx={ctx} /> : null}
-              {away && node.ownsWorkspace ? <DiffStat workspaceKey={away} ctx={ctx} /> : null}
-              {hovered && !archive.confirming && !rename.editing ? (
-                <View style={{ flexDirection: "row", gap: 2 }}>
-                  <HoverActions items={buildMenuItems()} unpin={pinned ? togglePin : undefined} ctx={ctx} />
+            {twoLine ? (
+              <>
+                <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0 }}>
+                  <Text numberOfLines={1} style={titleStyle(ctx, hovered || active, active)}>
+                    {agent.label}
+                  </Text>
                 </View>
-              ) : (
-                <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
-              )}
-              <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />
-            </View>
-            {worktree && badge && showFullBadge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : null}
-            <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: g.titleLine }}>
+                  <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, overflow: "hidden" }}>
+                    <PinnedProjectChip node={node} depth={depth} ctx={ctx} />
+                    {!(hovered && !archive.confirming && !rename.editing) ? <PinMark global={pinned} level={ctx.isLevelPinned(node.key)} ctx={ctx} /> : null}
+                    {node.foreignProject ? <ForeignProjectChip projectKey={node.foreignProject} ctx={ctx} /> : null}
+                    {worktree && badge && showFullBadge ? (
+                      <View style={{ flexShrink: 1, minWidth: 0 }}>
+                        <WorktreeBadge info={worktree} spec={badge} p={p} />
+                      </View>
+                    ) : null}
+                    {worktree && badge && showIconBadge ? <WorktreeMark info={worktree} spec={badge} p={p} /> : null}
+                    {away && node.ownsWorkspace ? <TerminalChips workspaceKey={away} ctx={ctx} /> : null}
+                    {away && node.ownsWorkspace ? <DiffStat workspaceKey={away} ctx={ctx} /> : null}
+                  </View>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                    {hovered && !archive.confirming && !rename.editing ? (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                        <HoverActions items={buildMenuItems()} unpin={pinned ? togglePin : undefined} ctx={ctx} />
+                      </View>
+                    ) : (
+                      <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
+                    )}
+                    <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />
+                  </View>
+                </View>
+                <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
+              </>
+            ) : (
+              <>
+                <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
+                  <Text numberOfLines={1} style={titleStyle(ctx, hovered || active, active)}>
+                    {agent.label}
+                  </Text>
+                  <PinnedProjectChip node={node} depth={depth} ctx={ctx} />
+                  {worktree && badge && showIconBadge ? <WorktreeMark info={worktree} spec={badge} p={p} /> : null}
+                  {!(hovered && !archive.confirming && !rename.editing) ? <PinMark global={pinned} level={ctx.isLevelPinned(node.key)} ctx={ctx} /> : null}
+                  {node.foreignProject ? <ForeignProjectChip projectKey={node.foreignProject} ctx={ctx} /> : null}
+                  {away && node.ownsWorkspace ? <TerminalChips workspaceKey={away} ctx={ctx} /> : null}
+                  {away && node.ownsWorkspace ? <DiffStat workspaceKey={away} ctx={ctx} /> : null}
+                  {hovered && !archive.confirming && !rename.editing ? (
+                    <View style={{ flexDirection: "row", gap: 2 }}>
+                      <HoverActions items={buildMenuItems()} unpin={pinned ? togglePin : undefined} ctx={ctx} />
+                    </View>
+                  ) : (
+                    <StatusMark bucket={mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below)} p={p} />
+                  )}
+                  <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />
+                </View>
+                {worktree && badge && showFullBadge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : null}
+                <BranchesBelow branches={ctx.branchesBelow(node.key)} open={open} ctx={ctx} />
+              </>
+            )}
           </View>
         </>
       )}
@@ -707,7 +807,7 @@ export function DiffStat({ workspaceKey, ctx }: { workspaceKey: string; ctx: Ctx
   }));
   if (!diff || diff.additions === null || diff.deletions === null) return null;
   return (
-    <Text style={{ fontSize: 11, lineHeight: ctx.g.titleLine, fontVariant: ["tabular-nums"] }}>
+    <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: 11, lineHeight: ctx.g.titleLine, fontVariant: ["tabular-nums"] }}>
       <Text style={{ color: ctx.p.success }}>+{diff.additions}</Text>
       <Text style={{ color: ctx.p.danger }}> -{diff.deletions}</Text>
     </Text>

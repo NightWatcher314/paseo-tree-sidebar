@@ -16,6 +16,7 @@ import {
   SIDEBAR_LIMITS,
   type DensityPreset,
   type OlderSessionsScope,
+  type RowLayout,
   type SelectionStyle,
   type SidebarSortMode,
   type WorktreeBadgeMode,
@@ -127,6 +128,17 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                   { value: "relaxed", label: t("densityRelaxed") },
                 ]}
                 onValueChange={(value) => { void patch("densityPreset", value); }}
+              />
+              <SettingsSelect<RowLayout>
+                label={t("rowLayout")}
+                hint={t("rowLayoutHint")}
+                value={settings.rowLayout}
+                disabled={disabled}
+                options={[
+                  { value: "single", label: t("rowLayoutSingle") },
+                  { value: "two-line", label: t("rowLayoutTwoLine") },
+                ]}
+                onValueChange={(value) => { void patch("rowLayout", value); }}
               />
               <SettingsSelect<WorktreeBadgeMode>
                 label={t("worktreeBadgeMode")}

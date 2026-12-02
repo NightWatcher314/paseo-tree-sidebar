@@ -36,6 +36,7 @@ interface PreviewRow {
   readonly topPin?: boolean;
   readonly chip?: string;
   readonly detail?: string;
+  readonly diff?: { readonly additions: number; readonly deletions: number };
 }
 
 export function LivePreview({ settings, p }: { settings: SidebarSettings; p: Palette }) {
@@ -55,6 +56,7 @@ export function LivePreview({ settings, p }: { settings: SidebarSettings; p: Pal
       label: t("previewParent"),
       provider: "claude",
       status: "running",
+      diff: { additions: 142, deletions: 38 },
       capsule: { busy: 1, total: settings.showRunningItems ? 3 : 2, open: true },
     },
     { key: "active", depth: 1, label: t("previewActive"), provider: "claude", active: true, badge: true, levelPin: true, status: "done" },
@@ -165,9 +167,16 @@ function PreviewRowView({
 }) {
   const sel = selectionColors(p, settings.selectionStyle);
   const active = row.active === true;
+  const twoLine = settings.rowLayout === "two-line" && row.provider !== undefined;
   const showBorder = active && sel.borderColor !== "transparent";
   // Pinned rows sit one step left, as in the tree: no project rail above them.
   const left = guides ? g.slotX(row.depth) : g.slotX(row.depth) - g.indentStep;
+  const diffMark = row.diff ? (
+    <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: 11, lineHeight: g.titleLine, fontVariant: ["tabular-nums"] }}>
+      <Text style={{ color: p.success }}>+{row.diff.additions}</Text>
+      <Text style={{ color: p.danger }}> -{row.diff.deletions}</Text>
+    </Text>
+  ) : null;
   return (
     <View
       style={{
@@ -178,7 +187,7 @@ function PreviewRowView({
         marginBottom: g.rowGap,
         borderRadius: 7,
         flexDirection: "row",
-        alignItems: "center",
+        alignItems: twoLine ? "flex-start" : "center",
         gap: 7,
         borderWidth: showBorder ? 1 : 0,
         borderColor: showBorder ? sel.borderColor : "transparent",
@@ -203,39 +212,91 @@ function PreviewRowView({
           <Icon name={row.icon ?? "Dot"} size={13} color={p.muted} />
         </View>
       )}
-      <Text
-        numberOfLines={1}
-        style={{
-          flexShrink: 1,
-          color: row.muted ? p.muted : p.foreground,
-          fontSize: row.muted ? g.titleFontSize - 1 : g.titleFontSize,
-          lineHeight: g.titleLine,
-          fontWeight: active && settings.boldActiveTitle ? "600" : "400",
-          opacity: active || row.hovered ? 1 : row.muted ? 1 : 0.85,
-        }}
-      >
-        {row.label}
-        {row.detail ? <Text style={{ fontSize: 11 }}> · {row.detail}</Text> : null}
-      </Text>
-      {row.chip ? (
-        <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11 }}>
-          {row.chip}
-        </Text>
-      ) : null}
-      <View style={{ flex: 1 }} />
-      {row.badge ? <WorktreeBadge mode={settings.worktreeBadgeMode} p={p} /> : null}
-      {row.hovered ? (
-        <HoverButtons settings={settings} g={g} p={p} />
+      {twoLine ? (
+        <View style={{ flex: 1, minWidth: 0, gap: g.lineGap }}>
+          <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0 }}>
+            <Text
+              numberOfLines={1}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                color: row.muted ? p.muted : p.foreground,
+                fontSize: row.muted ? g.titleFontSize - 1 : g.titleFontSize,
+                lineHeight: g.titleLine,
+                fontWeight: active && settings.boldActiveTitle ? "600" : "400",
+                opacity: active || row.hovered ? 1 : row.muted ? 1 : 0.85,
+              }}
+            >
+              {row.label}
+              {row.detail ? <Text style={{ fontSize: 11 }}> · {row.detail}</Text> : null}
+            </Text>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: g.titleLine }}>
+            <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, overflow: "hidden" }}>
+              {row.chip ? (
+                <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11 }}>
+                  {row.chip}
+                </Text>
+              ) : null}
+              {row.badge ? <WorktreeBadge mode={settings.worktreeBadgeMode} p={p} /> : null}
+              {diffMark}
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+              {row.hovered ? (
+                <HoverButtons settings={settings} g={g} p={p} />
+              ) : (
+                <>
+                  {row.topPin || row.levelPin ? (
+                    <View style={{ flexDirection: "row", gap: 2, transform: [{ translateY: 1 }] }}>
+                      {row.topPin ? <Icon name="Pin" size={11} color={p.accent} /> : null}
+                      {row.levelPin ? <Icon name="Pin" size={11} color={p.muted} /> : null}
+                    </View>
+                  ) : null}
+                  {row.capsule ? <PreviewCapsule capsule={row.capsule} p={p} /> : null}
+                  {row.status ? <StatusMark bucket={row.status} p={p} /> : null}
+                </>
+              )}
+            </View>
+          </View>
+        </View>
       ) : (
         <>
-          {row.topPin || row.levelPin ? (
-            <View style={{ flexDirection: "row", gap: 2, transform: [{ translateY: 1 }] }}>
-              {row.topPin ? <Icon name="Pin" size={11} color={p.accent} /> : null}
-              {row.levelPin ? <Icon name="Pin" size={11} color={p.muted} /> : null}
-            </View>
+          <Text
+            numberOfLines={1}
+            style={{
+              flexShrink: 1,
+              color: row.muted ? p.muted : p.foreground,
+              fontSize: row.muted ? g.titleFontSize - 1 : g.titleFontSize,
+              lineHeight: g.titleLine,
+              fontWeight: active && settings.boldActiveTitle ? "600" : "400",
+              opacity: active || row.hovered ? 1 : row.muted ? 1 : 0.85,
+            }}
+          >
+            {row.label}
+            {row.detail ? <Text style={{ fontSize: 11 }}> · {row.detail}</Text> : null}
+          </Text>
+          {row.chip ? (
+            <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11 }}>
+              {row.chip}
+            </Text>
           ) : null}
-          {row.capsule ? <PreviewCapsule capsule={row.capsule} p={p} /> : null}
-          {row.status ? <StatusMark bucket={row.status} p={p} /> : null}
+          <View style={{ flex: 1 }} />
+          {row.badge ? <WorktreeBadge mode={settings.worktreeBadgeMode} p={p} /> : null}
+          {diffMark}
+          {row.hovered ? (
+            <HoverButtons settings={settings} g={g} p={p} />
+          ) : (
+            <>
+              {row.topPin || row.levelPin ? (
+                <View style={{ flexDirection: "row", gap: 2, transform: [{ translateY: 1 }] }}>
+                  {row.topPin ? <Icon name="Pin" size={11} color={p.accent} /> : null}
+                  {row.levelPin ? <Icon name="Pin" size={11} color={p.muted} /> : null}
+                </View>
+              ) : null}
+              {row.capsule ? <PreviewCapsule capsule={row.capsule} p={p} /> : null}
+              {row.status ? <StatusMark bucket={row.status} p={p} /> : null}
+            </>
+          )}
         </>
       )}
     </View>

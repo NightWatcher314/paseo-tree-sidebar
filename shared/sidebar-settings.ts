@@ -2,6 +2,7 @@ import { z } from "zod";
 import { defineSettings } from "@getpaseo/plugin";
 
 export type DensityPreset = "compact" | "standard" | "relaxed";
+export type RowLayout = "single" | "two-line";
 export type WorktreeBadgeMode = "full" | "icon" | "hidden";
 export type SelectionStyle = "accent-bar" | "accent-fill" | "neutral";
 export type SidebarSortMode = "last_prompt" | "last_activity" | "manual";
@@ -73,6 +74,7 @@ export const sidebarSettingsSchema = z.object({
   densityPreset: z
     .preprocess((value) => (value === "custom" ? "compact" : value), z.enum(["compact", "standard", "relaxed"]))
     .default("compact"),
+  rowLayout: z.enum(["single", "two-line"]).default("single"),
   worktreeBadgeMode: z.enum(["full", "icon", "hidden"]).default("full"),
   selectionStyle: z.enum(["accent-bar", "accent-fill", "neutral"]).default("accent-bar"),
   boldActiveTitle: z.boolean().default(true),
