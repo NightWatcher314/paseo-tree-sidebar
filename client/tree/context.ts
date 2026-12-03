@@ -55,6 +55,12 @@ export const isProjectsGroup = (group: string) => group === PROJECTS || group.st
 export interface DragTarget {
   readonly group: string;
   readonly key: string;
+  readonly workspaceProject?: string;
+}
+
+export interface WorkspaceOrderScope {
+  readonly projectKey: string;
+  readonly keys: readonly string[];
 }
 
 /** The draggable item a row stands for; null for rows that do not move (a new chat row). */
@@ -108,6 +114,7 @@ export interface Ctx {
   p: Palette;
   g: SidebarGeometry;
   settings: SidebarSettings;
+  toggleWorkspaceGrouping: (() => void) | null;
   activePath: ActivePath;
   compact: boolean;
   workspaceRefs: ReadonlyMap<string, WorkspaceRef>;
@@ -182,6 +189,7 @@ export interface Ctx {
   guard<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void;
   /** The group a project's top rows are ordered in. */
   rootGroup(projectKey: string): string;
+  saveWorkspaceOrder(projectKey: string, keys: readonly string[]): void;
   /** True while at least one row is selected or explicit multi-select mode is active. */
   selectionActive: boolean;
   /** True for the copy of a pinned row (and its nested rows) drawn in the pinned section: it folds

@@ -67,7 +67,7 @@ export function followName(workspace: FollowWorkspace, agent: FollowAgent | null
  * Stamps seen at start are only recorded: a title written before Tree Sidebar was running is
  * left alone, like any name changed since.
  */
-export function createTitleFollower(rename: (agentId: string, name: string) => Promise<void> = renameAgentOnThisHost) {
+export function createTitleFollower(rename: (agentId: string, name: string) => Promise<void> = renameAgentOnThisHost, enabled: () => Promise<boolean> = async () => true) {
   const stamps = new Map<string, string | null>();
   let started: Promise<void> | null = null;
   let release: (() => void) | null = null;
@@ -75,6 +75,7 @@ export function createTitleFollower(rename: (agentId: string, name: string) => P
   let startedAt = 0;
 
   async function follow(paseo: PaseoApi, workspace: FollowWorkspace) {
+    if (!(await enabled())) return;
     const agents: FollowAgent[] = [];
     let cursor: string | null = null;
     // The daemon pages at most 200; a few pages cover every live agent.
@@ -89,7 +90,7 @@ export function createTitleFollower(rename: (agentId: string, name: string) => P
     }
     const agent = carrierAgent(agents, workspace.id);
     const name = followName(workspace, agent);
-    if (agent && name) await rename(agent.id, name);
+    if (agent && name && await enabled()) await rename(agent.id, name);
   }
 
   function seen(paseo: PaseoApi, workspace: FollowWorkspace, initial: boolean) {
@@ -151,8 +152,8 @@ interface SubscriptionLike {
   release(): void;
 }
 
-export function registerTitleFollow(server: PluginServerContext): () => void {
-  const follower = createTitleFollower();
+export function registerTitleFollow(server: PluginServerContext, enabled: () => Promise<boolean>): () => void {
+  const follower = createTitleFollower(renameAgentOnThisHost, enabled);
   // Titles are generated after a turn or for a new workspace; either hook brings the API.
   server.addHook("agent.turn.after", async (_event, { paseo }) => {
     void follower.start(paseo);

@@ -2,6 +2,8 @@ Tree Sidebar is for people who run many coding agents at once in Paseo, such as 
 
 ## Agent tree sidebar
 
+Enable **Group by workspace** in plugin settings, a project header menu, or the Command Center to nest the agent tree under workspace rows. It is off by default. Workspace rows open the workspace and carry its title, diff and pin. Sub-agents keep their parent, with links from their own workspaces. In Manual sort mode, drag workspace rows or use **Move up** and **Move down** in their menus. The workspace order is saved separately from the session order.
+
 Turn it on under Settings, Sidebar, Sidebar view, Tree Sidebar. Lineage comes first: sub-agents show under the agent that started them, at any depth, even when they run in another worktree or another project. Rows show the provider and whether an agent is running, waiting for permission or failed.
 
 - A workspace row stands for the first agent in it; any other top-level agent in the same workspace gets its own row. Rows count the workspace's open terminals and scripts (press one to open it) and show its diff.

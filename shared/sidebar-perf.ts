@@ -20,13 +20,21 @@ export function quantizeActivityMs(ms: number, bucketMs: number = ACTIVITY_BUCKE
   return Math.floor(ms / bucketMs) * bucketMs;
 }
 
+interface WorkCounts {
+  total: number;
+  running: number;
+  failed: number;
+}
+
 export interface AgentStatusEntry {
+  readonly work?: WorkCounts;
   readonly bucket: SidebarBucket;
   readonly activeTurn: boolean;
   readonly pendingPermission?: boolean;
 }
 
 export interface NodeDescendantSummary {
+  readonly workspaceWork?: WorkCounts;
   /** Total number of descendant nodes (workspaces + agents) under this node. */
   readonly totalCount: number;
   /** Number of descendant agents currently in the `"running"` bucket. */
@@ -63,7 +71,9 @@ export function computeDescendantSummaries(
 ): ReadonlyMap<string, NodeDescendantSummary> {
   const summaries = new Map<string, NodeDescendantSummary>();
 
-  const visit = (node: TreeNode): NodeDescendantSummary => {
+  const visit = (node: TreeNode, inheritedWork?: WorkCounts): NodeDescendantSummary => {
+    const group = node.kind === "workspace" && node.groupAgents !== undefined;
+    const work = inheritedWork ?? (group ? { total: 0, running: 0, failed: 0 } : undefined);
     let totalCount = 0;
     let runningCount = 0;
     let needsCount = 0;
@@ -73,7 +83,7 @@ export function computeDescendantSummaries(
     let bestRank = URGENT_BUCKETS.length;
 
     for (const child of node.children) {
-      const childSummary = visit(child);
+      const childSummary = visit(child, work);
       totalCount += 1 + childSummary.totalCount;
       runningCount += childSummary.runningCount;
       needsCount += childSummary.needsCount;
@@ -84,21 +94,34 @@ export function computeDescendantSummaries(
       if (childBelowRank < bestRank) bestRank = childBelowRank;
 
       const childAgentKey = child.kind === "agent" ? child.key : child.agentKey;
-      if (childAgentKey) {
-        const status = agentStatus.get(childAgentKey);
-        if (status) {
-          if (status.bucket === "running") runningCount += 1;
-          else if (status.bucket === "needs_input") needsCount += 1;
-          else if (status.bucket === "failed") failedCount += 1;
-          if (status.activeTurn) hasActiveDescendants = true;
-          if (status.pendingPermission) hasPendingPermission = true;
-          const ownRank = urgentRank(status.bucket);
-          if (ownRank < bestRank) bestRank = ownRank;
-        }
+      if (childAgentKey) addAgent(childAgentKey);
+    }
+    if (node.kind === "workspace" && node.pointers) {
+      for (const pointer of node.pointers) {
+        totalCount += pointer.agents.length;
+        for (const agent of pointer.agents) addAgent(agent);
       }
     }
 
+    function addAgent(agentKey: string) {
+      const status = agentStatus.get(agentKey);
+      if (!status) return;
+      if (work && status.work) {
+        work.total += status.work.total;
+        work.running += status.work.running;
+        work.failed += status.work.failed;
+      }
+      if (status.bucket === "running") runningCount += 1;
+      else if (status.bucket === "needs_input") needsCount += 1;
+      else if (status.bucket === "failed") failedCount += 1;
+      if (status.activeTurn) hasActiveDescendants = true;
+      if (status.pendingPermission) hasPendingPermission = true;
+      const ownRank = urgentRank(status.bucket);
+      if (ownRank < bestRank) bestRank = ownRank;
+    }
+
     const summary: NodeDescendantSummary = {
+      ...(group && !inheritedWork && work?.total ? { workspaceWork: work } : {}),
       totalCount,
       runningCount,
       hasActiveDescendants,
@@ -207,6 +230,9 @@ export function computeProjectUrgency(
 
 export function sameDescendantSummary(a: NodeDescendantSummary, b: NodeDescendantSummary): boolean {
   return (
+    a.workspaceWork?.total === b.workspaceWork?.total &&
+    a.workspaceWork?.running === b.workspaceWork?.running &&
+    a.workspaceWork?.failed === b.workspaceWork?.failed &&
     a.totalCount === b.totalCount &&
     a.runningCount === b.runningCount &&
     a.needsCount === b.needsCount &&

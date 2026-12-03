@@ -1,6 +1,6 @@
 // Hand-set order of projects and sessions: the saved order from the daemon, the bar shown while reordering, and the
 // long-press menu of compact layouts, where a long press used to remove the project directly.
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
@@ -41,9 +41,13 @@ export function useProjectOrder(): ProjectOrder {
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
+  const pendingWrites = useRef(0);
   const query = useQuery({
     queryKey: KEY,
-    queryFn: (): Promise<Saved> => get({}),
+    queryFn: (): Promise<Saved> => {
+      const cached = queryClient.getQueryData<Saved>(KEY);
+      return pendingWrites.current > 0 && cached ? Promise.resolve(cached) : get({});
+    },
     staleTime: 30_000,
     retry: 2,
   });
@@ -52,14 +56,20 @@ export function useProjectOrder(): ProjectOrder {
   // hiddenProjects) or another save must not be undone with it. Then the daemon's copy is fetched.
   const optimistic = useCallback(
     (change: (current: Saved) => Saved, revert: (current: Saved, previous: Saved) => Saved, send: () => Promise<unknown>) => {
+      pendingWrites.current++;
+      void queryClient.cancelQueries({ queryKey: KEY }, { revert: false });
       const previous = queryClient.getQueryData<Saved>(KEY) ?? { order: NONE, nodes: NO_NODES };
       queryClient.setQueryData<Saved>(KEY, change(previous));
-      send().catch(() => {
-        const current = queryClient.getQueryData<Saved>(KEY);
-        if (current) queryClient.setQueryData<Saved>(KEY, revert(current, previous));
-        void queryClient.invalidateQueries({ queryKey: KEY });
-        toast.error(t("orderFailed"));
-      });
+      void send().then(
+        () => { pendingWrites.current--; },
+        () => {
+          pendingWrites.current--;
+          const current = queryClient.getQueryData<Saved>(KEY);
+          if (current) queryClient.setQueryData<Saved>(KEY, revert(current, previous));
+          void queryClient.invalidateQueries({ queryKey: KEY });
+          toast.error(t("orderFailed"));
+        },
+      );
     },
     [queryClient, toast, t],
   );

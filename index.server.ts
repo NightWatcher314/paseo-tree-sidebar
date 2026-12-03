@@ -9,13 +9,16 @@ import { registerTitleFollow } from "./server/title-follow";
 import { registerSidebarState } from "./server/sidebar-state";
 
 export default function contribute(server: PluginServerContext) {
-  server.registerSettings(sidebarSettings);
+  const settings = server.registerSettings(sidebarSettings);
   registerChat(server);
   const stopAgent = registerAgent(server);
   registerProject(server);
   registerProjectOrder(server);
   registerRetitle(server);
-  const stopTitleFollow = registerTitleFollow(server);
+  const stopTitleFollow = registerTitleFollow(server, async () => {
+    const state = await settings.read();
+    return state.status !== "ready" || !state.values.groupByWorkspace;
+  });
   registerSidebarState(server);
   return () => {
     stopTitleFollow();

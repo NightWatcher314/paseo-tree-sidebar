@@ -1,11 +1,11 @@
 // Pure tree building: no React, no Paseo runtime. Keys are entity ref keys.
 //
-// Depth means parentage and nothing else: an agent sits directly under the agent that started
+// Agent depth represents parentage: an agent sits directly under the agent that started
 // it, wherever it runs, even in another project: a session started from another project's session
 // sits under that session, and its own project shows a pointer to it instead. Where it runs (a
 // worktree workspace) is an attribute of its row, not a level of the tree.
 //
-// Every row is an agent. The first root agent of a workspace is drawn as a workspace node with
+// In the original layout, every session row is an agent. The first root agent of a workspace is drawn as a workspace node with
 // `agentKey` set, so its row also carries what Paseo keeps per workspace (title, pin, diff,
 // worktree); further root agents in the same workspace are plain agent rows beside it. The only
 // rows that are not agents are workspaces with none: under the agent that created them, or else in
@@ -14,6 +14,7 @@
 export interface TreeInput {
   /** Workspace keys in display order. */
   readonly workspaces: readonly string[];
+  readonly groupByWorkspace?: boolean;
   /** Agent keys in display order. */
   readonly agents: readonly string[];
   readonly workspaceProject: ReadonlyMap<string, string>;
@@ -30,6 +31,9 @@ export type TreeNode =
       /** The agent the row stands for; null for a workspace with no agent (an empty row). */
       readonly agentKey: string | null;
       readonly children: readonly TreeNode[];
+      // Present for a dedicated group, in agent display order.
+      readonly groupAgents?: readonly string[];
+      readonly pointers?: readonly TreePointer[];
     }
   | {
       readonly kind: "agent";
@@ -66,7 +70,7 @@ export interface TreePointer {
 }
 
 export function buildTree(input: TreeInput): ProjectTree[] {
-  const { workspaces, agents, agentWorkspace, agentParent, workspaceParentAgent } = input;
+  const { workspaces, agents, agentWorkspace, agentParent, workspaceParentAgent, groupByWorkspace: grouped = false } = input;
   const known = new Set(agents.filter((a) => agentWorkspace.has(a)));
   const projectOfWorkspace = (workspace: string | undefined) =>
     workspace ? (input.workspaceProject.get(workspace) ?? null) : null;
@@ -93,11 +97,11 @@ export function buildTree(input: TreeInput): ProjectTree[] {
 
   const childAgents = new Map<string, string[]>();
   const rootAgentsOf = new Map<string, string[]>();
-  const agentCount = new Map<string, number>();
+  const agentsOf = new Map<string, string[]>();
   for (const agent of agents) {
     if (!known.has(agent)) continue;
     const workspace = agentWorkspace.get(agent)!;
-    agentCount.set(workspace, (agentCount.get(workspace) ?? 0) + 1);
+    push(agentsOf, workspace, agent);
     const parent = parentOf.get(agent);
     if (parent) push(childAgents, parent, agent);
     else push(rootAgentsOf, workspace, agent);
@@ -107,7 +111,7 @@ export function buildTree(input: TreeInput): ProjectTree[] {
   const emptyCreated = new Map<string, string[]>();
   const placedUnderAgent = new Set<string>();
   for (const workspace of workspaces) {
-    if (agentCount.has(workspace)) continue;
+    if (agentsOf.has(workspace)) continue;
     const creator = workspaceParentAgent.get(workspace) ?? null;
     if (creator && known.has(creator)) {
       push(emptyCreated, creator, workspace);
@@ -115,17 +119,10 @@ export function buildTree(input: TreeInput): ProjectTree[] {
     }
   }
 
-  const firstInWorkspace = new Map<string, string>();
-  for (const agent of agents) {
-    const workspace = agentWorkspace.get(agent);
-    if (workspace && known.has(agent) && !firstInWorkspace.has(workspace)) {
-      firstInWorkspace.set(workspace, agent);
-    }
-  }
   const agentNode = (agent: string): TreeNode => ({
     kind: "agent",
     key: agent,
-    ownsWorkspace: firstInWorkspace.get(agentWorkspace.get(agent)!) === agent,
+    ownsWorkspace: !grouped && agentsOf.get(agentWorkspace.get(agent)!)?.[0] === agent,
     foreignProject: foreignProjectOf(agent),
     children: childrenOfAgent(agent),
   });
@@ -162,7 +159,17 @@ export function buildTree(input: TreeInput): ProjectTree[] {
 
   /** The workspace's first root agent carries the workspace; any others sit beside it. */
   function workspaceRows(workspace: string): TreeNode[] {
-    const [first, ...rest] = rootAgentsOf.get(workspace) ?? [];
+    const roots = rootAgentsOf.get(workspace) ?? [];
+    if (grouped) {
+      return [{
+        kind: "workspace",
+        key: workspace,
+        agentKey: null,
+        groupAgents: agentsOf.get(workspace) ?? [],
+        children: roots.map(agentNode),
+      }];
+    }
+    const [first, ...rest] = roots;
     if (first === undefined) return [{ kind: "workspace", key: workspace, agentKey: null, children: [] }];
     return [
       { kind: "workspace", key: workspace, agentKey: first, children: childrenOfAgent(first) },
@@ -170,13 +177,11 @@ export function buildTree(input: TreeInput): ProjectTree[] {
     ];
   }
 
-  // Top level: workspaces holding a root agent, or holding nothing and claimed by no agent.
-  // A workspace whose agents all have parents elsewhere appears only through those agents.
+  // In the original layout a workspace with only child agents has no row of its own.
   const byProject = new Map<string, string[]>();
   for (const workspace of workspaces) {
     if (placedUnderAgent.has(workspace)) continue;
-    const hasAgents = agentCount.has(workspace);
-    if (hasAgents && !rootAgentsOf.has(workspace)) continue;
+    if (!grouped && agentsOf.has(workspace) && !rootAgentsOf.has(workspace)) continue;
     const project = input.workspaceProject.get(workspace);
     if (project) push(byProject, project, workspace);
   }
@@ -189,33 +194,49 @@ export function buildTree(input: TreeInput): ProjectTree[] {
   for (const [project, keys] of byProject) {
     const block = blockOf(project);
     for (const key of keys) {
-      if (agentCount.has(key)) block.roots.push(...workspaceRows(key));
+      if (grouped || agentsOf.has(key)) block.roots.push(...workspaceRows(key));
       else block.idle.push(workspaceNode(key));
     }
   }
-  // Pointers: per root row, this project's agents found anywhere under it, when it lives elsewhere.
+  // In grouped mode the pointer lives in the workspace where its agents actually run.
+  const workspacePointers = new Map<string, TreePointer[]>();
   for (const rootProject of byProject.keys()) {
     for (const root of blocks.get(rootProject)!.roots) {
       const found = new Map<string, string[]>();
       const walk = (nodes: readonly TreeNode[]) => {
         for (const n of nodes) {
           if (n.kind === "agent") {
-            const project = projectOfAgent(n.key);
-            if (project && project !== rootProject) push(found, project, n.key);
+            const destination = grouped ? agentWorkspace.get(n.key) : projectOfAgent(n.key);
+            if (destination && destination !== (grouped ? root.key : rootProject)) push(found, destination, n.key);
           }
           walk(n.children);
         }
       };
       walk(root.kind === "agent" ? [root] : root.children);
-      for (const [project, agents] of found) {
-        blockOf(project).pointers.push({
+      for (const [destination, agents] of found) {
+        const pointer: TreePointer = {
           key: `pointer:${root.key}`,
           rootProject,
           rootKey: root.key,
           rootAgent: root.kind === "workspace" ? root.agentKey : root.key,
           agents,
-        });
+        };
+        if (grouped) {
+          const pointers = workspacePointers.get(destination);
+          if (pointers) pointers.push(pointer);
+          else workspacePointers.set(destination, [pointer]);
+        } else {
+          blockOf(destination).pointers.push(pointer);
+        }
       }
+    }
+  }
+  if (grouped) {
+    for (const block of blocks.values()) {
+      block.roots = block.roots.map((node) => {
+        const pointers = workspacePointers.get(node.key);
+        return node.kind === "workspace" && pointers ? { ...node, pointers } : node;
+      });
     }
   }
   return [...blocks].map(([projectKey, block]) => ({ projectKey, ...block }));

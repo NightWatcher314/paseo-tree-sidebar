@@ -7,6 +7,7 @@ export interface ContextMenuItem {
   readonly id: string;
   readonly label: string;
   readonly icon?: string;
+  readonly checked?: boolean;
   readonly disabled?: boolean;
   readonly disabledReason?: string;
   readonly danger?: boolean;
@@ -210,11 +211,12 @@ function MenuItemRow({
 }) {
   const [hovered, setHovered] = useState(false);
   const color = item.disabled ? p.muted : item.danger ? p.danger : p.foreground;
+  const icon = item.checked === undefined ? item.icon : item.checked ? "SquareCheck" : "Square";
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={item.checked === undefined ? "button" : "checkbox"}
       accessibilityLabel={item.label}
-      accessibilityState={{ disabled: !!item.disabled }}
+      accessibilityState={{ disabled: !!item.disabled, checked: item.checked }}
       disabled={item.disabled}
       onPress={() => {
         if (item.disabled) return;
@@ -239,7 +241,7 @@ function MenuItemRow({
             : "transparent",
       })}
     >
-      {item.icon ? <Icon name={item.icon} size={14} color={item.danger && !item.disabled ? p.danger : p.muted} /> : null}
+      {icon ? <Icon name={icon} size={14} color={item.danger && !item.disabled ? p.danger : p.muted} /> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={{ color, fontSize: compact ? 14 : 13 }}>
           {item.label}

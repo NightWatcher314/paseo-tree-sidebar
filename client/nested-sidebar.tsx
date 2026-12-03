@@ -52,6 +52,7 @@ import {
   orderTree,
   placeAt,
   projectOrderKey,
+  reorderWorkspaces,
   rootsGroup,
   sectionByHost,
   upgradeOrder,
@@ -106,6 +107,7 @@ import {
   type DropMark,
   type DragState,
   DragStateContext,
+  PINNED_GROUP,
   type BranchBelow,
   type Ctx,
 } from "./tree/context";
@@ -135,7 +137,7 @@ const visibleAgent = (a: PluginAgentSnapshot) => !a.background;
 
 export function NestedSidebar(view: PluginSidebarViewProps) {
   // The free chat folder is a project like the others, drawn as "General" (see `isChatProject`).
-  const { settings } = useSidebarSettingsValues();
+  const { settings, patch, ready, saving } = useSidebarSettingsValues();
   const chatDir = useChatDir(settings.showGeneral);
   const pendingPermissions = usePendingPermissions();
   const hasPendingPermission = useCallback(
@@ -201,39 +203,56 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         workspaceParentAgent: creator.owner,
         agentWorkspace,
         agentParent: parent.owner,
+        groupByWorkspace: settings.groupByWorkspace,
       }),
       workspaceRefs: project.refs,
       agentRefs: workspace.refs,
       agentWorkspace,
       workspaceProject,
     };
-  }, [workspaceOrder, agentOrder, byProject, byCreator, byWorkspace, byParent, projectAlias]);
+  }, [workspaceOrder, agentOrder, byProject, byCreator, byWorkspace, byParent, projectAlias, settings.groupByWorkspace]);
 
   const g = useMemo(() => computeGeometry(settings), [settings]);
+  const subagents = useProviderSubagents(settings.showRunningItems);
+  const countGroupWork = settings.groupByWorkspace && settings.showRunningItems;
+  const providerWork = countGroupWork ? subagents.byHost : null;
 
   // Top-level aggregated status queries replace 7-9 per-row/per-project collection subscriptions.
   const agentsByStatus = useAgents({
     where: visibleAgent,
     groupBy: (a) => {
       const pendingPerm = hasPendingPermission(a.ref);
-      return `${agentBucket(a, pendingPerm)}|${isAgentTurnActive(a.status) ? "1" : "0"}|${pendingPerm ? "1" : "0"}`;
+      const status = `${agentBucket(a, pendingPerm)}|${isAgentTurnActive(a.status) ? "1" : "0"}|${pendingPerm ? "1" : "0"}`;
+      return countGroupWork ? `${status}|${a.backgroundWork.count}` : status;
     },
   });
   const { descendantSummary, projectPendingPermissions, agentStatus } = useMemo(() => {
     const statusMap = new Map<string, AgentStatusEntry>();
     for (const group of agentsByStatus) {
-      const [bucket = "done", activeFlag = "0", permFlag = "0"] = String(group.key).split("|");
+      const [bucket = "done", activeFlag = "0", permFlag = "0", background = "0"] = String(group.key).split("|");
       const entry: AgentStatusEntry = {
         bucket: bucket as Bucket,
         activeTurn: activeFlag === "1",
         pendingPermission: permFlag === "1",
       };
-      for (const ref of group.items) statusMap.set(ref.key, entry);
+      for (const ref of group.items) {
+        const items = providerWork?.get(ref.hostId)?.get(ref.id);
+        const total = (items?.size ?? 0) + Number(background);
+        if (total > 0) {
+          let failed = 0;
+          for (const item of items?.values() ?? []) if (item.status === "failed") failed += 1;
+          // Background snapshots expose a count but do not distinguish waiting heartbeats.
+          const running = (items?.size ?? 0) - failed;
+          statusMap.set(ref.key, { ...entry, work: { total, running, failed } });
+        } else {
+          statusMap.set(ref.key, entry);
+        }
+      }
     }
     const summary = computeDescendantSummaries(tree, statusMap);
     const pendingProjects = computeProjectPendingPermissions(tree, summary, statusMap);
     return { descendantSummary: summary, projectPendingPermissions: pendingProjects, agentStatus: statusMap };
-  }, [tree, agentsByStatus]);
+  }, [tree, agentsByStatus, providerWork]);
   // Unchanged values keep their object so only the rows whose numbers moved re-render.
   const sharedSummary = useRef<ReadonlyMap<string, NodeDescendantSummary>>(new Map());
   sharedSummary.current = shareUnchanged(sharedSummary.current, descendantSummary, sameDescendantSummary);
@@ -317,10 +336,10 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         }
       }
     };
-    add(agentsByCwd);
+    if (!settings.groupByWorkspace) add(agentsByCwd);
     add(workspacesByDir);
     return map;
-  }, [agentsByCwd, workspacesByDir, worktrees]);
+  }, [agentsByCwd, workspacesByDir, worktrees, settings.groupByWorkspace]);
   const rowWorktree = useCallback((nodeKey: string) => rowWorktrees.get(nodeKey) ?? null, [rowWorktrees]);
   // Every row's branch, badge or not (the main checkout on its default branch counts too), for the
   // nested-branch summary. Keyed like the badge's checkout, so one worktree and branch is one entry.
@@ -361,12 +380,12 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   // does not re-render. Only General's agents unless the setting covers every project.
   const olderScope = settings.olderSessions;
   const whereDated = useCallback(
-    (a: PluginAgentSnapshot) => visibleAgent(a) && (olderScope === "all" || (chatDir !== null && a.cwd === chatDir)),
-    [olderScope, chatDir],
+    (a: PluginAgentSnapshot) => visibleAgent(a) && (settings.groupByWorkspace || olderScope === "all" || (chatDir !== null && a.cwd === chatDir)),
+    [olderScope, chatDir, settings.groupByWorkspace],
   );
   const agentDays = useAgents({
     where: olderScope === "off" ? NEVER : whereDated,
-    groupBy: (a) => String(Math.floor(parseTimestampMs(a.lastActivityAt || a.createdAt) / DAY_MS)),
+    groupBy: (a) => String(Math.floor((parseTimestampMs(a.lastActivityAt || a.createdAt) || (settings.groupByWorkspace ? Infinity : 0)) / DAY_MS)),
   });
   const agentDay = useMemo(() => {
     const map = new Map<string, number>();
@@ -379,14 +398,16 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     () => upgradeOrder(order.saved, [...projectRoot.values()].map((v) => ({ key: v.orderKey, root: v.root }))),
     [order.saved, projectRoot],
   );
-  const rootGroup = useCallback((projectKey: string) => rootsGroup(rootOf(projectKey)), [rootOf]);
+  const grouped = settings.groupByWorkspace;
+  const rootGroup = useCallback((projectKey: string) => rootsGroup(rootOf(projectKey), grouped), [rootOf, grouped]);
   const nodeOrders = useCallback(
-    (projectKey: string) =>
-      nodesFor(order.nodes, rootGroup(projectKey), rootsGroup(projectRoot.get(projectKey)?.root ?? projectKey)),
-    [order.nodes, rootGroup, projectRoot],
+    (projectKey: string) => grouped
+      ? order.nodes
+      : nodesFor(order.nodes, rootGroup(projectKey), rootsGroup(projectRoot.get(projectKey)?.root ?? projectKey)),
+    [grouped, order.nodes, rootGroup, projectRoot],
   );
 
-  const collapse = useSidebarCollapse(settings.defaultCollapseSubagents);
+  const collapse = useSidebarCollapse(settings.defaultCollapseSubagents, settings.groupByWorkspace ? workspaceRefs : null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const canDragSessions = settings.sortMode === "manual";
   const canDragSessionsRef = useRef(canDragSessions);
@@ -454,30 +475,30 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       ...b,
       roots:
         settings.sortMode === "manual"
-          ? orderTree(b.roots, rootGroup(b.projectKey), nodeOrders(b.projectKey))
+          ? orderTree(b.roots, rootGroup(b.projectKey), nodeOrders(b.projectKey), grouped)
           : sortTreeNodesByMode(b.roots, settings.sortMode, nodeMeta),
     })).map((b) => ({ ...b, roots: hoistLevelPins(b.roots, levelPinOrder, settings.sortMode === "manual") }));
     if (!hostSections) return ordered;
     // Hosts in the app's order, a host it no longer lists last; projects keep their order inside.
     return sectionByHost(ordered, (b) => hostOf(b.projectKey), hosts.map((h) => h.serverId));
-  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, rootGroup, nodeOrders, hostSections, hosts, hostOf, settings.sortMode, nodeMeta, levelPinOrder, chatOrderKeys, settings.showGeneral, isChatProject]);
+  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, rootGroup, nodeOrders, grouped, hostSections, hosts, hostOf, settings.sortMode, nodeMeta, levelPinOrder, chatOrderKeys, settings.showGeneral, isChatProject]);
 
   // A project's top row pinned to the pinned section is drawn only there (with its nested rows);
   // nested rows stay under their parent, where the lineage is. `fullBlocks` keeps every row for the
   // pinned section, branch summaries, selection and the active path.
   const isPinnedWorkspace = useCallback((w: PluginWorkspaceSnapshot) => inTree(w) && w.pinnedAt !== null, [inTree]);
   const pinnedWorkspaces = useWorkspaces({ where: settings.showPinnedSection && settings.pinnedLeaveProject ? isPinnedWorkspace : NEVER });
+  const topPinnedWorkspaceKeys = useMemo(() => new Set(pinnedWorkspaces.map((r) => r.key)), [pinnedWorkspaces]);
   const blocks = useMemo(() => {
     const agents = settings.showPinnedSection && settings.pinnedLeaveProject ? topPinSet : EMPTY_KEYS;
-    if (agents.size === 0 && pinnedWorkspaces.length === 0) return fullBlocks;
-    const workspaces = new Set(pinnedWorkspaces.map((r) => r.key));
+    if (agents.size === 0 && topPinnedWorkspaceKeys.size === 0) return fullBlocks;
     const moved = (node: TreeNode) =>
-      node.kind === "workspace" ? workspaces.has(node.key) || (node.agentKey !== null && agents.has(node.agentKey)) : agents.has(node.key);
+      node.kind === "workspace" ? topPinnedWorkspaceKeys.has(node.key) || (node.agentKey !== null && agents.has(node.agentKey)) : agents.has(node.key);
     return fullBlocks.map((b) => {
       const roots = b.roots.filter((node) => !moved(node));
       return roots.length === b.roots.length ? b : { ...b, roots, movedOut: b.roots.length - roots.length };
     });
-  }, [fullBlocks, topPinSet, pinnedWorkspaces, settings.showPinnedSection, settings.pinnedLeaveProject]);
+  }, [fullBlocks, topPinSet, topPinnedWorkspaceKeys, settings.showPinnedSection, settings.pinnedLeaveProject]);
 
   // Top-level rows where nothing, the row's own agent or any below it, was active for the set days.
   const olderRoots = useMemo(() => {
@@ -486,10 +507,13 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     const cutoff = Math.floor(Date.now() / DAY_MS) - settings.olderAfterDays;
     for (const block of fullBlocks) {
       if (olderScope === "general" && !isChatProject(block.projectKey)) continue;
-      for (const node of block.roots) if (latestActivityDay(node, agentDay) < cutoff) keys.add(node.key);
+      for (const node of block.roots) {
+        if (settings.groupByWorkspace && descendantSummary.get(node.key)?.hasActiveDescendants) continue;
+        if (latestActivityDay(node, agentDay) < cutoff) keys.add(node.key);
+      }
     }
     return keys;
-  }, [olderScope, agentDay, fullBlocks, isChatProject, settings.olderAfterDays]);
+  }, [olderScope, agentDay, fullBlocks, isChatProject, settings.olderAfterDays, settings.groupByWorkspace, descendantSummary]);
   const isOlderRoot = useCallback((key: string) => olderRoots.has(key), [olderRoots]);
 
   const activePath = useMemo(
@@ -511,6 +535,17 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       order.save(reorderSection(baseOrder, move(shown, sectionSaved(baseOrder, host), rootOf(key), delta), host, hiddenRoots));
     },
     [sectionOf, hostOf, order, baseOrder, rootOf, hiddenRoots],
+  );
+  const saveWorkspaceOrder = useCallback(
+    (projectKey: string, keys: readonly string[]) => {
+      if (!grouped || !canDragSessions) return;
+      const project = allBlocks.find((block) => block.projectKey === projectKey);
+      if (!project) return;
+      const group = rootGroup(projectKey);
+      const next = reorderWorkspaces(project.roots, order.nodes[group] ?? [], keys);
+      order.saveNodes(group, next);
+    },
+    [grouped, canDragSessions, allBlocks, rootGroup, order],
   );
   const projectsGroupOf = useCallback((projectKey: string) => projectsGroup(hostOf(projectKey)), [hostOf]);
 
@@ -637,12 +672,14 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
         const host = hostOf(target.key);
         const next = placeAt(shown.map(rootOf), sectionSaved(baseOrder, host), rootOf(target.key), land.at);
         order.save(reorderSection(baseOrder, next, host, hiddenRoots));
+      } else if (target.workspaceProject !== undefined) {
+        saveWorkspaceOrder(target.workspaceProject, placeAt(shown, [], target.key, land.at));
       } else {
         // Only the children shown now: archived sessions do not come back, so they need no place.
         order.saveNodes(target.group, placeAt(shown, [], target.key, land.at));
       }
     },
-    [landing, hostOf, order, baseOrder, rootOf, hiddenRoots, stopTimer],
+    [landing, hostOf, order, baseOrder, rootOf, hiddenRoots, saveWorkspaceOrder, stopTimer],
   );
   const dropMark = useMemo((): DropMark | null => {
     if (!drag) return null;
@@ -732,7 +769,6 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     [],
   );
 
-  const subagents = useProviderSubagents(settings.showRunningItems);
   // Opening a session counts as seeing its failed sub-agents.
   const activeAgentRef = view.active.agent ?? null;
   const acknowledge = subagents.acknowledge;
@@ -745,7 +781,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
     const collapsedNodes = new Set<string>();
     const collectCollapsed = (nodes: readonly TreeNode[]) => {
       for (const node of nodes) {
-        if (node.children.length > 0 && !collapse.isNodeOpen(node.key, true)) {
+        if ((node.children.length > 0 || (node.kind === "workspace" && node.pointers?.length)) && !collapse.isNodeOpen(node.key, true)) {
           collapsedNodes.add(node.key);
         }
         collectCollapsed(node.children);
@@ -1006,11 +1042,15 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
   const reveal = useCallback(
     (projectKey: string, rowKey: string) => {
       if (!isProjectOpen(projectKey)) toggleProject(projectKey);
+      if (settings.groupByWorkspace && olderRoots.has(rowKey)) {
+        const inactiveKey = `idle:${projectKey}`;
+        if (!collapse.isGroupOpen(inactiveKey)) collapse.toggleGroup(inactiveKey);
+      }
       setFlashKey(rowKey);
       if (flashTimer.current) clearTimeout(flashTimer.current);
       flashTimer.current = setTimeout(() => setFlashKey(null), FLASH_MS);
     },
-    [isProjectOpen, toggleProject],
+    [isProjectOpen, toggleProject, settings.groupByWorkspace, olderRoots, collapse],
   );
   const scrollToRow = useCallback((key: string) => {
     let head: View | null = null;
@@ -1040,6 +1080,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       p,
       g,
       settings,
+      toggleWorkspaceGrouping: ready && !saving
+        ? () => { void patch("groupByWorkspace", !settings.groupByWorkspace); }
+        : null,
       activePath,
       compact: view.layout.compact,
       workspaceRefs,
@@ -1083,6 +1126,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       pressed,
       guard,
       rootGroup,
+      saveWorkspaceOrder,
       selectionActive,
       pinnedScope: false,
       selectedCount,
@@ -1105,6 +1149,9 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       p,
       g,
       settings,
+      patch,
+      ready,
+      saving,
       activePath,
       workspaceRefs,
       projectRefs,
@@ -1147,6 +1194,7 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       pressed,
       guard,
       rootGroup,
+      saveWorkspaceOrder,
       selectionActive,
       selectedCount,
       isSelected,
@@ -1172,15 +1220,26 @@ export function NestedSidebar(view: PluginSidebarViewProps) {
       pinnedScope: true,
       g: { ...ctx.g, slotX: (depth: number) => ctx.g.slotX(depth) - step, connectorX: (column: number) => ctx.g.connectorX(column) - step },
       lane: () => null,
-      isNodeOpen: (key: string) => ctx.isGroupOpen(`pin:${key}`),
-      toggleNode: (key: string) => ctx.toggleGroup(`pin:${key}`),
+      isNodeOpen: (key: string, hasChildren: boolean) =>
+        ctx.settings.groupByWorkspace && ctx.workspaceRefs.has(key)
+          ? ctx.isNodeOpen(key, hasChildren)
+          : ctx.isGroupOpen(`pin:${key}`),
+      toggleNode: (key: string, hasChildren: boolean) => {
+        if (ctx.settings.groupByWorkspace && ctx.workspaceRefs.has(key)) ctx.toggleNode(key, hasChildren);
+        else ctx.toggleGroup(`pin:${key}`);
+      },
       canDragSessions: false,
-      register: () => {},
+      register: (target, part, node) => {
+        if (target.group === PINNED_GROUP && part === "head" && ctx.settings.groupByWorkspace &&
+          topPinnedWorkspaceKeys.has(target.key)) {
+          ctx.register(target, part, node);
+        }
+      },
       pressed: () => {},
       setRowDescriptor: () => {},
-      flashKey: null,
+      flashKey: ctx.settings.groupByWorkspace && ctx.flashKey && topPinnedWorkspaceKeys.has(ctx.flashKey) ? ctx.flashKey : null,
     };
-  }, [ctx]);
+  }, [ctx, topPinnedWorkspaceKeys]);
   const nodeByKey = useMemo(() => {
     const map = new Map<string, TreeNode>();
     const walk = (nodes: readonly TreeNode[]) => {

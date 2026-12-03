@@ -80,6 +80,7 @@ export const sidebarSettingsSchema = z.object({
   selectionStyle: z.enum(["accent-bar", "accent-fill", "neutral"]).default("accent-bar"),
   boldActiveTitle: z.boolean().default(true),
   keepActiveVisibleWhenCollapsed: z.boolean().default(true),
+  groupByWorkspace: z.boolean().default(false),
   defaultCollapseSubagents: z.boolean().default(true),
   sortMode: z.enum(["last_prompt", "last_activity", "manual"]).default("last_prompt"),
   showHostHeaders: z.boolean().default(false),

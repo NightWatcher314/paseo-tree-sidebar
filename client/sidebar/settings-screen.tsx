@@ -230,6 +230,13 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                 onValueChange={(v) => { void patch("pinnedLeaveProject", v); }}
               />
               <SettingsSwitch
+                label={t("groupByWorkspace")}
+                hint={t("groupByWorkspaceHint")}
+                value={settings.groupByWorkspace}
+                disabled={disabled}
+                onValueChange={(v) => { void patch("groupByWorkspace", v); }}
+              />
+              <SettingsSwitch
                 label={t("showGeneral")}
                 hint={t("showGeneralHint")}
                 value={settings.showGeneral}
