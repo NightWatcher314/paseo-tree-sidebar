@@ -1,5 +1,7 @@
-// Runs agent CLIs without a shell. Owned by the orchestrator.
+// Runs agent CLIs with literal arguments.
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 export interface ExecOptions {
   /** Overrides for the daemon's environment. An undefined value removes the variable. */
@@ -25,7 +27,27 @@ export interface ExecResult {
 
 const DEFAULT_MAX_OUTPUT = 2 * 1024 * 1024;
 
-/** argv only: never interpolate user input into a shell string. */
+function windowsBatch(command: string, args: readonly string[]) {
+  // The npm Paseo shim forwards %* through cmd a second time. Launch its JS entry
+  // with Node directly so names and IDs stay literal through both parsing layers.
+  if (basename(command).toLowerCase() === "paseo.cmd") {
+    const dir = dirname(command);
+    const entry = join(dir, "node_modules", "@getpaseo", "cli", "bin", "paseo");
+    if (existsSync(entry)) {
+      const bundledNode = join(dir, "node.exe");
+      return { command: existsSync(bundledNode) ? bundledNode : process.execPath, args: [entry, ...args], verbatim: false };
+    }
+  }
+  // A custom batch wrapper may expand %* itself. Reject characters that could change
+  // its command line after expansion; quotes added here only delimit whole arguments.
+  if ([command, ...args].some((value) => /[\x00-\x1f"%!^&|<>()]/u.test(value))) {
+    throw new Error("Unsafe characters for a Windows batch wrapper. Use the npm Paseo shim or a Paseo executable.");
+  }
+  const quoted = [command, ...args].map((value) => `"${value}"`).join(" ");
+  return { command: "cmd.exe", args: ["/d", "/v:off", "/s", "/c", `"${quoted}"`], verbatim: true };
+}
+
+/** Run a CLI with literal arguments, including on Windows. */
 export function run(command: string, args: readonly string[], options: ExecOptions = {}): Promise<ExecResult> {
   return new Promise((resolve) => {
     const limit = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
@@ -52,7 +74,11 @@ export function run(command: string, args: readonly string[], options: ExecOptio
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(command, [...args], {
+      const invocation = process.platform === "win32" && /\.(cmd|bat)$/i.test(command)
+        ? windowsBatch(command, args)
+        : { command, args: [...args], verbatim: false };
+      child = spawn(invocation.command, invocation.args, {
+        windowsVerbatimArguments: invocation.verbatim,
         cwd: options.cwd ?? undefined,
         env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", ...options.env },
         stdio: ["pipe", "pipe", "pipe"],

@@ -7,6 +7,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- Find the Paseo CLI on Windows and run its npm shim without changing arguments.
+
 ## [0.12.0] - 2026-12-03
 
 ### Added

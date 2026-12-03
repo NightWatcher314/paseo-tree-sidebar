@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -193,4 +193,38 @@ test("failure: non-zero exit uses stderr, falls back to stdout, then to the exit
   assert.equal(failure(result({ code: 1, stderr: "", stdout: "  from stdout \n" })), "from stdout");
   assert.equal(failure(result({ code: 7 })), "exit 7");
   assert.equal(failure(result({ code: 1, stderr: " \n ", stdout: "" })), "exit 1");
+});
+
+test("run: Windows can launch the Paseo npm shim with literal Unicode and metacharacters", { skip: process.platform !== "win32" }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "paseo shim "));
+  try {
+    const bin = join(dir, "node_modules", "@getpaseo", "cli", "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "paseo"), "process.stdout.write(JSON.stringify(process.argv.slice(2)));");
+    await writeFile(join(dir, "paseo.cmd"), "@exit /b 7\r\n");
+    const args = ["two words", "한글", '"quote" ^ & | < > %PATH% !x! (foo)', ""];
+    const result = await run(join(dir, "paseo.cmd"), args);
+    assert.equal(failure(result), null);
+    assert.deepEqual(JSON.parse(result.stdout), args);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("run: a Windows batch wrapper receives quoted values and rejects shell syntax", { skip: process.platform !== "win32" }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "paseo batch "));
+  try {
+    const batch = join(dir, "argv.bat");
+    await writeFile(batch, "@echo off\r\necho %~1\r\n");
+    const result = await run(batch, ["two words"]);
+    assert.equal(failure(result), null);
+    assert.equal(result.stdout.trim(), "two words");
+    for (const arg of ['" & echo unwanted', "%PATH%", "first\nsecond"]) {
+      const rejected = await run(batch, [arg]);
+      assert.match(rejected.spawnError ?? "", /Unsafe characters/);
+      assert.equal(rejected.stdout, "");
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
