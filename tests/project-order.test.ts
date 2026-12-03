@@ -9,10 +9,12 @@ import {
   orderTree,
   placeAt,
   projectOrderKey,
+  reorderWorkspaces,
+  rootsGroup,
   sectionByHost,
   upgradeOrder,
 } from "../shared/project-order.ts";
-import type { TreeNode } from "../shared/tree.ts";
+import { hoistLevelPins, type TreeNode } from "../shared/tree.ts";
 
 const id = (s: string) => s;
 
@@ -81,6 +83,42 @@ test("orderTree orders every depth by its parent's saved order", () => {
   });
   // New top rows first, new children last.
   assert.deepEqual(keys(ordered), ["new", "r2", ["r1", [["c2", ["g2", "g1"]], "c1", "c3"]]]);
+});
+
+const workspace = (key: string, children: TreeNode[] = []): TreeNode => ({
+  kind: "workspace",
+  key,
+  agentKey: null,
+  groupAgents: children.map((child) => child.key),
+  children,
+});
+
+const project = projectOrderKey("local", "/repo");
+const groupedRoots = rootsGroup(project, true);
+
+test("workspace reordering preserves folded and top-pinned rows' slots and the agent tree", () => {
+  const roots = [workspace("a", [agent("a1"), agent("a2")]), workspace("inactive"), workspace("b"), workspace("top-pin")];
+  const saved = reorderWorkspaces(roots, [], placeAt(["a", "b"], [], "a", 1));
+  assert.deepEqual(saved, ["b", "inactive", "a", "top-pin"]);
+  const nodes = { [groupedRoots]: saved, a: ["a2", "a1"] };
+  assert.deepEqual(keys(orderTree(roots, groupedRoots, nodes, true)), ["b", "inactive", ["a", ["a2", "a1"]], "top-pin"]);
+});
+
+test("new workspaces follow stored positions; level pins still go first in their manual order", () => {
+  const roots = ["new", "a", "b", "c", "d"].map((key) => workspace(key));
+  const saved = reorderWorkspaces(roots, ["a", "b", "c", "d"], move(["b", "d"], [], "d", -1));
+  assert.deepEqual(saved, ["a", "d", "c", "b", "new"]);
+  const ordered = orderTree([workspace("newer"), ...roots], groupedRoots, { [groupedRoots]: saved }, true);
+  const pins = new Map([["b", 0], ["d", 1]]);
+  assert.deepEqual(keys(hoistLevelPins(ordered, pins, true)), ["d", "b", "a", "c", "new", "newer"]);
+});
+
+test("the agent-first layout reads its previous root order and still puts fresh sessions first", () => {
+  const roots = [agent("new"), agent("a"), agent("b")];
+  const sessions = rootsGroup(project);
+  const legacy = rootsGroup("/repo");
+  const nodes = { [legacy]: ["b", "a"], [groupedRoots]: ["a", "b"] };
+  assert.deepEqual(keys(orderTree(roots, sessions, nodesFor(nodes, sessions, legacy))), ["new", "b", "a"]);
 });
 
 test("orderTree with nothing saved keeps the tree", () => {

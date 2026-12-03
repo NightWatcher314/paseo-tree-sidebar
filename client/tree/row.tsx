@@ -341,12 +341,12 @@ export function RowCapsule({
 }) {
   const { t } = useTranslation(extText);
   const nested = summary?.totalCount ?? 0;
-  const total = nested + (running?.count ?? 0);
+  const total = nested + (summary?.workspaceWork?.total ?? 0) + (running?.count ?? 0);
   if (total === 0) return null;
   const { p } = ctx;
-  const busy = (summary?.runningCount ?? 0) + (running?.active ?? 0);
+  const busy = (summary?.runningCount ?? 0) + (summary?.workspaceWork?.running ?? 0) + (running?.active ?? 0);
   const needs = summary?.needsCount ?? 0;
-  const failed = (summary?.failedCount ?? 0) + (running?.failedCount ?? 0);
+  const failed = (summary?.failedCount ?? 0) + (summary?.workspaceWork?.failed ?? 0) + (running?.failedCount ?? 0);
   const shown = nested > 0 ? open : (running?.open ?? false);
   const toggle = nested > 0 ? () => ctx.toggleNode(node.key, true) : (running?.toggle ?? (() => {}));
   const tone = shown ? null : needs > 0 ? "needs" : failed > 0 ? "failed" : null;

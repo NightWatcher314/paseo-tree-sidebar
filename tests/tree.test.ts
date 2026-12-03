@@ -1,4 +1,7 @@
 import { test } from "node:test";
+import { latestActivityDay } from "../shared/sidebar-logic.ts";
+import { computeDescendantSummaries } from "../shared/sidebar-perf.ts";
+import { DEFAULT_SIDEBAR_SETTINGS } from "../shared/sidebar-settings.ts";
 import assert from "node:assert/strict";
 import { buildTree, hoistLevelPins, worktreeProjectAliases, type TreeInput, type TreeNode } from "../shared/tree.ts";
 
@@ -278,4 +281,87 @@ test("hoistLevelPins puts level-pinned rows first among their siblings, at every
   // Manual sorting keeps the pinned rows' own order (here: p before r3).
   assert.deepEqual(keys(hoistLevelPins(roots, new Map([["p", 1], ["r3", 0]]), true)), ["p", "r3", "r1"]);
   assert.equal(hoistLevelPins(roots, new Map([["r1", 0]]), false), roots, "already first: unchanged");
+});
+
+test("grouped: single-agent and multi-agent workspaces have separate rows", () => {
+  const tree = buildTree({
+    ...input({
+      workspaces: [["single", "p"], ["multi", "p"]],
+      agents: [["a", "single"], ["b", "multi"], ["c", "multi"]],
+    }),
+    groupByWorkspace: true,
+  });
+  assert.deepEqual(shape(tree[0].roots), [{ "w:single": ["a:a"] }, { "w:multi": ["a:b", "a:c"] }]);
+  const [single, multi] = tree[0].roots;
+  assert.ok(single.kind === "workspace" && multi.kind === "workspace");
+  assert.equal(single.agentKey, null);
+  assert.deepEqual(multi.groupAgents, ["b", "c"]);
+  assert.ok(single.children[0].kind === "agent" && !single.children[0].ownsWorkspace);
+});
+
+test("grouped: empty workspaces are visible and a spawned empty workspace stays below its creator", () => {
+  const tree = buildTree({
+    ...input({
+      workspaces: [["main", "p"], ["empty", "p"], ["spawned", "p", "a"]],
+      agents: [["a", "main"]],
+    }),
+    groupByWorkspace: true,
+  });
+  assert.deepEqual(shape(tree[0].roots), [{ "w:main": [{ "a:a": ["w:spawned"] }] }, "w:empty"]);
+  assert.deepEqual(tree[0].idle, []);
+});
+
+test("grouped: cross-workspace agents stay in the parent tree with pointers in their own workspaces", () => {
+  const tree = buildTree({
+    ...input({
+      workspaces: [["main", "p"], ["target", "p"], ["remote", "q"]],
+      agents: [["a", "main"], ["b", "target", "a"], ["c", "remote", "b"]],
+    }),
+    groupByWorkspace: true,
+  });
+  assert.deepEqual(shape(tree[0].roots), [{ "w:main": [{ "a:a": [{ "a:b": ["a:c"] }] }] }, "w:target"]);
+  assert.deepEqual(shape(tree[1].roots), ["w:remote"]);
+  const target = tree[0].roots[1];
+  const remote = tree[1].roots[0];
+  assert.ok(target.kind === "workspace" && remote.kind === "workspace");
+  assert.deepEqual(target.pointers, [{ key: "pointer:main", rootProject: "p", rootKey: "main", rootAgent: null, agents: ["b"] }]);
+  assert.deepEqual(remote.pointers?.[0].agents, ["c"]);
+  assert.equal(latestActivityDay(target, new Map([["b", 11]])), 11);
+  assert.equal(latestActivityDay(tree[0].roots[0], new Map([["a", 9], ["b", 11], ["c", 12]])), 12);
+  const status = new Map([
+    ["a", { bucket: "done" as const, activeTurn: false, work: { total: 2, running: 1, failed: 0 } }],
+    ["b", { bucket: "running" as const, activeTurn: true, work: { total: 3, running: 1, failed: 1 } }],
+  ]);
+  const summaries = computeDescendantSummaries(tree, status);
+  assert.equal(summaries.get("main")?.totalCount, 3);
+  assert.equal(summaries.get("target")?.totalCount, 1);
+  assert.equal(summaries.get("target")?.runningCount, 1);
+  assert.deepEqual(summaries.get("main")?.workspaceWork, { total: 5, running: 2, failed: 1 });
+  assert.deepEqual(summaries.get("target")?.workspaceWork, { total: 3, running: 1, failed: 1 });
+  assert.equal(summaries.get("a")?.workspaceWork, undefined);
+});
+
+test("grouping off: the original carrier, sibling, idle and project pointer remain identical", () => {
+  assert.equal(DEFAULT_SIDEBAR_SETTINGS.groupByWorkspace, false);
+  const fixture = input({
+    workspaces: [["w", "p"], ["idle", "p"], ["elsewhere", "q"]],
+    agents: [["first", "w"], ["peer", "w"], ["child", "elsewhere", "first"]],
+  });
+  const off = buildTree({ ...fixture, groupByWorkspace: false });
+  assert.deepEqual(off, buildTree(fixture));
+  assert.deepEqual(off, [
+    { projectKey: "p",
+      roots: [
+        { kind: "workspace", key: "w", agentKey: "first", children: [
+          { kind: "agent", key: "child", ownsWorkspace: true, foreignProject: "q", children: [] },
+        ] },
+        { kind: "agent", key: "peer", ownsWorkspace: false, foreignProject: null, children: [] },
+      ],
+      idle: [{ kind: "workspace", key: "idle", agentKey: null, children: [] }],
+      pointers: [],
+    },
+    { projectKey: "q", roots: [], idle: [], pointers: [
+      { key: "pointer:w", rootProject: "p", rootKey: "w", rootAgent: "first", agents: ["child"] },
+    ] },
+  ]);
 });

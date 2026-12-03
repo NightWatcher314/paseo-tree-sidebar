@@ -8,6 +8,7 @@ import { type Lane, type TreeNode } from "../../shared/tree";
 import { shownBranches } from "../../shared/sidebar-perf";
 import { worktreeBadge, worktreeColor, type Palette, type WorktreeBadgeSpec } from "../look";
 import { shortCount } from "../../shared/sidebar-logic";
+import { move } from "../../shared/project-order";
 import { CardDiff, CardLine, CardTitle } from "./hover-card";
 import {
   ProviderMark,
@@ -30,7 +31,7 @@ import { useKeyed } from "../keyed-store";
 import { type ContextMenuItem } from "../sidebar/context-menu";
 import { extText } from "../sidebar/ext-strings";
 import { workspaceCustomTitle, workspaceRowLabel } from "../workspace-naming";
-import { type BranchBelow, type Ctx, type RunningBadge } from "./context";
+import { type BranchBelow, type Ctx, type RunningBadge, type WorkspaceOrderScope } from "./context";
 import {
   ForeignProjectChip,
   PinnedProjectChip,
@@ -87,6 +88,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   open,
   lane,
   runningBadge,
+  workspaceOrder,
   ctx,
 }: {
   node: Extract<TreeNode, { kind: "workspace" }>;
@@ -95,6 +97,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   /** Null with no badge. When it joins the row above, the badge shrinks to its icon on the title line. */
   lane: Lane | null;
   runningBadge: RunningBadge | null;
+  workspaceOrder?: WorkspaceOrderScope;
   ctx: Ctx;
 }) {
   const reference = ctx.workspaceRefs.get(node.key);
@@ -121,6 +124,9 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   // restore whichever tab was focused last, often a sub-agent's chat. With no agent it is an
   // empty-workspace row, the one kind of row that is not an agent.
   const rootAgent = node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
+  const grouped = node.groupAgents !== undefined;
+  const firstKey = node.groupAgents?.[0];
+  const firstTitle = useAgent((firstKey && ctx.agentRefs.get(firstKey)) || "", (a) => a.title);
   const activeAgent = ctx.view.active.agent?.key ?? null;
   const inWorkspace = ctx.view.active.workspace?.key === node.key;
   const active = rootAgent
@@ -137,7 +143,9 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   // One name per row: the workspace's own title when it has one (usually the better, AI-made
   // one), else the agent's name, else the name Paseo derives. Renaming here sets both.
   const label = ws
-    ? workspaceRowLabel({ customTitle: ws.customTitle, name: ws.label, singleAgent: !!rootAgent, agentTitle: root?.title })
+    ? grouped
+      ? ws.title?.trim() || firstTitle?.trim() || renameFallback(null, ws.directory).name
+      : workspaceRowLabel({ customTitle: ws.customTitle, name: ws.label, singleAgent: !!rootAgent, agentTitle: root?.title })
     : undefined;
   // Pinned on the agent; a workspace pinned before pins moved to agents still counts.
   const rowPinned = ws ? (rootAgent ? ctx.isTopPinned(rootAgent.key) || ws.pinned : ws.pinned) : false;
@@ -230,7 +238,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       state={archive}
       title={label}
       target={target}
-      descendants={totalChildren}
+      descendants={grouped ? node.groupAgents?.length ?? 0 : totalChildren}
       danger={target.kind === "workspace" && target.worktree}
       p={p}
     />
@@ -252,7 +260,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   const renameModal = (
     <RenameModal
       state={rename}
-      fallback={renameFallback(ws.branch, ws.directory)}
+      fallback={renameFallback(grouped ? null : ws.branch, ws.directory)}
       p={p}
       onAiRetitle={canRetitle ? triggerAiRetitle : undefined}
     />
@@ -285,6 +293,27 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       },
       levelPinItem(node.key, ctx, te),
     ];
+    if (workspaceOrder) {
+      const { projectKey, keys } = workspaceOrder;
+      const index = keys.indexOf(node.key);
+      items.push(
+        {
+          id: "move-up",
+          label: t("moveUp"),
+          icon: "ArrowUp",
+          separatorBefore: true,
+          disabled: index <= 0,
+          onPress: () => ctx.saveWorkspaceOrder(projectKey, move(keys, [], node.key, -1)),
+        },
+        {
+          id: "move-down",
+          label: t("moveDown"),
+          icon: "ArrowDown",
+          disabled: index >= keys.length - 1,
+          onPress: () => ctx.saveWorkspaceOrder(projectKey, move(keys, [], node.key, 1)),
+        },
+      );
+    }
     const unread = ctx.unreadUnder(node.key);
     if (unread.length > 0) {
       items.push({
@@ -411,7 +440,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             style={{
               ...titleStyle(ctx, hovered || active, active),
               // An empty workspace is a place, not a session: it reads quieter than the rows around it.
-              ...(rootAgent || hovered || active ? null : { color: p.muted, fontStyle: "italic" as const }),
+              ...(rootAgent || (grouped && totalChildren > 0) || hovered || active ? null : { color: p.muted, fontStyle: "italic" as const }),
             }}
           >
             {label}
@@ -604,7 +633,7 @@ export const AgentRow = memo(function AgentRow({
   if (!agent || !reference) return null;
   const { p, g, settings } = ctx;
   const totalChildren = summary?.totalCount ?? 0;
-  const worktree = ctx.worktrees.get(worktreeKey(reference.hostId, agent.cwd)) ?? null;
+  const worktree = ctx.settings.groupByWorkspace ? null : ctx.worktrees.get(worktreeKey(reference.hostId, agent.cwd)) ?? null;
   const badge = worktreeBadge(worktree);
   const showBadge = !lane?.joinAbove;
   const badgeMode = settings.worktreeBadgeMode;

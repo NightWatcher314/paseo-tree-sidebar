@@ -8,7 +8,7 @@ import type { TreeNode } from "./tree";
 import { hiddenProjectSchema } from "./project-rpc";
 
 const Order = z.array(z.string().min(1)).max(1000);
-/** Parent key → its children's keys in order. A project's own rows go under `rootsGroup(path)`. */
+/** Parent key → its children's keys in order. A project's top rows use `rootsGroup`. */
 const NodeOrders = z.record(z.string().min(1), Order);
 export type NodeOrders = Readonly<Record<string, readonly string[]>>;
 
@@ -25,8 +25,9 @@ export const setNodeOrder = defineRpc({
   output: z.object({ ok: z.literal(true) }),
 });
 
-/** The group a project's top rows are ordered in, by its `projectOrderKey` (or, saved before hosts, its root). */
-export const rootsGroup = (projectKey: string) => `project:${projectKey}`;
+/** The two layouts save their project root orders independently. Legacy session orders used just the root path. */
+export const rootsGroup = (projectKey: string, groupByWorkspace = false) =>
+  groupByWorkspace ? `workspaces:${projectKey}` : `project:${projectKey}`;
 
 /**
  * A project's name in the saved order: its host and root folder. Orders saved before hosts were
@@ -136,6 +137,20 @@ export function placeAt(shown: readonly string[], saved: readonly string[], key:
   return [...list, ...saved.filter((k) => !kept.has(k) && kept.add(k))];
 }
 
+/** Reorders visible workspace siblings in their slots, keeping folded or pinned-away rows in place. */
+export function reorderWorkspaces(
+  roots: readonly TreeNode[],
+  saved: readonly string[],
+  reordered: readonly string[],
+): string[] {
+  const current = applyOrder(roots, saved, (node) => node.key, "last").map((node) => node.key);
+  const present = new Set(current);
+  const next = [...new Set(reordered)].filter((key) => present.has(key));
+  const moving = new Set(next);
+  let index = 0;
+  return current.map((key) => moving.has(key) ? next[index++] : key);
+}
+
 export interface BlockLayout {
   readonly key: string;
   readonly y: number;
@@ -159,15 +174,20 @@ export function dropIndex(blocks: readonly BlockLayout[], key: string, dy: numbe
 }
 
 /**
- * A project's tree in the saved order, at every depth. Top rows are newest first by default, so
- * new ones go first; children are oldest first, so new ones go last.
+ * A project's tree in the saved order, at every depth. New workspace groups go last like new
+ * projects. In the original layout, new top-level sessions go first. New children go last.
  */
-export function orderTree(roots: readonly TreeNode[], group: string, nodes: NodeOrders): TreeNode[] {
+export function orderTree(
+  roots: readonly TreeNode[],
+  group: string,
+  nodes: NodeOrders,
+  groupByWorkspace = false,
+): TreeNode[] {
   const sort = (list: readonly TreeNode[], key: string, fresh: "first" | "last"): TreeNode[] =>
     applyOrder(list, nodes[key] ?? [], (n) => n.key, fresh).map((n) =>
       n.children.length === 0 ? n : { ...n, children: sort(n.children, n.key, "last") },
     );
-  return sort(roots, group, "first");
+  return sort(roots, group, groupByWorkspace ? "last" : "first");
 }
 
 /**

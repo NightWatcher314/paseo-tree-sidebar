@@ -170,6 +170,9 @@ export function latestActivityDay(node: TreeNode, agentDay: ReadonlyMap<string, 
     if (day === undefined) return Infinity;
     latest = day;
   }
+  if (node.kind === "workspace" && node.groupAgents) {
+    for (const agent of node.groupAgents) latest = Math.max(latest, agentDay.get(agent) ?? Infinity);
+  }
   for (const child of node.children) latest = Math.max(latest, latestActivityDay(child, agentDay));
   return latest === -Infinity ? Infinity : latest;
 }

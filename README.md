@@ -6,6 +6,8 @@ A [Paseo](https://paseo.sh) sidebar for running many coding agents at once. Sub-
 
 ## What it does
 
+**Group by workspace** is off by default. Enable it in plugin settings, in a project header menu, or with **Toggle workspace grouping** in the Command Center. Each workspace gets its own row, including empty workspaces. Sub-agents stay below their parents, with links from their own workspaces. In Manual sort mode, reorder workspace rows by dragging or by using **Move up** and **Move down** in their menus.
+
 - **A tree by who started what.** Nested sessions, provider sub-agents, shells and heartbeats show under their parent. Work that lives in another project leaves a pointer row there.
 - **Quiet unless something needs you.** A finished sub-agent is not unread; its parent takes the result. One capsule per row counts what is busy below it and turns amber or red when something waits or failed.
 - **Mark as read** clears a row, everything below it, or a whole project.

@@ -8,6 +8,7 @@ import {
   EMPTY_LAST_TRAIL,
   TrailContext,
   DragTargetContext,
+  type WorkspaceOrderScope,
   type Ctx,
   PINNED_GROUP,
   type RunningBadge,
@@ -15,6 +16,7 @@ import {
 import { DragItem } from "./row";
 import { runningFoldKeys, useRunning, RunningRow, RunningMoreRow } from "./running";
 import { WorkspaceRow, AgentRow } from "./session-rows";
+import { PointerRow } from "./pointer";
 
 /** `place`: the workspace the parent row lives in, so a row names its own only when it differs. */
 export const Node = memo(function Node({
@@ -24,6 +26,7 @@ export const Node = memo(function Node({
   place,
   trailContinues,
   trailLast,
+  workspaceOrder,
   ctx,
 }: {
   node: TreeNode;
@@ -33,9 +36,11 @@ export const Node = memo(function Node({
   place: string | null;
   trailContinues: readonly boolean[];
   trailLast: boolean;
+  workspaceOrder?: WorkspaceOrderScope;
   ctx: Ctx;
 }) {
-  const hasChildren = node.children.length > 0;
+  const pointers = node.kind === "workspace" ? node.pointers : undefined;
+  const hasChildren = node.children.length > 0 || (pointers?.length ?? 0) > 0;
   const open = ctx.isNodeOpen(node.key, hasChildren);
   const visibleChildren = visibleChildrenForNode(
     node,
@@ -43,11 +48,13 @@ export const Node = memo(function Node({
     ctx.activePath,
     ctx.settings.keepActiveVisibleWhenCollapsed,
   );
+  const visiblePointers = open ? pointers : undefined;
   const lane = ctx.lane(node.key);
   const here = node.kind === "workspace" ? node.key : (ctx.agentWorkspace.get(node.key) ?? place);
   const trail = useMemo<Trail>(() => ({ continues: trailContinues, last: trailLast }), [trailContinues, trailLast]);
   const childContinues = useMemo(() => [...trailContinues, !trailLast], [trailContinues, trailLast]);
-  const target = useMemo(() => ({ group, key: node.key }), [group, node.key]);
+  const workspaceProject = workspaceOrder?.projectKey;
+  const target = useMemo(() => ({ group, key: node.key, workspaceProject }), [group, node.key, workspaceProject]);
   const runningRef = node.kind === "agent" ? ctx.agentRefs.get(node.key) : node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
   const running = useRunning(runningRef ?? null, ctx);
   const [showAllRunning, setShowAllRunning] = useState(false);
@@ -82,7 +89,7 @@ export const Node = memo(function Node({
       <TrailContext.Provider value={trail}>
         <DragTargetContext.Provider value={target}>
           {node.kind === "workspace" ? (
-            <WorkspaceRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} ctx={ctx} />
+            <WorkspaceRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} workspaceOrder={workspaceOrder} ctx={ctx} />
           ) : (
             <AgentRow node={node} depth={depth} open={open} away={here !== place ? here : null} lane={lane} runningBadge={runningBadge} ctx={ctx} />
           )}
@@ -111,9 +118,17 @@ export const Node = memo(function Node({
           depth={depth + 1}
           place={here}
           trailContinues={childContinues}
-          trailLast={i === visibleChildren.length - 1}
+          trailLast={i === visibleChildren.length - 1 && !visiblePointers?.length}
           ctx={ctx}
         />
+      ))}
+      {visiblePointers?.map((pointer, i) => (
+        <TrailContext.Provider
+          key={pointer.key}
+          value={{ continues: childContinues, last: i === visiblePointers.length - 1 }}
+        >
+          <PointerRow pointer={pointer} scope={node.key} depth={depth + 1} ctx={ctx} />
+        </TrailContext.Provider>
       ))}
     </DragItem>
   );

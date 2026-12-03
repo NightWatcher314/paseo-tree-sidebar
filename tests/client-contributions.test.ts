@@ -4,13 +4,15 @@
 // to what the real registration code contributes.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { settingsRpc } from "@getpaseo/plugin";
+import * as sidebarSettings from "../shared/sidebar-settings.ts";
 import { loadClient, createReact } from "./helpers/client-sandbox.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const APP_ID_RULE = /^[a-z][a-z0-9-]*$/;
 const message = { message: (key: string) => key };
 
-interface Contribution { method: string; field: "id" | "name"; value: unknown }
+interface Contribution { method: string; field: "id" | "name"; value: unknown; spec: Any }
 
 /** A client that records every add* contribution and refuses, like the app, an id breaking the rule. */
 function fakeClient(options: { refuse?: (method: string) => boolean } = {}) {
@@ -24,7 +26,7 @@ function fakeClient(options: { refuse?: (method: string) => boolean } = {}) {
         const field = method === "addSlashCommand" ? "name" : "id";
         const value = spec?.[field];
         if (typeof value !== "string" || !APP_ID_RULE.test(value)) throw new Error(`Invalid plugin contribution ${field}: ${JSON.stringify(value)}`);
-        contributions.push({ method, field, value });
+        contributions.push({ method, field, value, spec });
         return () => { removed.push(`${method}:${value}`); };
       };
     },
@@ -39,6 +41,9 @@ function loadEntry(warnings: unknown[][] = []) {
   const entry = loadClient<Any>("index.client.tsx", [], {
     react, globals,
     modules: {
+      "@getpaseo/plugin": { settingsRpc },
+      "./shared/sidebar-settings": sidebarSettings,
+      "./client/sidebar/ext-strings": { extText: message },
       "./client/nested-sidebar": { NestedSidebar: () => null },
       "./client/sidebar-strings": { sidebarText: message },
       "./client/sidebar/settings-screen": { SidebarSettingsScreen: () => null },
@@ -73,7 +78,7 @@ describe("contributed ids follow the app's rule (R-1)", () => {
     assert.deepEqual(idsOf("addSidebarHeaderItem"), []);
     assert.deepEqual(idsOf("addSlashCommand"), []);
     assert.deepEqual(idsOf("addWorkspaceRowBadgeItem"), ["worktree"]);
-    assert.deepEqual(idsOf("addCommandCenterItem"), []);
+    assert.deepEqual(idsOf("addCommandCenterItem"), ["toggle-workspace-grouping"]);
   });
 
   test("ids are unique within each kind of contribution", () => {
@@ -108,9 +113,9 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     let cleanup: () => void = () => undefined;
     assert.doesNotThrow(() => { cleanup = loadEntry(warnings)(client); });
     const kinds = new Set(contributions.map((c) => c.method));
-    for (const kept of ["addSidebarView", "addSettingsScreen"]) assert.ok(kinds.has(kept), kept);
+    for (const kept of ["addSidebarView", "addSettingsScreen", "addCommandCenterItem"]) assert.ok(kinds.has(kept), kept);
     assert.equal(kinds.has("addWorkspaceRowBadgeItem"), false);
-    assert.equal(contributions.length, 2, "the sidebar view and settings screen are both there");
+    assert.equal(contributions.length, 3, "the sidebar view, settings screen and command are there");
     assert.ok(warnings.some((w) => String(w[0]).includes("worktree badge")), "logged, not thrown");
     assert.doesNotThrow(() => cleanup());
   });
@@ -125,4 +130,51 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     const { client } = fakeClient({ refuse: (method) => method === "addSettingsScreen" });
     assert.throws(() => loadEntry()(client), /refused addSettingsScreen/);
   });
+});
+
+function groupingCommand() {
+  const { client, contributions } = fakeClient();
+  loadEntry()(client);
+  return contributions.find((item) => item.value === "toggle-workspace-grouping")!.spec;
+}
+
+test("the global command toggles the current settings revision and preserves other values", async () => {
+  const command = groupingCommand();
+  assert.equal(command.context, "global");
+  assert.equal(command.title, "toggleWorkspaceGrouping");
+  const rpcNames = settingsRpc(sidebarSettings.sidebarSettings.id);
+  const original = { ...sidebarSettings.DEFAULT_SIDEBAR_SETTINGS, showGeneral: false, sortMode: "manual" };
+  let values = original;
+  let revision = 0;
+  const rpc = async (contract: { name: string }, input: Any) => {
+    if (contract.name === rpcNames.read.name) {
+      return { status: "ready", values, revision: String(revision) };
+    }
+    assert.equal(contract.name, rpcNames.write.name);
+    assert.equal(input.revision, String(revision));
+    values = input.values;
+    revision++;
+    return { status: "saved", values, revision: String(revision) };
+  };
+  await command.onSelect({ rpc });
+  assert.deepEqual({ ...values }, { ...original, groupByWorkspace: !original.groupByWorkspace });
+  await command.onSelect({ rpc });
+  assert.deepEqual({ ...values }, original);
+  assert.equal(revision, 2);
+});
+
+test("the global command reports invalid settings and concurrent edits", async () => {
+  const command = groupingCommand();
+  const rpcNames = settingsRpc(sidebarSettings.sidebarSettings.id);
+  await assert.rejects(command.onSelect({
+    rpc: async (contract: { name: string }) => {
+      assert.equal(contract.name, rpcNames.read.name);
+      return { status: "invalid", revision: "r1", error: "Invalid settings" };
+    },
+  }), /Invalid settings/);
+  await assert.rejects(command.onSelect({
+    rpc: async (contract: { name: string }) => contract.name === rpcNames.read.name
+      ? { status: "ready", revision: "r1", values: sidebarSettings.DEFAULT_SIDEBAR_SETTINGS }
+      : { status: "conflict", error: "Settings changed" },
+  }), /Settings changed/);
 });

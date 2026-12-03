@@ -17,6 +17,7 @@ import {
   setSidebarState,
   toggleNodeOpenState,
   toggleProjectCollapsed,
+  workspaceGroupKey,
   type SidebarCollapseState,
   isGroupOpen as isGroupOpenIn,
   toggleGroupOpen,
@@ -83,7 +84,11 @@ export interface SidebarCollapseController {
   setTopPinned(agentKeys: readonly string[], pinned: boolean): void;
 }
 
-export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCollapseController {
+export function useSidebarCollapse(
+  defaultCollapseSubagents: boolean,
+  groupedWorkspaces: ReadonlyMap<string, unknown> | null = null,
+): SidebarCollapseController {
+  const workspaceFold = useCallback((key: string) => groupedWorkspaces?.has(key) ?? false, [groupedWorkspaces]);
   const get = useRpc(getSidebarState);
   const set = useRpc(setSidebarState);
   const queryClient = useQueryClient();
@@ -119,8 +124,8 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
 
   const isNodeOpen = useCallback(
     (nodeKey: string, hasChildren: boolean) =>
-      isNodeExplicitlyOpen(nodeKey, hasChildren, current, defaultCollapseSubagents),
-    [current, defaultCollapseSubagents],
+      isNodeExplicitlyOpen(workspaceFold(nodeKey) ? workspaceGroupKey(nodeKey) : nodeKey, hasChildren, current, !workspaceFold(nodeKey) && defaultCollapseSubagents),
+    [current, defaultCollapseSubagents, workspaceFold],
   );
 
   const toggleProject = useCallback(
@@ -134,17 +139,17 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
   const toggleNode = useCallback(
     (nodeKey: string, hasChildren: boolean) => {
       markToggle();
-      commit((prev) => toggleNodeOpenState(prev, nodeKey, hasChildren, defaultCollapseSubagents));
+      commit((prev) => toggleNodeOpenState(prev, workspaceFold(nodeKey) ? workspaceGroupKey(nodeKey) : nodeKey, hasChildren, !workspaceFold(nodeKey) && defaultCollapseSubagents));
     },
-    [commit, defaultCollapseSubagents],
+    [commit, defaultCollapseSubagents, workspaceFold],
   );
 
   const setNodeOpen = useCallback(
     (nodeKey: string, open: boolean) => {
       markToggle();
-      commit((prev) => setNodeOpenState(prev, nodeKey, open, defaultCollapseSubagents));
+      commit((prev) => setNodeOpenState(prev, workspaceFold(nodeKey) ? workspaceGroupKey(nodeKey) : nodeKey, open, !workspaceFold(nodeKey) && defaultCollapseSubagents));
     },
-    [commit, defaultCollapseSubagents],
+    [commit, defaultCollapseSubagents, workspaceFold],
   );
 
   const isGroupOpen = useCallback((key: string) => isGroupOpenIn(key, current), [current]);
