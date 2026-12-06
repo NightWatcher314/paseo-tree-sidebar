@@ -11,15 +11,14 @@ const tables: Record<string, Table> = {
   extText: extText.resources as Table,
 };
 
-// The languages the sidebar table supports: English and Simplified Chinese, region-less zh included.
-const languages = Object.keys(tables.sidebarText).sort();
+const languages = ["en", "ko", "zh", "zh-CN"];
 const placeholders = (text: string) => [...new Set(text.match(/\{\{\s*[\w.]+\s*\}\}/g) ?? [])].map((p) => p.replace(/\s/g, "")).sort();
 
-test("the language list is English and Simplified Chinese", () => {
-  assert.deepEqual(languages, ["en", "zh", "zh-CN"]);
-});
-
 for (const [name, table] of Object.entries(tables)) {
+  test(`${name}: supports English, Korean and Simplified Chinese including base zh`, () => {
+    assert.deepEqual(Object.keys(table).sort(), languages);
+  });
+
   test(`${name}: every supported language exists and has every English key`, () => {
     const en = table.en;
     assert.ok(en, "English is required");

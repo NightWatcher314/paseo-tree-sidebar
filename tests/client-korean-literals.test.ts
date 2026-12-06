@@ -2,10 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 import ts from "typescript";
 
-const root = new URL("../client/", import.meta.url).pathname;
-const resources = new Set(["sidebar-strings.ts", "chat-strings.ts"]);
+const root = fileURLToPath(new URL("../client/", import.meta.url));
+const resources = new Set(["sidebar-strings.ts", "chat-strings.ts", join("sidebar", "ext-strings.ts")]);
 
 async function files(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true });
