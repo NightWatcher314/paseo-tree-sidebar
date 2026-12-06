@@ -1,12 +1,12 @@
 // One node of the tree with the rows under it, and its copy in the pinned section.
 import { memo, useCallback, useMemo, useState } from "react";
 import { type TreeNode } from "../../shared/tree";
-import { visibleChildrenForNode } from "../../shared/sidebar-logic";
 import { capEntries, entryTrails, isWaitingEntry, runningOpenByDefault } from "../../shared/running-items";
 import { useKeyed } from "../keyed-store";
 import {
   type Trail,
   EMPTY_LAST_TRAIL,
+  NO_NODES,
   TrailContext,
   DragTargetContext,
   type Ctx,
@@ -14,6 +14,7 @@ import {
   type RunningBadge,
 } from "./context";
 import { DragItem } from "./row";
+import { SessionBatchRow } from "./batch-row";
 import { runningFoldKeys, useRunning, RunningRow, RunningMoreRow } from "./running";
 import { WorkspaceRow, AgentRow } from "./session-rows";
 
@@ -38,12 +39,16 @@ export const Node = memo(function Node({
 }) {
   const hasChildren = node.children.length > 0;
   const open = ctx.isNodeOpen(node.key, hasChildren);
-  const visibleChildren = visibleChildrenForNode(
-    node,
-    open,
-    ctx.activePath,
-    ctx.settings.keepActiveVisibleWhenCollapsed,
-  );
+  const activeChildKey = useKeyed(ctx.activeNodeChild, hasChildren && !open ? node.key : "") ?? null;
+  const rawVisibleChildren = open
+    ? node.children
+    : hasChildren && ctx.settings.keepActiveVisibleWhenCollapsed && activeChildKey !== null
+      ? node.children.filter((child) => child.key === activeChildKey)
+      : NO_NODES;
+  const childBatchKey = `${ctx.pinnedScope ? "pin:" : ""}node:${node.key}`;
+  const cappedChildren = useKeyed(ctx.groupCaps, open && hasChildren ? childBatchKey : "") ?? null;
+  const visibleChildren = open && cappedChildren ? cappedChildren.visible : rawVisibleChildren;
+  const showChildBatchRow = open && cappedChildren !== null && (cappedChildren.hiddenCount > 0 || cappedChildren.canCollapse);
   const lane = useKeyed(ctx.lanes, node.key) ?? null;
   const here = node.kind === "workspace" ? node.key : (ctx.agentWorkspace.get(node.key) ?? place);
   const trail = useMemo<Trail>(() => ({ continues: trailContinues, last: trailLast }), [trailContinues, trailLast]);
@@ -61,13 +66,16 @@ export const Node = memo(function Node({
     () => ctx.toggleGroup(runningDefault ? runningKeys.closed : runningKeys.opened),
     [ctx, runningDefault, runningKeys.closed, runningKeys.opened],
   );
-  const holdsFocusedSubagent = runningRef !== undefined && runningRef.key === ctx.focusedSubagentParentKey;
+  const focusedEntryKey = useKeyed(ctx.focusedSubagentEntry, runningRef?.key ?? "") ?? null;
+  const holdsFocusedSubagent = focusedEntryKey !== null;
   const keepFocusedSubagentOpen = holdsFocusedSubagent && ctx.settings.keepActiveVisibleWhenCollapsed;
   const runningShown = running.length > 0 && ((hasChildren ? open : runningOpen) || keepFocusedSubagentOpen);
   const capped = showAllRunning
     ? { visible: running, hidden: 0 }
-    : capEntries(running, ctx.settings.maxRunningRows, holdsFocusedSubagent ? ctx.focusedSubagentEntryKey : null);
-  const runningTrails = runningShown ? entryTrails(capped.visible, capped.hidden > 0 || visibleChildren.length > 0) : [];
+    : capEntries(running, ctx.settings.maxRunningRows, focusedEntryKey);
+  const runningTrails = runningShown
+    ? entryTrails(capped.visible, capped.hidden > 0 || visibleChildren.length > 0 || showChildBatchRow)
+    : [];
   const runningBadge = useMemo<RunningBadge | null>(
     () =>
       running.length > 0
@@ -104,7 +112,7 @@ export const Node = memo(function Node({
           ))
         : null}
       {runningShown && capped.hidden > 0 ? (
-        <TrailContext.Provider value={{ continues: childContinues, last: visibleChildren.length === 0 }}>
+        <TrailContext.Provider value={{ continues: childContinues, last: visibleChildren.length === 0 && !showChildBatchRow }}>
           <RunningMoreRow hidden={capped.hidden} depth={depth + 1} onPress={() => setShowAllRunning(true)} ctx={ctx} />
         </TrailContext.Provider>
       ) : null}
@@ -116,10 +124,23 @@ export const Node = memo(function Node({
           depth={depth + 1}
           place={here}
           trailContinues={childContinues}
-          trailLast={i === visibleChildren.length - 1}
+          trailLast={i === visibleChildren.length - 1 && !showChildBatchRow}
           ctx={ctx}
         />
       ))}
+      {showChildBatchRow && cappedChildren ? (
+        <TrailContext.Provider value={{ continues: childContinues, last: true }}>
+          <SessionBatchRow
+            hiddenCount={cappedChildren.hiddenCount}
+            canCollapse={cappedChildren.canCollapse}
+            hiddenStatus={cappedChildren.hiddenStatus}
+            depth={depth + 1}
+            onExpand={() => ctx.expandGroupBatch(childBatchKey, rawVisibleChildren, new Set(cappedChildren.visible.map((n) => n.key)))}
+            onCollapse={() => ctx.collapseGroupBatch(childBatchKey)}
+            ctx={ctx}
+          />
+        </TrailContext.Provider>
+      ) : null}
     </DragItem>
   );
 });

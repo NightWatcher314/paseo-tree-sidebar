@@ -17,7 +17,7 @@ import {
   TrailContext,
   type DragTarget,
   DragTargetContext,
-  DragStateContext,
+  dragItemKey,
   type Ctx,
   type RunningBadge,
 } from "./context";
@@ -76,20 +76,19 @@ export function DragItem({
   children: ReactNode;
 }) {
   const { register } = ctx;
-  const { drag, dropMark } = useContext(DragStateContext);
+  const dragState = useKeyed(ctx.dragItems, dragItemKey(target));
   const ref = useCallback((node: View | null) => register(target, "item", node), [register, target]);
-  const same = (t: DragTarget | null) => t !== null && t.group === target.group && t.key === target.key;
-  const dragged = same(drag) ? drag : null;
-  const mark = same(dropMark) ? dropMark!.edge : null;
+  const dy = dragState?.dy ?? null;
+  const mark = dragState?.mark ?? null;
   return (
     <View
       ref={ref}
       style={{
         paddingBottom,
         // The dragged item follows the pointer above the others.
-        ...(dragged
+        ...(dy !== null
           ? {
-              transform: [{ translateY: dragged.dy }],
+              transform: [{ translateY: dy }],
               zIndex: 10,
               opacity: 0.85,
               borderRadius: 8,
@@ -231,9 +230,7 @@ export function Row({
   const showBorder = selected || flashing || (active && sel.borderColor !== "transparent");
   const opacity = useReveal();
   const details = useRowCard(card !== undefined && !ctx.compact && (cardAlways || settings.rowLayout !== "single"));
-  return (
-    <ContextMenuArea onContextMenu={onContextMenu}>
-    <Animated.View style={{ opacity }}>
+  const inner = (
     <View {...dragSource}>
     <Pressable
       ref={details.ref}
@@ -318,8 +315,11 @@ export function Row({
       {children(hovered)}
     </Pressable>
     </View>
-    </Animated.View>
-    {details.anchor && card ? <RowCard anchor={details.anchor} p={p}>{card()}</RowCard> : null}
+  );
+  return (
+    <ContextMenuArea onContextMenu={onContextMenu}>
+      {opacity === 1 ? inner : <Animated.View style={{ opacity }}>{inner}</Animated.View>}
+      {details.anchor && card ? <RowCard anchor={details.anchor} p={p}>{card()}</RowCard> : null}
     </ContextMenuArea>
   );
 }

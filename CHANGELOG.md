@@ -7,6 +7,31 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-07
+
+### Added
+
+- Per-group session folding threshold (`Sessions shown per group`, default `5`, configurable `0–20`
+  or Off): each project and expanded parent session caps visible rows and folds overflow into an
+  `"N more"` row with hidden unread/waiting/failed counts, batch expansion, and one-click `"Show
+  less"`. Active, running, waiting, failed and level-pinned rows always stay visible (level-pinned
+  rows do not count toward the quota), and a single extra row shows directly instead of folding into
+  `"1 more"`.
+
+### Changed
+
+- Stabilized the shared sidebar render context by moving active-row, active-path, focused-subagent,
+  group-cap, background-work, pending-permission and drag state into keyed subscriptions
+  (`KeyedStore`), sharing one reduced-motion listener across the tree, skipping `Animated.View` on
+  resting rows, and lazy-mounting archive/rename dialogs only while open.
+- Reorganized the Tree Sidebar settings screen into focused sections (Appearance & Highlight,
+  Sections & Pinning, Sorting & Folding, Running Work, Hover Buttons, Reset), added optimistic
+  coalesced saving with debounced numeric steppers and quick presets, hid inactive dependent rows,
+  disabled Worktree badge with an explanatory hint in Minimal layout, replaced the six hover-action
+  switches with a compact icon chip grid, added a customized-settings counter and Reset confirmation
+  dialog, made the live preview collapsible on narrow viewports, and synced the preview with
+  `pinnedLeaveProject`, `maxRunningRows`, `maxVisibleSessions` and `olderAfterDays`.
+
 ## [0.13.0] - 2026-12-04
 
 ### Added

@@ -42,7 +42,8 @@ export const NO_RUNNING: RunningEntry[] = [];
 /** What a session row shows under it: its provider sub-agents and live background work. */
 export function useRunning(ref: AgentRef | null, ctx: Ctx): RunningEntry[] {
   const enabled = ctx.settings.showRunningItems;
-  const count = ref && ctx.backgroundWorkAgentKeys.has(ref.key) ? 1 : 0;
+  const hasBg = useKeyed(ctx.backgroundWorkAgents, enabled && ref ? ref.key : "") === true;
+  const count = hasBg ? 1 : 0;
   const background = useBackgroundWork(ref, count, enabled);
   useSeedSubagents(ref, ctx.subagents, enabled);
   const subagents = useAgentSubagents(ctx.subagents, ref);
@@ -161,12 +162,8 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
 
   const workspaceKey = ctx.agentWorkspace.get(parent.key) ?? null;
   const workspaceRef = workspaceKey ? (ctx.workspaceRefs.get(workspaceKey) ?? null) : null;
-  const nav = ctx.view.navigation as typeof ctx.view.navigation & {
-    openProviderSubagent?(targetParent: AgentRef, subagentId: string): void;
-  };
   const canOpenWithLayout = canOpenSubagentWithLayout(ctx.workspaceLayout, ctx.ownHost, parent, workspaceRef);
-  const canOpenSubagentTab =
-    entry.type === "subagent" && (canOpenWithLayout || typeof nav.openProviderSubagent === "function");
+  const canOpenSubagentTab = entry.type === "subagent" && (canOpenWithLayout || ctx.hasOpenProviderSubagent);
   const canOpenBgTab =
     entry.type === "background" &&
     canOpenBackgroundWorkTab(ctx.workspaceLayout, ctx.openPanel, ctx.ownHost, parent, workspaceRef);
@@ -180,32 +177,34 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
 
   const openSubagent = (placement?: WorkspaceTabPlacement) => {
     if (entry.type !== "subagent") return;
+    const view = ctx.getView();
     openProviderSubagentTab({
       parent,
       subagentId: entry.subagent.id,
       placement,
       ownHost: ctx.ownHost,
       workspaceRef,
-      activeWorkspaceKey: ctx.view.active.workspace?.key ?? null,
+      activeWorkspaceKey: view.active.workspace?.key ?? null,
       workspaceLayout: ctx.workspaceLayout,
-      navigation: ctx.view.navigation,
-      dismiss: ctx.view.dismiss,
+      navigation: view.navigation,
+      dismiss: view.dismiss,
     });
   };
 
   const openBackground = (placement?: WorkspaceTabPlacement): boolean => {
     if (entry.type !== "background") return false;
+    const view = ctx.getView();
     return openBackgroundWorkTab({
       parent,
       item: entry.item,
       placement,
       ownHost: ctx.ownHost,
       workspaceRef,
-      activeWorkspaceKey: ctx.view.active.workspace?.key ?? null,
+      activeWorkspaceKey: view.active.workspace?.key ?? null,
       workspaceLayout: ctx.workspaceLayout,
       openPanel: ctx.openPanel,
-      navigation: ctx.view.navigation,
-      dismiss: ctx.view.dismiss,
+      navigation: view.navigation,
+      dismiss: view.dismiss,
     });
   };
 
@@ -251,7 +250,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
           label: t("runningOpenParent"),
           icon: "ArrowUpRight",
           separatorBefore: items.length > 0,
-          onPress: () => ctx.view.navigation.openAgent(parent),
+          onPress: () => ctx.getView().navigation.openAgent(parent),
         },
         {
           id: "copy-title",
@@ -311,7 +310,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
         label: t("runningOpenParent"),
         icon: "ArrowUpRight",
         separatorBefore: true,
-        onPress: () => ctx.view.navigation.openAgent(parent),
+        onPress: () => ctx.getView().navigation.openAgent(parent),
       },
     );
     if (command) {
@@ -347,9 +346,10 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
     if (canOpenBgTab && openBackground()) {
       return;
     }
-    const onParent = ctx.view.active.agent?.key === parent.key && !ctx.hasFocusedSubagentTab;
+    const view = ctx.getView();
+    const onParent = view.active.agent?.key === parent.key && ctx.focusedSubagentEntry.get(parent.key) === undefined;
     if (!onParent) {
-      ctx.view.navigation.openAgent(parent);
+      view.navigation.openAgent(parent);
       return;
     }
     // Remote hosts cannot open this plugin's local agent panel: when already on the parent session,

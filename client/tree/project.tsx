@@ -5,7 +5,6 @@ import { useAgent, useHosts, useProject, useTranslation, useWorkspace, type Proj
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { type ProjectTree, type TreeNode, type TreePointer } from "../../shared/tree";
 import { worktreeKey } from "../../shared/project-rpc";
-import { visibleRootsForProject } from "../../shared/sidebar-logic";
 import { worktreeBadge, type Bucket } from "../look";
 import { ProviderMark, StatusMark, agentBucket } from "../marks";
 import { CardDiff, CardLine, CardTitle } from "./hover-card";
@@ -30,6 +29,7 @@ import {
 } from "./context";
 import { ProjectName, DragItem, Row, titleStyle, Glyph, useDragSource } from "./row";
 import { ArchiveButton } from "../archive";
+import { SessionBatchRow } from "./batch-row";
 import { Node } from "./node";
 
 /** The head of one host's section, shown when more than one host is configured. */
@@ -73,21 +73,30 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
   const idle = !ctx.reordering && open && !chat ? (project.idle ?? NO_NODES) : NO_NODES;
   // Rows moved to the pinned section still belong here: the project is not empty for them.
   const empty = project.roots.length === 0 && (project.pointers?.length ?? 0) === 0 && !project.movedOut;
+  const activeRootKey = useKeyed(ctx.activeProjectRoot, project.projectKey) ?? null;
   const shownRoots = ctx.reordering
     ? NO_NODES
-    : visibleRootsForProject(project, open, ctx.activePath, ctx.settings.keepActiveVisibleWhenCollapsed);
+    : open
+      ? project.roots
+      : ctx.settings.keepActiveVisibleWhenCollapsed && activeRootKey !== null
+        ? project.roots.filter((root) => root.key === activeRootKey)
+        : NO_NODES;
   // One "Inactive" group at the end of the project: sessions quiet for `olderAfterDays` (General
   // only by default; never the open one or one pinned in its level), then empty workspaces.
   const isOlder = (node: TreeNode) => {
-    return ctx.isOlderRoot(node.key) && node.key !== ctx.activePath.activeNodeKey && !ctx.activePath.ancestorNodes.has(node.key) && !ctx.isLevelPinned(node.key);
+    return ctx.isOlderRoot(node.key) && node.key !== activeRootKey && !ctx.isLevelPinned(node.key);
   };
   const older = open ? shownRoots.filter(isOlder) : NO_NODES;
-  const visibleRoots = older.length > 0 ? shownRoots.filter((node) => !isOlder(node)) : shownRoots;
+  const activeRoots = older.length > 0 ? shownRoots.filter((node) => !isOlder(node)) : shownRoots;
+  const batchGroupKey = `proj:${project.projectKey}`;
+  const capped = useKeyed(ctx.groupCaps, open ? batchGroupKey : "") ?? null;
+  const visibleRoots = open && capped ? capped.visible : activeRoots;
+  const showBatchRow = open && capped !== null && (capped.hiddenCount > 0 || capped.canCollapse);
   const inactive = older.length > 0 && idle.length > 0 ? [...older, ...idle] : older.length > 0 ? older : idle;
   // The key the idle-workspaces group used, so a group someone opened stays open.
   const inactiveKey = `idle:${project.projectKey}`;
   const inactiveOpen = ctx.isGroupOpen(inactiveKey);
-  const hasVisibleBody = visibleRoots.length > 0 || pointers.length > 0 || inactive.length > 0 || (open && empty);
+  const hasVisibleBody = visibleRoots.length > 0 || showBatchRow || pointers.length > 0 || inactive.length > 0 || (open && empty);
   const projectsGroup = ctx.projectsGroup(project.projectKey);
   const target = useMemo(() => ({ group: projectsGroup, key: project.projectKey }), [projectsGroup, project.projectKey]);
   const group = ctx.rootGroup(project.projectKey);
@@ -127,10 +136,23 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
           depth={0}
           place={null}
           trailContinues={EMPTY_LAST_TRAIL.continues}
-          trailLast={i === visibleRoots.length - 1 && pointers.length === 0 && inactive.length === 0}
+          trailLast={i === visibleRoots.length - 1 && !showBatchRow && pointers.length === 0 && inactive.length === 0}
           ctx={ctx}
         />
       ))}
+      {showBatchRow && capped ? (
+        <TrailContext.Provider value={pointers.length === 0 && inactive.length === 0 ? EMPTY_LAST_TRAIL : EMPTY_MID_TRAIL}>
+          <SessionBatchRow
+            hiddenCount={capped.hiddenCount}
+            canCollapse={capped.canCollapse}
+            hiddenStatus={capped.hiddenStatus}
+            depth={0}
+            onExpand={() => ctx.expandGroupBatch(batchGroupKey, activeRoots, new Set(capped.visible.map((n) => n.key)))}
+            onCollapse={() => ctx.collapseGroupBatch(batchGroupKey)}
+            ctx={ctx}
+          />
+        </TrailContext.Provider>
+      ) : null}
       {pointers.map((pointer, i) => (
         <TrailContext.Provider key={pointer.key} value={i === pointers.length - 1 && inactive.length === 0 ? EMPTY_LAST_TRAIL : EMPTY_MID_TRAIL}>
           <PointerRow pointer={pointer} projectKey={project.projectKey} ctx={ctx} />
@@ -316,7 +338,8 @@ export function PointedAgentRow({
   const worktree = useKeyed(ctx.worktrees, reference && agent ? worktreeKey(reference.hostId, agent.cwd) : "") ?? null;
   const badge = worktreeBadge(worktree);
   const title = agent?.title || agent?.provider || agentKey;
-  const active = ctx.view.active.agent?.key === agentKey;
+  const active = useKeyed(ctx.activeRow, agentKey) === true;
+  const pendingPerm = useKeyed(ctx.pendingPermissions, reference?.key ?? "") === true;
   const diff = wsKey && ws && ws.additions !== null && ws.deletions !== null ? { additions: ws.additions, deletions: ws.deletions } : null;
 
   const buildMenuItems = (): ContextMenuItem[] => {
@@ -377,7 +400,7 @@ export function PointedAgentRow({
       depth={1}
       active={active}
       label={title}
-      onPress={() => (reference ? ctx.view.navigation.openAgent(reference) : undefined)}
+      onPress={() => (reference ? ctx.getView().navigation.openAgent(reference) : undefined)}
       onLongPress={() => ctx.openContextMenu(title, 16, 16, buildMenuItems(), detailLines)}
       onContextMenu={(x, y) => ctx.openContextMenu(title, x, y, buildMenuItems(), detailLines)}
       card={
@@ -398,7 +421,7 @@ export function PointedAgentRow({
           <Text numberOfLines={1} style={titleStyle(ctx, hovered, active)}>
             {title}
           </Text>
-          {agent && reference ? <StatusMark bucket={agentBucket(agent, ctx.hasPendingPermission(reference))} p={p} /> : null}
+          {agent && reference ? <StatusMark bucket={agentBucket(agent, pendingPerm)} p={p} /> : null}
         </>
       )}
     </Row>
@@ -410,7 +433,7 @@ export function StartChatRow({ reference, ctx }: { reference: ProjectRef; ctx: C
   const { t } = useTranslation(sidebarText);
   const { p } = ctx;
   return (
-    <Row depth={0} active={false} label={t("startChat")} onPress={() => ctx.view.navigation.openProject(reference)} ctx={ctx}>
+    <Row depth={0} active={false} label={t("startChat")} onPress={() => ctx.getView().navigation.openProject(reference)} ctx={ctx}>
       {(hovered) => (
         <>
           <Glyph name="SquarePen" ctx={ctx} />
@@ -457,8 +480,8 @@ export const ProjectRow = memo(function ProjectRow({
   const workspaceUrgency: Bucket = !open ? (projectUrgency ?? "done") : "done";
   const urgent = hasPendingPermission ? "needs_input" : workspaceUrgency;
   // Folded over the workspace that is open right now: the header is the only place left to show it.
-  const activeKey = ctx.view.active.workspace?.key ?? null;
-  const holdsActive = !open && activeKey !== null && ctx.workspaceProject.get(activeKey) === reference.key;
+  const activeInProject = useKeyed(ctx.activeWorkspaceProject, reference.key) === true;
+  const holdsActive = !open && activeInProject;
   const { p, g } = ctx;
   if (!name || !project) return null;
 
@@ -467,7 +490,7 @@ export const ProjectRow = memo(function ProjectRow({
       id: "new-session",
       label: chat ? tc("newChat") : te("newSession"),
       icon: "SquarePen",
-      onPress: () => ctx.view.navigation.openProject(reference),
+      onPress: () => ctx.getView().navigation.openProject(reference),
     },
     {
       id: "toggle-project",
@@ -601,7 +624,7 @@ export const ProjectRow = memo(function ProjectRow({
         accessibilityRole="button"
         accessibilityLabel={chat ? tc("newChat") : t("newWorkspaceIn", { name })}
         hitSlop={6}
-        onPress={ctx.guard(() => ctx.view.navigation.openProject(reference))}
+        onPress={ctx.guard(() => ctx.getView().navigation.openProject(reference))}
         style={({ pressed }) => ({
           position: "absolute",
           right: 6,

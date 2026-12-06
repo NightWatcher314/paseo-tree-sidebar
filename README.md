@@ -10,7 +10,7 @@ A [Paseo](https://paseo.sh) sidebar for running many coding agents at once. Sub-
 - **Tabs for sub-agents and background work.** Press a provider sub-agent (Paseo 0.19+) or a background task on this host to open its own tab (or side pane), with live output logs for Claude Code shells and monitors and run history for heartbeats.
 - **Quiet unless something needs you.** A finished sub-agent is not unread; its parent takes the result. One capsule per row counts what is busy below it and turns amber or red when something waits or failed.
 - **Mark as read** clears a row, everything below it, or a whole project.
-- **Tidy up in one go.** Quiet sessions and empty workspaces fold into an Inactive group per project, which archives as a whole.
+- **Keep long lists tidy.** Each project and expanded parent caps visible sessions (5 by default) into a batch-expandable "N more" row while keeping active, running, waiting, failed and pinned rows visible. Quiet sessions and empty workspaces fold into an Inactive group per project, which archives as a whole.
 - **Worktree badges** show the branch and worktree folder of each session, one color per worktree.
 - **Pins, drag to reorder, rename, archive, hide projects**, and a General project for chats outside any project.
 

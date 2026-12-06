@@ -1,10 +1,15 @@
 // The settings screen's live preview: a small made-up sidebar drawn with the same marks, capsule,
 // pins and hover buttons as the tree, following every setting that changes how the tree looks.
-import type { ReactNode } from "react";
-import { Text, View } from "react-native";
+import { useState, type ReactNode } from "react";
+import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { computeGeometry, type SidebarGeometry, type SidebarSettings } from "../../shared/sidebar-settings";
+import {
+  computeGeometry,
+  effectiveOlderScope,
+  type SidebarGeometry,
+  type SidebarSettings,
+} from "../../shared/sidebar-settings";
 import { selectionColors, type Bucket, type Palette } from "../look";
 import { ProviderMark, StatusMark } from "../marks";
 import { HOVER_ICON, SUB_LINE, SubLine } from "../tree/row";
@@ -37,20 +42,53 @@ interface PreviewRow {
   readonly topPin?: boolean;
   readonly chip?: string;
   readonly detail?: string;
+  readonly badges?: readonly { readonly text: string; readonly color: string }[];
   readonly diff?: { readonly additions: number; readonly deletions: number };
 }
 
-export function LivePreview({ settings, p }: { settings: SidebarSettings; p: Palette }) {
+const PREVIEW_RUNNING: readonly PreviewRow[] = [
+  { key: "shell", depth: 2, label: "npm test", icon: "SquareTerminal", muted: true, detail: "2m" },
+  { key: "watch", depth: 2, label: "tsc --watch", icon: "SquareTerminal", muted: true, detail: "5m" },
+  { key: "lint", depth: 2, label: "eslint", icon: "SquareTerminal", muted: true, detail: "18s" },
+];
+
+const PREVIEW_TOTAL_SESSIONS = 10;
+
+export function LivePreview({
+  settings,
+  p,
+  collapsible = false,
+  defaultExpanded = true,
+}: {
+  settings: SidebarSettings;
+  p: Palette;
+  collapsible?: boolean;
+  defaultExpanded?: boolean;
+}) {
   const { t } = useTranslation(extText);
   const { t: ts } = useTranslation(sidebarText);
   const { t: tc } = useTranslation(chatText);
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const open = !collapsible || expanded;
   const g = computeGeometry(settings);
   const folded = settings.defaultCollapseSubagents;
+  const olderScope = effectiveOlderScope(settings);
+
+  const visibleRunning = settings.showRunningItems ? PREVIEW_RUNNING.slice(0, settings.maxRunningRows) : [];
+  const hiddenRunning = settings.showRunningItems ? Math.max(0, PREVIEW_RUNNING.length - visibleRunning.length) : 0;
+  const hiddenSessions =
+    settings.maxVisibleSessions > 0 && settings.maxVisibleSessions < PREVIEW_TOTAL_SESSIONS
+      ? PREVIEW_TOTAL_SESSIONS - settings.maxVisibleSessions
+      : 0;
+  const hiddenUnread = Math.min(2, hiddenSessions);
 
   const pinned: PreviewRow[] = settings.showPinnedSection
-    ? [{ key: "pinned", depth: 0, label: t("previewPinned"), provider: "codex", topPin: true, chip: "api", status: "done" }]
+    ? [{ key: "pinned", depth: 0, label: t("previewPinned"), provider: "codex", topPin: true, chip: t("previewProject"), status: "done" }]
     : [];
   const project: PreviewRow[] = [
+    ...(settings.showPinnedSection && !settings.pinnedLeaveProject
+      ? [{ key: "pinned-in-project", depth: 0, label: t("previewPinned"), provider: "codex", topPin: true, status: "done" } satisfies PreviewRow]
+      : []),
     {
       key: "parent",
       depth: 0,
@@ -58,12 +96,13 @@ export function LivePreview({ settings, p }: { settings: SidebarSettings; p: Pal
       provider: "claude",
       status: "running",
       diff: { additions: 142, deletions: 38 },
-      capsule: { busy: 1, total: settings.showRunningItems ? 3 : 2, open: true },
+      capsule: { busy: 1, total: settings.showRunningItems ? 2 + PREVIEW_RUNNING.length : 2, open: true },
     },
     { key: "active", depth: 1, label: t("previewActive"), provider: "claude", active: true, badge: true, levelPin: true, status: "done" },
     { key: "deep", depth: 2, label: t("previewDeep"), provider: "codex", status: "running" },
-    ...(settings.showRunningItems
-      ? [{ key: "shell", depth: 2, label: "npm test", icon: "SquareTerminal", muted: true, detail: "2m" } satisfies PreviewRow]
+    ...visibleRunning,
+    ...(hiddenRunning > 0
+      ? [{ key: "running-more", depth: 2, label: t("runningMore", { n: hiddenRunning }), icon: "Ellipsis", muted: true } satisfies PreviewRow]
       : []),
     { key: "hover", depth: 0, label: t("previewHover"), provider: "codex", hovered: true, status: "done" },
     {
@@ -80,13 +119,41 @@ export function LivePreview({ settings, p }: { settings: SidebarSettings; p: Pal
           { key: "folded-b", depth: 1, label: t("previewFinished"), provider: "codex", status: "attention" } satisfies PreviewRow,
         ]
       : []),
+    ...(hiddenSessions > 0
+      ? [
+          {
+            key: "more",
+            depth: 0,
+            label: t("sessionsMore", { n: hiddenSessions }),
+            icon: "Ellipsis",
+            muted: true,
+            badges: hiddenUnread > 0 ? [{ text: t("sessionsHiddenUnread", { n: hiddenUnread }), color: p.accent }] : undefined,
+          } satisfies PreviewRow,
+        ]
+      : []),
     // Empty workspaces always fold here; quiet sessions too when the setting covers every project.
-    { key: "inactive", depth: 0, label: ts("inactiveGroup", { n: settings.olderSessions === "all" ? 4 : 1 }), icon: "ChevronRight", muted: true },
+    {
+      key: "inactive",
+      depth: 0,
+      label: ts("inactiveGroup", { n: olderScope === "all" ? 4 : 1 }),
+      detail: olderScope === "all" ? t("olderPreviewDetail", { n: settings.olderAfterDays }) : undefined,
+      icon: "ChevronRight",
+      muted: true,
+    },
   ];
   const general: PreviewRow[] = [
     { key: "chat", depth: 0, label: t("previewChat"), provider: "claude", status: "done" },
-    ...(settings.olderSessions !== "off"
-      ? [{ key: "chat-older", depth: 0, label: ts("inactiveGroup", { n: 6 }), icon: "ChevronRight", muted: true } satisfies PreviewRow]
+    ...(olderScope !== "off"
+      ? [
+          {
+            key: "chat-older",
+            depth: 0,
+            label: ts("inactiveGroup", { n: 6 }),
+            detail: t("olderPreviewDetail", { n: settings.olderAfterDays }),
+            icon: "ChevronRight",
+            muted: true,
+          } satisfies PreviewRow,
+        ]
       : []),
   ];
 
@@ -100,31 +167,65 @@ export function LivePreview({ settings, p }: { settings: SidebarSettings; p: Pal
         padding: 10,
       }}
     >
-      <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600", marginBottom: 6 }}>{t("previewHeading")}</Text>
-      {pinned.length > 0 ? (
-        <View style={{ paddingBottom: 6, marginBottom: Math.max(4, g.projectBlockGap - 2), borderBottomWidth: 1, borderBottomColor: p.guide }}>
-          {pinned.map((row) => (
-            <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} guides={false} />
-          ))}
-        </View>
-      ) : null}
-      {settings.showHostHeaders ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 8, marginBottom: 4 }}>
-          <Icon name="Server" size={12} color={p.muted} />
-          <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600", letterSpacing: 0.4 }}>{t("previewHost")}</Text>
-        </View>
-      ) : null}
-      <ProjectHeader label={t("previewProject")} g={g} p={p} />
-      {project.map((row) => (
-        <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} />
-      ))}
-      {settings.showGeneral ? (
+      {collapsible ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={open ? t("previewHide") : t("previewShow")}
+          accessibilityState={{ expanded: open }}
+          onPress={() => setExpanded((prev) => !prev)}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            marginBottom: open ? 8 : 0,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
+            <Icon name="Eye" size={13} color={p.muted} />
+            <Text style={{ color: p.foreground, fontSize: 12, fontWeight: "600" }}>{t("previewHeading")}</Text>
+            {!open ? (
+              <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11, flexShrink: 1 }}>
+                · {t("previewCollapsedHint")}
+              </Text>
+            ) : null}
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <Text style={{ color: p.muted, fontSize: 11 }}>{open ? t("previewHide") : t("previewShow")}</Text>
+            <Icon name={open ? "ChevronUp" : "ChevronDown"} size={13} color={p.muted} />
+          </View>
+        </Pressable>
+      ) : (
+        <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600", marginBottom: 6 }}>{t("previewHeading")}</Text>
+      )}
+      {open ? (
         <>
-          <View style={{ height: g.projectBlockGap }} />
-          <ProjectHeader label={tc("title")} g={g} p={p} />
-          {general.map((row) => (
+          {pinned.length > 0 ? (
+            <View style={{ paddingBottom: 6, marginBottom: Math.max(4, g.projectBlockGap - 2), borderBottomWidth: 1, borderBottomColor: p.guide }}>
+              {pinned.map((row) => (
+                <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} guides={false} />
+              ))}
+            </View>
+          ) : null}
+          {settings.showHostHeaders ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 8, marginBottom: 4 }}>
+              <Icon name="Server" size={12} color={p.muted} />
+              <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600", letterSpacing: 0.4 }}>{t("previewHost")}</Text>
+            </View>
+          ) : null}
+          <ProjectHeader label={t("previewProject")} g={g} p={p} />
+          {project.map((row) => (
             <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} />
           ))}
+          {settings.showGeneral ? (
+            <>
+              <View style={{ height: g.projectBlockGap }} />
+              <ProjectHeader label={tc("title")} g={g} p={p} />
+              {general.map((row) => (
+                <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} />
+              ))}
+            </>
+          ) : null}
         </>
       ) : null}
     </View>
@@ -265,6 +366,11 @@ function PreviewRowView({
       {layout === "single" ? (
         <>
           {title}
+          {row.badges?.map((b) => (
+            <Text key={b.text} style={{ fontSize: 11, color: b.color, fontVariant: ["tabular-nums"] }}>
+              {b.text}
+            </Text>
+          ))}
           {chip}
           <View style={{ flex: 1 }} />
           {badge}

@@ -35,6 +35,7 @@ export function flattenVisibleRowKeys(
   isNodeOpen: (nodeKey: string, hasChildren: boolean) => boolean,
   activePath: ActivePath,
   keepActiveVisible: boolean,
+  capGroup?: (groupKey: string, nodes: readonly TreeNode[]) => readonly TreeNode[],
 ): string[] {
   const keys: string[] = [];
   const visit = (nodes: readonly TreeNode[]) => {
@@ -43,13 +44,15 @@ export function flattenVisibleRowKeys(
       const hasChildren = node.children.length > 0;
       if (!hasChildren) continue;
       const open = isNodeOpen(node.key, true);
-      const children = visibleChildrenForNode(node, open, activePath, keepActiveVisible);
+      const rawChildren = visibleChildrenForNode(node, open, activePath, keepActiveVisible);
+      const children = open && capGroup ? capGroup(`node:${node.key}`, rawChildren) : rawChildren;
       visit(children);
     }
   };
   for (const block of blocks) {
     const open = isProjectOpen(block.projectKey);
-    const roots = visibleRootsForProject(block, open, activePath, keepActiveVisible);
+    const rawRoots = visibleRootsForProject(block, open, activePath, keepActiveVisible);
+    const roots = open && capGroup ? capGroup(`proj:${block.projectKey}`, rawRoots) : rawRoots;
     visit(roots);
   }
   return keys;

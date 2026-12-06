@@ -551,8 +551,20 @@ test("RunningRow opens sub-agent and background-work tabs on ownHost, dismisses 
   const wsRef = { kind: "workspace", key: '["srv_a","ws_1"]', hostId: "srv_a", id: "ws_1" };
   const tabKey = (wl.subagentTabKey as (h: string, p: string, s: string) => string)("srv_a", "ag_1", "sub_1");
 
+  const defaultView = {
+    active: { workspace: wsRef, agent: parentRef },
+    navigation: {
+      openWorkspace: (r: { id: string }) => actions.push(`ws:${r.id}`),
+      openAgent: (r: { id: string }) => actions.push(`agent:${r.id}`),
+      openTerminal: () => {},
+      openProject: () => {},
+    },
+    dismiss: () => actions.push("dismiss"),
+  };
+
   const makeCtx = (overrides: Record<string, unknown> = {}) => ({
     ownHost: "srv_a",
+    hasOpenProviderSubagent: false,
     workspaceLayout: (wsId: string) => ({
       open: (target: { panelId: string; params?: Record<string, string> }, opts?: { placement?: { type: string } }) => {
         const paramKey = target.params?.subagentId ?? target.params?.agentId ?? "";
@@ -566,7 +578,10 @@ test("RunningRow opens sub-agent and background-work tabs on ownHost, dismisses 
       subscribe: () => () => {},
       get: (k: string) => (k === tabKey ? true : undefined),
     },
-    hasFocusedSubagentTab: false,
+    focusedSubagentEntry: {
+      subscribe: () => () => {},
+      get: () => undefined,
+    },
     compact: false,
     p: { foreground: "#fff", muted: "#888", danger: "#f00" },
     g: { titleLine: 18, titleFontSize: 13 },
@@ -576,16 +591,7 @@ test("RunningRow opens sub-agent and background-work tabs on ownHost, dismisses 
     subagents: {
       dismiss: (_ref: unknown, id: string) => dismissed.push(id),
     },
-    view: {
-      active: { workspace: wsRef, agent: parentRef },
-      navigation: {
-        openWorkspace: (r: { id: string }) => actions.push(`ws:${r.id}`),
-        openAgent: (r: { id: string }) => actions.push(`agent:${r.id}`),
-        openTerminal: () => {},
-        openProject: () => {},
-      },
-      dismiss: () => actions.push("dismiss"),
-    },
+    getView: () => defaultView,
     guard: <T extends (...args: never[]) => unknown>(fn: T) => fn,
     openContextMenu: (
       title: string,
@@ -690,7 +696,7 @@ test("RunningRow opens sub-agent and background-work tabs on ownHost, dismisses 
   openedMenu = null;
   const awayCtx = makeCtx({
     ownHost: "srv_other",
-    view: {
+    getView: () => ({
       active: { workspace: wsRef, agent: { kind: "agent", key: '["srv_a","ag_other"]', hostId: "srv_a", id: "ag_other" } },
       navigation: {
         openWorkspace: (r: { id: string }) => actions.push(`ws:${r.id}`),
@@ -699,7 +705,7 @@ test("RunningRow opens sub-agent and background-work tabs on ownHost, dismisses 
         openProject: () => {},
       },
       dismiss: () => actions.push("dismiss"),
-    },
+    }),
   });
   const bgAway = expand(mount(mod.RunningRow, { entry: bgEntry, parent: parentRef, depth: 1, ctx: awayCtx }).tree());
   findAll(bgAway, (el) => el.type === "Row")[0]!.props.onPress();

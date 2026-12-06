@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useAgents, useRpc, useTranslation, type AgentRef } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { useToast } from "@getpaseo/plugin/client/ui";
@@ -28,20 +28,24 @@ export function useMarkRead(blocks: readonly ProjectTree[], agentRefs: ReadonlyM
   const nodes = useMemo(() => indexNodes(blocks), [blocks]);
   const byProject = useMemo(() => new Map(blocks.map((b) => [b.projectKey, b.roots] as const)), [blocks]);
 
-  const unreadUnder = useCallback(
-    (key: string) => {
-      const node = nodes.get(key);
-      return node ? unreadAgentsIn([node], unread) : [];
-    },
-    [nodes, unread],
+  // Menu-only lookups: read fresh state through refs so unread churn never invalidates sidebar Ctx.
+  const latest = useRef({ nodes, byProject, unread, agentRefs });
+  latest.current = { nodes, byProject, unread, agentRefs };
+
+  const unreadUnder = useCallback((key: string) => {
+    const node = latest.current.nodes.get(key);
+    return node ? unreadAgentsIn([node], latest.current.unread) : [];
+  }, []);
+  const unreadInProject = useCallback(
+    (key: string) => unreadAgentsIn(latest.current.byProject.get(key) ?? [], latest.current.unread),
+    [],
   );
-  const unreadInProject = useCallback((key: string) => unreadAgentsIn(byProject.get(key) ?? [], unread), [byProject, unread]);
 
   const markRead = useCallback(
     (keys: readonly string[]) => {
       const byHost = new Map<string, string[]>();
       for (const key of keys) {
-        const ref = agentRefs.get(key);
+        const ref = latest.current.agentRefs.get(key);
         if (!ref) continue;
         byHost.set(ref.hostId, [...(byHost.get(ref.hostId) ?? []), ref.id]);
       }
@@ -59,7 +63,7 @@ export function useMarkRead(blocks: readonly ProjectTree[], agentRefs: ReadonlyM
         })
         .catch(() => toast.error(t("markReadFailed")));
     },
-    [agentRefs, mark, toast, t],
+    [mark, toast, t],
   );
 
   return { unreadUnder, unreadInProject, markRead };

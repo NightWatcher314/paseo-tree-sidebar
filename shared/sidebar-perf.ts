@@ -258,6 +258,46 @@ export function sameTerminalBucket<T extends { readonly key: string }>(
   );
 }
 
+export function sameCappedSessions<T extends { readonly key: string }>(
+  a: {
+    readonly visible: readonly T[];
+    readonly hiddenCount: number;
+    readonly canCollapse: boolean;
+    readonly hiddenStatus: { readonly waitingCount: number; readonly failedCount: number; readonly unreadCount: number };
+  },
+  b: {
+    readonly visible: readonly T[];
+    readonly hiddenCount: number;
+    readonly canCollapse: boolean;
+    readonly hiddenStatus: { readonly waitingCount: number; readonly failedCount: number; readonly unreadCount: number };
+  },
+): boolean {
+  if (a === b) return true;
+  if (
+    a.hiddenCount !== b.hiddenCount ||
+    a.canCollapse !== b.canCollapse ||
+    a.hiddenStatus.waitingCount !== b.hiddenStatus.waitingCount ||
+    a.hiddenStatus.failedCount !== b.hiddenStatus.failedCount ||
+    a.hiddenStatus.unreadCount !== b.hiddenStatus.unreadCount ||
+    a.visible.length !== b.visible.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.visible.length; i += 1) {
+    if (a.visible[i] !== b.visible[i]) return false;
+  }
+  return true;
+}
+
+export interface DragItemState {
+  readonly dy: number | null;
+  readonly mark: "top" | "bottom" | null;
+}
+
+export function sameDragItemState(a: DragItemState, b: DragItemState): boolean {
+  return a.dy === b.dy && a.mark === b.mark;
+}
+
 /**
  * The next map with every value that did not change kept as the previous object, and the previous
  * map itself when nothing changed, so rows reading one key re-render only when their value does.

@@ -10,8 +10,8 @@ import {
 import { type WorktreeInfo } from "../../shared/project-rpc";
 import { type Lane, type TreeNode, type TreePointer } from "../../shared/tree";
 import { type SidebarGeometry, type SidebarSettings } from "../../shared/sidebar-settings";
-import { type ActivePath } from "../../shared/sidebar-logic";
-import { type NodeDescendantSummary } from "../../shared/sidebar-perf";
+import { type CappedSessionsResult } from "../../shared/sidebar-logic";
+import { type DragItemState, type NodeDescendantSummary } from "../../shared/sidebar-perf";
 import { type Palette } from "../look";
 import type { Bucket } from "../look";
 import { type ProviderSubagents } from "../running-items";
@@ -70,15 +70,8 @@ export interface DropMark extends DragTarget {
   readonly edge: "top" | "bottom";
 }
 
-/** Volatile 60fps drag/drop state, kept separate from Ctx so drag moves never invalidate memoized rows. */
-export interface DragState {
-  readonly drag: Drag | null;
-  readonly dropMark: DropMark | null;
-}
-
-export const EMPTY_DRAG_STATE: DragState = { drag: null, dropMark: null };
-
-export const DragStateContext = createContext<DragState>(EMPTY_DRAG_STATE);
+/** Stable lookup key for `dragItems` KeyedStore, so 60fps drag frames only re-render affected items. */
+export const dragItemKey = (target: DragTarget) => `${target.group}\u0000${target.key}`;
 
 /** A branch among a row's nested sessions, ready to draw. */
 export interface BranchBelow {
@@ -89,21 +82,30 @@ export interface BranchBelow {
 }
 
 export interface Ctx {
-  view: PluginSidebarViewProps;
+  /** Stable getter returning the latest PluginSidebarViewProps for event handlers (navigation, dismiss, active check). */
+  getView(): PluginSidebarViewProps;
+  /** True when the host navigation object exposes `openProviderSubagent`. */
+  hasOpenProviderSubagent: boolean;
   /** The host id of the daemon serving this plugin, once known; null before or when unavailable. */
   ownHost: string | null;
   /** Paseo 0.19+ workspace layout handle source, used to open and track `paseo/subagent` and `tree-sidebar/background-work` tabs on `ownHost`. */
   workspaceLayout?: WorkspaceLayoutGetter;
   /** Paseo 0.16.1+ plugin panel opener fallback when `workspaceLayout` is absent. */
   openPanel?: OpenPluginPanel;
+  /** True for the currently active row key (workspace, agent, or pointed agent). */
+  activeRow: KeyedStore<boolean>;
+  /** True for the project holding the currently active workspace (for collapsed project headers). */
+  activeWorkspaceProject: KeyedStore<boolean>;
+  /** Project key → root node key on the active path (for collapsed projects and older-root exemption). */
+  activeProjectRoot: KeyedStore<string>;
+  /** Parent node key → direct child node key on the active path (for collapsed branches). */
+  activeNodeChild: KeyedStore<string>;
   /** True for the currently focused running-item tab key (`subagentTabKey` or `backgroundWorkTabKey`), so only that row re-renders. */
   activeSubagent: KeyedStore<boolean>;
-  /** Parent `AgentRef.key` of the focused running-item tab (`paseo/subagent` or `tree-sidebar/background-work`) on `ownHost`. */
-  focusedSubagentParentKey: string | null;
-  /** Running-entry key (`sub:<id>` or `bg:<id>`) of the focused running-item tab, kept visible past `maxRunningRows`. */
-  focusedSubagentEntryKey: string | null;
-  /** True when the focused tab in the active workspace is a sub-agent or background-work panel rather than a root chat. */
-  hasFocusedSubagentTab: boolean;
+  /** Parent `AgentRef.key` → focused running-entry key (`sub:<id>` or `bg:<id>`), kept visible past `maxRunningRows`. */
+  focusedSubagentEntry: KeyedStore<string>;
+  /** Drag offset and drop-mark edge per `dragItemKey(target)`; at most 2 entries active during 60fps drag. */
+  dragItems: KeyedStore<DragItemState>;
   /** The host's name, when more than one host is configured (the sidebar is then split by host); else null. */
   hostLabel(hostId: string): string | null;
   /**
@@ -122,12 +124,12 @@ export interface Ctx {
   p: Palette;
   g: SidebarGeometry;
   settings: SidebarSettings;
-  activePath: ActivePath;
   compact: boolean;
   workspaceRefs: ReadonlyMap<string, WorkspaceRef>;
   projectRefs: ReadonlyMap<string, ProjectRef>;
   agentRefs: ReadonlyMap<string, AgentRef>;
-  hasPendingPermission(ref: AgentRef): boolean;
+  /** True for agents currently waiting on a permission request, keyed by `AgentRef.key`. */
+  pendingPermissions: KeyedStore<boolean>;
   /** Provider sub-agents (Claude Agent/Task/Workflow, Codex sub-threads) per host. */
   subagents: ProviderSubagents;
   agentWorkspace: ReadonlyMap<string, string>;
@@ -141,8 +143,8 @@ export interface Ctx {
   projectPendingPermissions: KeyedStore<boolean>;
   /** Most urgent workspace indicator per project computed once at top level. */
   projectUrgent: KeyedStore<Bucket>;
-  /** Agents that currently have live background work, replacing per-node `useAgent` hooks. */
-  backgroundWorkAgentKeys: ReadonlySet<string>;
+  /** Agents that currently have live background work, keyed so churn never invalidates Ctx. */
+  backgroundWorkAgents: KeyedStore<boolean>;
   /** The git worktree of each session folder on the plugin's own host, keyed by `worktreeKey(hostId, cwd)`;
    *  folders outside git and other hosts' folders are absent. */
   worktrees: KeyedStore<Extract<WorktreeInfo, { kind: "git" }>>;
@@ -166,6 +168,12 @@ export interface Ctx {
   /** A project's top-level row with nothing active in it, or under it, for `olderAfterDays`; it
    *  folds into the project's "Inactive" group (see `olderSessions`). */
   isOlderRoot(nodeKey: string): boolean;
+  /** Precomputed per-group `maxVisibleSessions` cap results, keyed by `proj:<key>`, `node:<key>`, or `pin:node:<key>`. */
+  groupCaps: KeyedStore<CappedSessionsResult>;
+  /** Reveals one more batch of hidden rows in `groupKey` (session-only memory state). */
+  expandGroupBatch(groupKey: string, nodes: readonly TreeNode[], visibleKeys: ReadonlySet<string>): void;
+  /** Collapses `groupKey` back to `settings.maxVisibleSessions`. */
+  collapseGroupBatch(groupKey: string): void;
   /** True for the row briefly highlighted after a jump to it (a pointer row's root). */
   flashing: KeyedStore<boolean>;
   /** Opens the project, highlights the row and scrolls it into view. */

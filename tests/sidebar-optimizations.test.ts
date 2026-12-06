@@ -21,6 +21,8 @@ import { worktreeKey, type WorktreeInfo } from "../shared/project-rpc.ts";
 import * as sidebarPerf from "../shared/sidebar-perf.ts";
 import {
   sameBranchList,
+  sameCappedSessions,
+  sameDragItemState,
   sameGitWorktree,
   sameLane,
   sameTerminalBucket,
@@ -313,7 +315,7 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
     const agentKey = '["h1","sub1"]';
     const wsKey = '["h1","ws_sub1"]';
     const ctx: Any = {
-      view: { active: { agent: null, workspace: null }, navigation: { openAgent() {} } },
+      getView: () => ({ active: { agent: null, workspace: null }, navigation: { openAgent() {} } }),
       p: palette,
       g: computeGeometry(settings),
       settings,
@@ -321,6 +323,8 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
       workspaceRefs: new Map([[wsKey, { key: wsKey, id: "ws_sub1", hostId: "h1" }]]),
       projectRefs: new Map(),
       agentWorkspace: new Map([[agentKey, wsKey]]),
+      activeRow: storeOf([]),
+      pendingPermissions: storeOf([[agentKey, true]]),
       descendantSummary: storeOf([]),
       selectedRows: storeOf([]),
       workspaceTerminals: storeOf([]),
@@ -328,7 +332,6 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
       branchesBelow: storeOf([]),
       isTopPinned: () => true,
       isLevelPinned: () => false,
-      hasPendingPermission: () => true,
       unreadUnder: () => [],
       markRead() {},
       setTopPinned() {},
@@ -438,12 +441,13 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
     const agentKey = '["h1","pointed"]';
     const ctx: Any = {
       p: palette,
-      view: { active: { agent: null }, navigation: { openAgent() {} } },
+      getView: () => ({ active: { agent: null }, navigation: { openAgent() {} } }),
       agentRefs: new Map([[agentKey, { key: agentKey, id: "pointed", hostId: "h1" }]]),
       agentWorkspace: new Map([[agentKey, '["h1","ws1"]']]),
       workspaceRefs: new Map([['["h1","ws1"]', { key: '["h1","ws1"]', id: "ws1", hostId: "h1" }]]),
+      activeRow: EMPTY_KEYED_STORE,
+      pendingPermissions: EMPTY_KEYED_STORE,
       worktrees: EMPTY_KEYED_STORE,
-      hasPendingPermission: () => false,
       reveal: (proj: string, root: string) => revealed.push([proj, root]),
       unreadUnder: () => [agentKey],
       markRead: (keys: string[]) => marked.push(keys),
@@ -581,5 +585,320 @@ describe("7. event-driven worktree refresh (throttle, merge, and server fresh by
       clearWorktreeCache();
       rmSync(repo, { recursive: true, force: true });
     }
+  });
+});
+
+describe("8. P0 + P1 client rendering optimizations", () => {
+  test("sameCappedSessions and sameDragItemState preserve map identity when unchanged", () => {
+    const n1 = { kind: "agent" as const, key: "a1", children: [] };
+    const n2 = { kind: "agent" as const, key: "a2", children: [] };
+    const cap1 = {
+      visible: [n1],
+      hiddenCount: 2,
+      canCollapse: false,
+      hiddenStatus: { waitingCount: 1, failedCount: 0, unreadCount: 1 },
+    };
+    const m1 = new Map([["proj:p1", cap1]]);
+    const m2 = new Map([
+      [
+        "proj:p1",
+        {
+          visible: [n1],
+          hiddenCount: 2,
+          canCollapse: false,
+          hiddenStatus: { waitingCount: 1, failedCount: 0, unreadCount: 1 },
+        },
+      ],
+    ]);
+    assert.equal(shareUnchanged(m1, m2, sameCappedSessions), m1);
+
+    const m3 = new Map([
+      [
+        "proj:p1",
+        {
+          visible: [n1, n2],
+          hiddenCount: 1,
+          canCollapse: true,
+          hiddenStatus: { waitingCount: 1, failedCount: 0, unreadCount: 0 },
+        },
+      ],
+    ]);
+    assert.notEqual(shareUnchanged(m1, m3, sameCappedSessions), m1);
+
+    const d1 = new Map([["g\0k", { dy: 12, mark: "top" as const }]]);
+    assert.equal(shareUnchanged(d1, new Map([["g\0k", { dy: 12, mark: "top" as const }]]), sameDragItemState), d1);
+    assert.notEqual(shareUnchanged(d1, new Map([["g\0k", { dy: 14, mark: "top" as const }]]), sameDragItemState), d1);
+  });
+
+  test("useReduceMotion shares one AccessibilityInfo listener across all subscribers and cleans up on last unmount", async () => {
+    let addCalls = 0;
+    let removeCalls = 0;
+    let emitChange: ((value: boolean) => void) | null = null;
+    const marks = loadClient<Any>("client/marks.tsx", ["subscribeReduceMotion", "getReduceMotionSnapshot"], {
+      modules: {
+        "react-native": {
+          AccessibilityInfo: {
+            isReduceMotionEnabled: () => Promise.resolve(false),
+            addEventListener: (_event: string, cb: (value: boolean) => void) => {
+              addCalls += 1;
+              emitChange = cb;
+              return { remove: () => { removeCalls += 1; } };
+            },
+          },
+          Animated: { Value: function Value() {} },
+          Easing: { linear: () => 0 },
+          Platform: { OS: "web" },
+          Text: "Text",
+          View: "View",
+        },
+      },
+    });
+
+    let ticksA = 0;
+    let ticksB = 0;
+    const unsubA = marks.subscribeReduceMotion(() => { ticksA += 1; });
+    const unsubB = marks.subscribeReduceMotion(() => { ticksB += 1; });
+    assert.equal(addCalls, 1, "only one AccessibilityInfo listener is registered for multiple rows");
+    assert.equal(marks.getReduceMotionSnapshot(), false);
+
+    emitChange!(true);
+    assert.equal(marks.getReduceMotionSnapshot(), true);
+    assert.equal(ticksA, 1);
+    assert.equal(ticksB, 1);
+
+    unsubA();
+    assert.equal(removeCalls, 0, "listener stays active while another subscriber remains");
+    unsubB();
+    assert.equal(removeCalls, 1, "listener is removed once the last subscriber unmounts");
+  });
+
+  test("useMarkRead keeps callback identities stable across unread changes while reading fresh data", () => {
+    let unreadKeys = ["a1"];
+    const slots: unknown[] = [];
+    let idx = 0;
+    const depReact = {
+      useRef<T>(initial: T) {
+        const i = idx++;
+        if (!(i in slots)) slots[i] = { current: initial };
+        return slots[i] as { current: T };
+      },
+      useMemo<T>(factory: () => T, deps?: unknown[]) {
+        const i = idx++;
+        const prev = slots[i] as { value: T; deps?: unknown[] } | undefined;
+        if (prev && deps && prev.deps && deps.length === prev.deps.length && deps.every((d, k) => Object.is(d, prev.deps![k]))) {
+          return prev.value;
+        }
+        const value = factory();
+        slots[i] = { value, deps };
+        return value;
+      },
+      useCallback<T>(fn: T, deps?: unknown[]) {
+        return depReact.useMemo(() => fn, deps);
+      },
+    };
+    const markFn = async () => ({ done: true });
+    const toastObj = { show() {}, error() {} };
+    const tFn = (k: string) => k;
+    const { useMarkRead } = loadClient<Any>("client/mark-read.ts", [], {
+      react: depReact,
+      modules: {
+        "@getpaseo/plugin/client": {
+          useTranslation: () => ({ t: tFn }),
+          useRpc: () => markFn,
+          useAgents: () => unreadKeys.map((key) => ({ key, id: key, hostId: "h1" })),
+        },
+        "@getpaseo/plugin/client/ui": {
+          useToast: () => toastObj,
+        },
+        "../shared/mark-read": {
+          indexNodes: (blocks: Any[]) => new Map(blocks.flatMap((b) => b.roots.map((r: Any) => [r.key, r]))),
+          unreadAgentsIn: (nodes: Any[], unread: Set<string>) => nodes.map((n) => n.key).filter((k) => unread.has(k)),
+        },
+      },
+    });
+
+    const blocks = [{ projectKey: "p1", roots: [{ kind: "agent", key: "a1", children: [] }, { kind: "agent", key: "a2", children: [] }] }];
+    const agentRefs = new Map([["a1", { key: "a1", id: "a1", hostId: "h1" }], ["a2", { key: "a2", id: "a2", hostId: "h1" }]]);
+
+    idx = 0;
+    const first = useMarkRead(blocks, agentRefs);
+    assert.deepEqual(plain(first.unreadUnder("a1")), ["a1"]);
+    assert.deepEqual(plain(first.unreadInProject("p1")), ["a1"]);
+
+    unreadKeys = ["a2"];
+    idx = 0;
+    const second = useMarkRead(blocks, agentRefs);
+    assert.equal(second.unreadUnder, first.unreadUnder);
+    assert.equal(second.unreadInProject, first.unreadInProject);
+    assert.equal(second.markRead, first.markRead);
+    assert.deepEqual(plain(second.unreadUnder("a1")), []);
+    assert.deepEqual(plain(second.unreadInProject("p1")), ["a2"]);
+  });
+
+  test("Row skips Animated.View when opacity is 1 and DragItem reads only its own dragItems key", () => {
+    const subscribedKeys: string[] = [];
+    let revealOpacity: unknown = 1;
+    const baseReact = createReact();
+    const { Row, DragItem } = loadClient<Any>("client/tree/row.tsx", [], {
+      react: { ...baseReact.react, useContext: () => null },
+      modules: {
+        "react-native": {
+          Animated: { View: "AnimatedView" },
+          Pressable: "Pressable",
+          Text: "Text",
+          View: "View",
+        },
+        "../keyed-store": {
+          useKeyed: (store: Any, key: string) => {
+            subscribedKeys.push(key);
+            return store.get(key);
+          },
+        },
+        "./reveal": { useReveal: () => revealOpacity },
+        "./hover-card": { RowCard: "RowCard", useRowCard: () => ({ open: false, hovered: false, hover: {} }) },
+        "../sidebar/context-menu": { ContextMenuArea: "ContextMenuArea" },
+        "./context": {
+          TrailContext: { Provider: "TrailProvider" },
+          DragTargetContext: { Provider: "DragTargetProvider" },
+          dragItemKey: (t: { group: string; key: string }) => `${t.group}\0${t.key}`,
+        },
+      },
+    });
+
+    const settings = DEFAULT_SIDEBAR_SETTINGS;
+    const baseCtx: Any = {
+      p: { foreground: "#fff", muted: "#888", background: "#000", accent: "#09f", accentTint: "#012", accentBorder: "#046", hover: "#111", pressed: "#222", guide: "#333" },
+      g: computeGeometry(settings),
+      settings,
+      compact: false,
+      pinnedScope: false,
+      selectionActive: false,
+      flashing: EMPTY_KEYED_STORE,
+      selectedRows: EMPTY_KEYED_STORE,
+      dragItems: {
+        get: (k: string) => (k === "grp\0rowA" ? { dy: 24, mark: "bottom" } : undefined),
+        subscribe: () => () => {},
+      },
+      register() {},
+      pressed() {},
+      guard: <T>(fn: T) => fn,
+      scrollToRow() {},
+    };
+
+    const restingRow = Row({ depth: 0, active: false, label: "A", onPress() {}, ctx: baseCtx, children: () => null });
+    assert.equal(findAll(restingRow, (el) => el.type === "AnimatedView").length, 0, "opacity=1 skips Animated.View");
+
+    revealOpacity = { __animatedValue: 0.4 };
+    const fadingRow = Row({ depth: 0, active: false, label: "A", onPress() {}, ctx: baseCtx, children: () => null });
+    assert.equal(findAll(fadingRow, (el) => el.type === "AnimatedView").length, 1, "animated opacity mounts Animated.View");
+
+    const dragged = DragItem({ target: { group: "grp", key: "rowA" }, inset: 12, ctx: baseCtx, children: "body" });
+    assert.deepEqual(plain(dragged.props.style.transform), [{ translateY: 24 }]);
+    assert.equal(dragged.props.style.zIndex, 10);
+
+    const sibling = DragItem({ target: { group: "grp", key: "rowB" }, inset: 12, ctx: baseCtx, children: "body" });
+    assert.equal(sibling.props.style.transform, undefined);
+    assert.ok(subscribedKeys.includes("grp\0rowA"));
+    assert.ok(subscribedKeys.includes("grp\0rowB"));
+  });
+
+  test("AgentRow lazy-mounts ArchiveModal and RenameModal only while confirming or editing", () => {
+    let archiveConfirming = false;
+    let renameEditing = false;
+    const { AgentRow } = loadClient<Any>("client/tree/session-rows.tsx", [], {
+      modules: {
+        "../../shared/project-rpc": projectRpc,
+        "@getpaseo/plugin/client": {
+          useAgent: (_ref: unknown, sel: (a: Any) => Any) =>
+            sel({ title: "Session", provider: "claude", status: "idle", requiresAttention: false, attentionReason: null, parentAgent: null, cwd: "/repo" }),
+          useWorkspace: (_ref: unknown, sel: (w: Any) => Any) => sel({ kind: "worktree", indicator: "idle", branch: "main", diffStat: null }),
+          usePaseo: () => ({}),
+          useTranslation: () => ({ t: (k: string) => k }),
+        },
+        "@getpaseo/plugin/client/ui": { Icon: "Icon", copyText: async () => {}, useToast: () => ({ show() {}, error() {} }) },
+        "../archive": {
+          ArchiveModal: "ArchiveModal",
+          useArchive: (target: Any) => ({ confirming: archiveConfirming, pending: false, target, begin() {}, cancel() {}, confirm() {} }),
+        },
+        "../rename": {
+          RenameModal: "RenameModal",
+          renameFallback: () => ({ kind: "folder", name: "repo" }),
+          useAgentRename: () => ({ available: true, editing: renameEditing, begin() {} }),
+          useCarrierRename: () => ({ available: true, editing: false, begin() {} }),
+        },
+        "../keyed-store": { useKeyed: (store: Any, key: string) => store.get(key) },
+        "../marks": {
+          ProviderMark: "ProviderMark",
+          StatusMark: "StatusMark",
+          WorktreeBadge: "WorktreeBadge",
+          WorktreeBar: "WorktreeBar",
+          WorktreeBranchText: "WorktreeBranchText",
+          WorktreeMark: "WorktreeMark",
+          agentBucket: () => "done",
+          isAgentTurnActive: () => false,
+          mostUrgent: () => "done",
+          workspaceIndicator: () => "done",
+        },
+        "../look": { worktreeBadge: () => null, worktreeColor: () => "c1" },
+        "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
+        "./row": {
+          ForeignProjectChip: "ForeignProjectChip",
+          PinnedProjectChip: () => null,
+          ProjectName: "ProjectName",
+          SUB_LINE: 16,
+          SubLine: "SubLine",
+          pinnedProject: () => undefined,
+          readSelectionModifiers: () => ({}),
+          Row: "Row",
+          RowCapsule: "RowCapsule",
+          HoverActions: "HoverActions",
+          levelPinItem: () => ({ id: "level-pin", label: "pinLevel", icon: "Pin", onPress() {} }),
+          PinMark: "PinMark",
+          titleStyle: () => ({}),
+          Glyph: "Glyph",
+        },
+      },
+    });
+
+    const settings = DEFAULT_SIDEBAR_SETTINGS;
+    const agentKey = '["h1","ag1"]';
+    const ctx: Any = {
+      getView: () => ({ active: { agent: null, workspace: null }, navigation: { openAgent() {} } }),
+      p: { muted: "m", foreground: "f", background: "bg", accent: "a", accentTint: "at", accentBorder: "ab", success: "s", danger: "d", dangerTint: "dt", warning: "w", warningTint: "wt", running: "r", hover: "h", pressed: "p", guide: "g", worktrees: ["c1"] },
+      g: computeGeometry(settings),
+      settings,
+      agentRefs: new Map([[agentKey, { key: agentKey, id: "ag1", hostId: "h1" }]]),
+      workspaceRefs: new Map(),
+      projectRefs: new Map(),
+      agentWorkspace: new Map(),
+      activeRow: EMPTY_KEYED_STORE,
+      pendingPermissions: EMPTY_KEYED_STORE,
+      descendantSummary: EMPTY_KEYED_STORE,
+      selectedRows: EMPTY_KEYED_STORE,
+      workspaceTerminals: EMPTY_KEYED_STORE,
+      worktrees: EMPTY_KEYED_STORE,
+      branchesBelow: EMPTY_KEYED_STORE,
+      isTopPinned: () => false,
+      isLevelPinned: () => false,
+      unreadUnder: () => [],
+      markRead() {},
+      setTopPinned() {},
+      toggleSelectRow() {},
+      handleRowSelect: () => true,
+      setRowDescriptor() {},
+      openContextMenu() {},
+      openBatchContextMenu() {},
+    };
+    const node = { kind: "agent" as const, key: agentKey, children: [] };
+
+    const idleTree = AgentRow({ node, depth: 0, open: false, away: null, lane: null, runningBadge: null, ctx });
+    assert.equal(findAll(idleTree, (el) => el.type === "ArchiveModal").length, 0);
+    assert.equal(findAll(idleTree, (el) => el.type === "RenameModal").length, 0);
+
+    archiveConfirming = true;
+    renameEditing = true;
+    const activeTree = AgentRow({ node, depth: 0, open: false, away: null, lane: null, runningBadge: null, ctx });
+    assert.equal(findAll(activeTree, (el) => el.type === "ArchiveModal").length, 1);
+    assert.equal(findAll(activeTree, (el) => el.type === "RenameModal").length, 1);
   });
 });

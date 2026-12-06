@@ -1,7 +1,8 @@
-// Pure sidebar tree logic: active-path preservation through collapsed branches
-// and timestamp/manual sorting.
+// Pure sidebar tree logic: active-path preservation through collapsed branches,
+// per-group session folding thresholds, and timestamp/manual sorting.
 import type { TreeNode, ProjectTree } from "./tree";
 import type { SidebarSortMode } from "./sidebar-settings";
+import type { AgentStatusEntry, NodeDescendantSummary } from "./sidebar-perf";
 
 export interface NodeMeta {
   readonly lastPromptMs: number;
@@ -179,4 +180,182 @@ export function shortCount(n: number): string {
   if (n < 1000) return String(n);
   const cut = (value: number, unit: string) => `${value < 10 ? Math.floor(value * 10) / 10 : Math.floor(value)}${unit}`;
   return n < 1e6 ? cut(n / 1000, "k") : cut(n / 1e6, "M");
+}
+
+export interface HiddenStatusSummary {
+  readonly waitingCount: number;
+  readonly failedCount: number;
+  readonly unreadCount: number;
+}
+
+export interface CappedSessionsResult {
+  readonly visible: readonly TreeNode[];
+  readonly hiddenCount: number;
+  readonly canCollapse: boolean;
+  readonly hiddenStatus: HiddenStatusSummary;
+}
+
+export interface CapSessionOptions {
+  /** Base threshold (`0` disables folding). */
+  readonly threshold: number;
+  /** Current limit for this group (defaults to `threshold`; grows by batches on expand). */
+  readonly limit?: number;
+  readonly isLevelPinned?: (nodeKey: string) => boolean;
+  readonly isActive?: (nodeKey: string) => boolean;
+  readonly isUrgent?: (node: TreeNode) => boolean;
+  readonly isWaiting?: (node: TreeNode) => boolean;
+  readonly isFailed?: (node: TreeNode) => boolean;
+  readonly isUnread?: (node: TreeNode) => boolean;
+}
+
+const EMPTY_HIDDEN_STATUS: HiddenStatusSummary = { waitingCount: 0, failedCount: 0, unreadCount: 0 };
+
+/** True when a node or any descendant is actively running, waiting for input/permission, or failed. */
+export function isNodeUrgentForCap(
+  node: TreeNode,
+  agentStatus: ReadonlyMap<string, AgentStatusEntry>,
+  descendantSummary: ReadonlyMap<string, NodeDescendantSummary>,
+): boolean {
+  const ownKey = node.kind === "agent" ? node.key : node.agentKey;
+  if (ownKey) {
+    const status = agentStatus.get(ownKey);
+    if (
+      status &&
+      (status.bucket === "running" ||
+        status.bucket === "needs_input" ||
+        status.bucket === "failed" ||
+        status.activeTurn ||
+        status.pendingPermission)
+    ) {
+      return true;
+    }
+  }
+  const summary = descendantSummary.get(node.key);
+  return Boolean(
+    summary &&
+      (summary.runningCount > 0 ||
+        summary.needsCount > 0 ||
+        summary.failedCount > 0 ||
+        summary.hasActiveDescendants ||
+        summary.hasPendingPermission),
+  );
+}
+
+/** True when a node or its subtree has unread finished output (`attention`). */
+export function isNodeUnreadForCap(
+  node: TreeNode,
+  agentStatus: ReadonlyMap<string, AgentStatusEntry>,
+  descendantSummary: ReadonlyMap<string, NodeDescendantSummary>,
+): boolean {
+  const ownKey = node.kind === "agent" ? node.key : node.agentKey;
+  if (ownKey && agentStatus.get(ownKey)?.bucket === "attention") return true;
+  return descendantSummary.get(node.key)?.urgentBelow === "attention";
+}
+
+function selectWithLimit(
+  nodes: readonly TreeNode[],
+  limit: number,
+  options: CapSessionOptions,
+): { visible: TreeNode[]; hidden: TreeNode[] } {
+  const isPinned = options.isLevelPinned;
+  const isActive = options.isActive;
+  const isUrgent = options.isUrgent;
+  const visible: TreeNode[] = [];
+  const hidden: TreeNode[] = [];
+  let normalSeen = 0;
+
+  for (const node of nodes) {
+    // Level-pinned rows lead the list and do not consume the quota.
+    if (isPinned?.(node.key)) {
+      visible.push(node);
+      continue;
+    }
+    if (normalSeen < limit) {
+      normalSeen += 1;
+      visible.push(node);
+      continue;
+    }
+    if (isActive?.(node.key) || isUrgent?.(node)) {
+      visible.push(node);
+      continue;
+    }
+    hidden.push(node);
+  }
+  return { visible, hidden };
+}
+
+/**
+ * Caps a list of sibling session nodes (project roots or a parent's direct children) to `limit`
+ * ordinary rows while keeping level-pinned rows (quota-free), active-path rows, and urgent rows
+ * visible. Avoids a wasteful "1 more" row when only a single node would be hidden at the base
+ * threshold.
+ */
+export function capSessionNodes(
+  nodes: readonly TreeNode[],
+  options: CapSessionOptions,
+): CappedSessionsResult {
+  const threshold = Math.max(0, Math.floor(options.threshold));
+  if (threshold <= 0 || nodes.length === 0) {
+    return { visible: nodes, hiddenCount: 0, canCollapse: false, hiddenStatus: EMPTY_HIDDEN_STATUS };
+  }
+  const effectiveLimit = Math.max(threshold, Math.floor(options.limit ?? threshold));
+  const { visible, hidden } = selectWithLimit(nodes, effectiveLimit, options);
+
+  // Anti-orphan: never replace a single remaining row with a "1 more" fold row at base threshold.
+  if (hidden.length === 1 && effectiveLimit <= threshold) {
+    return { visible: nodes, hiddenCount: 0, canCollapse: false, hiddenStatus: EMPTY_HIDDEN_STATUS };
+  }
+
+  let canCollapse = false;
+  if (effectiveLimit > threshold) {
+    const base = selectWithLimit(nodes, threshold, options);
+    canCollapse = base.hidden.length >= 2;
+  }
+
+  if (hidden.length === 0) {
+    return { visible: nodes, hiddenCount: 0, canCollapse, hiddenStatus: EMPTY_HIDDEN_STATUS };
+  }
+
+  let waitingCount = 0;
+  let failedCount = 0;
+  let unreadCount = 0;
+  for (const node of hidden) {
+    if (options.isWaiting?.(node)) waitingCount += 1;
+    if (options.isFailed?.(node)) failedCount += 1;
+    if (options.isUnread?.(node)) unreadCount += 1;
+  }
+
+  return {
+    visible,
+    hiddenCount: hidden.length,
+    canCollapse,
+    hiddenStatus:
+      waitingCount === 0 && failedCount === 0 && unreadCount === 0
+        ? EMPTY_HIDDEN_STATUS
+        : { waitingCount, failedCount, unreadCount },
+  };
+}
+
+/**
+ * Computes the next non-pinned slot limit that reveals up to `step` currently hidden rows,
+ * skipping rows that are already visible (such as exempt urgent/active rows).
+ */
+export function nextSessionBatchLimit(
+  nodes: readonly TreeNode[],
+  visibleKeys: ReadonlySet<string>,
+  currentLimit: number,
+  step: number,
+  isLevelPinned?: (nodeKey: string) => boolean,
+): number {
+  let remaining = Math.max(1, Math.floor(step));
+  let nonPinnedCount = 0;
+  for (const node of nodes) {
+    if (isLevelPinned?.(node.key)) continue;
+    nonPinnedCount += 1;
+    if (!visibleKeys.has(node.key)) {
+      remaining -= 1;
+      if (remaining === 0) return Math.max(currentLimit, nonPinnedCount);
+    }
+  }
+  return Math.max(currentLimit, nonPinnedCount);
 }

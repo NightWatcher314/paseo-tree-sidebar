@@ -60,7 +60,7 @@ export function TerminalChips({ workspaceKey, height, ctx }: { workspaceKey: str
         accessibilityRole="button"
         accessibilityLabel={label}
         hitSlop={4}
-        onPress={() => ctx.view.navigation.openTerminal(refs[0])}
+        onPress={() => ctx.getView().navigation.openTerminal(refs[0])}
         style={{ flexDirection: "row", alignItems: "center", gap: 2, height: height ?? ctx.g.titleLine }}
       >
         <Icon name={icon} size={11} color={ctx.p.muted} />
@@ -115,18 +115,15 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   // restore whichever tab was focused last, often a sub-agent's chat. With no agent it is an
   // empty-workspace row, the one kind of row that is not an agent.
   const rootAgent = node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
-  const activeAgent = ctx.view.active.agent?.key ?? null;
-  const inWorkspace = ctx.view.active.workspace?.key === node.key;
-  const active = rootAgent
-    ? activeAgent
-      ? activeAgent === rootAgent.key
-      : inWorkspace && !ctx.hasFocusedSubagentTab
-    : inWorkspace && !activeAgent && !ctx.hasFocusedSubagentTab;
+  const activeSelf = useKeyed(ctx.activeRow, node.key) === true;
+  const activeRoot = useKeyed(ctx.activeRow, rootAgent?.key ?? "") === true;
+  const active = activeRoot || activeSelf;
+  const rootPendingPerm = useKeyed(ctx.pendingPermissions, rootAgent?.key ?? "") === true;
   const root = useAgent(rootAgent ?? node.key, (a) => ({
     provider: a.provider,
     title: a.title,
     activeTurn: isAgentTurnActive(a.status),
-    bucket: agentBucket(a, ctx.hasPendingPermission(a.ref)),
+    bucket: agentBucket(a, rootPendingPerm),
   }));
   // One name per row: the workspace's own title when it has one (usually the better, AI-made
   // one), else the agent's name, else the name Paseo derives. Renaming here sets both.
@@ -170,10 +167,10 @@ export const WorkspaceRow = memo(function WorkspaceRow({
     }
     Promise.all(work).catch(() => toast.error(te("pinFailed")));
   };
-  const open_ = () =>
-    rootAgent
-      ? ctx.view.navigation.openAgent(rootAgent)
-      : reference && ctx.view.navigation.openWorkspace(reference);
+  const open_ = () => {
+    const nav = ctx.getView().navigation;
+    return rootAgent ? nav.openAgent(rootAgent) : reference && nav.openWorkspace(reference);
+  };
   const canArchive = ws ? (rootAgent ? !root?.activeTurn : ws.indicator !== "running") && !hasActiveDescendants : false;
   // A worktree goes only when no session runs in it or under its row.
   const canCleanUp = ws ? ws.indicator !== "running" && !root?.activeTurn && !hasActiveDescendants : false;
@@ -222,7 +219,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   const { p, g, settings } = ctx;
   const totalChildren = summary?.totalCount ?? 0;
   const bucket = mostUrgent(workspaceIndicator(ws.indicator, root?.bucket), root?.bucket === "needs_input" ? root.bucket : null, below);
-  const modal = target ? (
+  const modal = archive.confirming && target ? (
     <ArchiveModal
       state={archive}
       title={label}
@@ -232,7 +229,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       p={p}
     />
   ) : null;
-  const cleanupModal = workspaceTarget ? (
+  const cleanupModal = cleanup.confirming && workspaceTarget ? (
     <ArchiveModal
       state={cleanup}
       title={label}
@@ -246,14 +243,14 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   ) : null;
   const canRetitle = ctx.retitleAvailable(reference.hostId);
   const triggerAiRetitle = () => runAiRetitle(paseo, reference, rootAgent?.id, toast, te);
-  const renameModal = (
+  const renameModal = rename.editing ? (
     <RenameModal
       state={rename}
       fallback={renameFallback(ws.branch, ws.directory)}
       p={p}
       onAiRetitle={canRetitle ? triggerAiRetitle : undefined}
     />
-  );
+  ) : null;
   // A branch only says something when the row works in its own worktree; rows on the project's
   // checkout would all repeat the same branch.
   const badge = worktreeBadge(worktree);
@@ -547,7 +544,8 @@ export const AgentRow = memo(function AgentRow({
     parentAgent: a.parentAgent?.key ?? null,
     cwd: a.cwd,
   }));
-  const active = ctx.view.active.agent?.key === node.key;
+  const active = useKeyed(ctx.activeRow, node.key) === true;
+  const pendingPerm = useKeyed(ctx.pendingPermissions, reference?.key ?? "") === true;
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
   const { t: te } = useTranslation(extText);
@@ -649,7 +647,7 @@ export const AgentRow = memo(function AgentRow({
   const badgeMode = settings.worktreeBadgeMode;
   const showFullBadge = badgeMode === "full" && showBadge;
   const showIconBadge = badgeMode === "icon" || (badgeMode === "full" && !showBadge);
-  const modal = target ? (
+  const modal = archive.confirming && target ? (
     <ArchiveModal
       state={archive}
       title={agent.label}
@@ -659,7 +657,7 @@ export const AgentRow = memo(function AgentRow({
       p={p}
     />
   ) : null;
-  const cleanupModal = cleanupTarget ? (
+  const cleanupModal = cleanup.confirming && cleanupTarget ? (
     <ArchiveModal
       state={cleanup}
       title={agent.label}
@@ -759,7 +757,7 @@ export const AgentRow = memo(function AgentRow({
     return items;
   };
 
-  const bucket = mostUrgent(agentBucket(agent, ctx.hasPendingPermission(reference)), below);
+  const bucket = mostUrgent(agentBucket(agent, pendingPerm), below);
   const detailLines = (
     <>
       <CardProject projectKey={pinnedProject(node, depth, ctx) ?? node.foreignProject} ctx={ctx} />
@@ -774,7 +772,7 @@ export const AgentRow = memo(function AgentRow({
     <>
     {modal}
     {cleanupModal}
-    <RenameModal state={rename} p={p} />
+    {rename.editing ? <RenameModal state={rename} p={p} /> : null}
     <Row
       depth={depth}
       active={active}
@@ -783,7 +781,7 @@ export const AgentRow = memo(function AgentRow({
       label={t("openAgentRow", { name: agent.label })}
       onPress={(e) => {
         if (ctx.handleRowSelect(node.key, readSelectionModifiers(e))) {
-          ctx.view.navigation.openAgent(reference);
+          ctx.getView().navigation.openAgent(reference);
         }
       }}
       onLongPress={() =>

@@ -62,7 +62,13 @@ export const DENSITY_PRESETS: Record<DensityPreset, DensityValues> = {
 
 export const SIDEBAR_LIMITS = {
   maxRunningRows: { min: 1, max: 10, step: 1 },
+  maxVisibleSessions: { min: 0, max: 20, step: 1 },
   olderAfterDays: { min: 1, max: 60, step: 1 },
+} as const;
+
+export const SIDEBAR_STEPPER_PRESETS = {
+  maxVisibleSessions: [0, 3, 5, 8, 10],
+  olderAfterDays: [3, 7, 14, 30],
 } as const;
 
 /** Hover buttons a row can show, in the order they appear; `hoverActions` picks which. */
@@ -90,6 +96,8 @@ export const sidebarSettingsSchema = z.object({
   pinnedLeaveProject: z.boolean().default(true),
   showRunningItems: z.boolean().default(true),
   maxRunningRows: z.number().int().min(SIDEBAR_LIMITS.maxRunningRows.min).max(SIDEBAR_LIMITS.maxRunningRows.max).default(4),
+  /** Max top-level or direct child sessions shown before folding into "N more"; 0 disables folding. */
+  maxVisibleSessions: z.number().int().min(SIDEBAR_LIMITS.maxVisibleSessions.min).max(SIDEBAR_LIMITS.maxVisibleSessions.max).default(5),
   olderSessions: z.enum(["general", "all", "off"]).default("general"),
   olderAfterDays: z.number().int().min(SIDEBAR_LIMITS.olderAfterDays.min).max(SIDEBAR_LIMITS.olderAfterDays.max).default(7),
   // Saved lists may name buttons that are gone ("panes", before 0.10.0); those are dropped.
@@ -115,6 +123,39 @@ export function patchSidebarSetting<K extends keyof SidebarSettings>(
   value: SidebarSettings[K],
 ): SidebarSettings {
   return { ...current, [key]: value };
+}
+
+function sameHoverActions(a: readonly HoverAction[], b: readonly HoverAction[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return HOVER_ACTIONS.every((id) => a.includes(id) === b.includes(id));
+}
+
+export function sameSidebarSettings(a: SidebarSettings, b: SidebarSettings): boolean {
+  if (a === b) return true;
+  const keys = Object.keys(DEFAULT_SIDEBAR_SETTINGS) as (keyof SidebarSettings)[];
+  for (const key of keys) {
+    if (key === "hoverActions") {
+      if (!sameHoverActions(a.hoverActions, b.hoverActions)) return false;
+    } else if (a[key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Number of settings whose current value differs from `DEFAULT_SIDEBAR_SETTINGS`. */
+export function countCustomizedSettings(settings: SidebarSettings): number {
+  const keys = Object.keys(DEFAULT_SIDEBAR_SETTINGS) as (keyof SidebarSettings)[];
+  let count = 0;
+  for (const key of keys) {
+    if (key === "hoverActions") {
+      if (!sameHoverActions(settings.hoverActions, DEFAULT_SIDEBAR_SETTINGS.hoverActions)) count += 1;
+    } else if (settings[key] !== DEFAULT_SIDEBAR_SETTINGS[key]) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 export interface SidebarGeometry {

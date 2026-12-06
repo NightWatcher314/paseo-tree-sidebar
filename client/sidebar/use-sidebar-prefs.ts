@@ -1,10 +1,11 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import {
   DEFAULT_SIDEBAR_SETTINGS,
   patchSidebarSetting,
+  sameSidebarSettings,
   sidebarSettings,
   type SidebarSettings,
 } from "../../shared/sidebar-settings";
@@ -28,41 +29,185 @@ import { markToggle } from "../tree/reveal";
 
 const STATE_KEY = ["tree-sidebar", "sidebarState", 1] as const;
 
+export interface PatchSettingOptions {
+  readonly debounceMs?: number;
+}
+
 export function useSidebarSettingsValues(): {
   settings: SidebarSettings;
   saving: boolean;
   ready: boolean;
-  patch: <K extends keyof SidebarSettings>(key: K, value: SidebarSettings[K]) => Promise<boolean>;
+  patch: <K extends keyof SidebarSettings>(
+    key: K,
+    value: SidebarSettings[K],
+    options?: PatchSettingOptions,
+  ) => Promise<boolean>;
   reset: () => Promise<boolean>;
 } {
   const state = useSettings(sidebarSettings);
   const toast = useToast();
   const { t } = useTranslation(extText);
 
-  const settings = state.status === "ready" ? state.values : DEFAULT_SIDEBAR_SETTINGS;
+  const remoteSettings = state.status === "ready" ? state.values : DEFAULT_SIDEBAR_SETTINGS;
   const revision = state.status === "ready" ? state.revision : null;
 
-  const patch = useCallback(
-    async <K extends keyof SidebarSettings>(key: K, value: SidebarSettings[K]): Promise<boolean> => {
-      if (revision === null) return false;
-      const next = patchSidebarSetting(settings, key, value);
-      const ok = await state.save(next, revision);
-      if (!ok) toast.error(t("saveFailed"));
+  const [draft, setDraft] = useState<SidebarSettings | null>(null);
+  const [localSaving, setLocalSaving] = useState(false);
+
+  const draftRef = useRef<SidebarSettings | null>(null);
+  const queuedRef = useRef<SidebarSettings | null>(null);
+  const inFlightRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSavedRevRef = useRef<string | null>(null);
+  const epochRef = useRef(0);
+  const mountedRef = useRef(true);
+  const latestRef = useRef({ state, revision, remoteSettings, toast, t });
+  latestRef.current = { state, revision, remoteSettings, toast, t };
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const flush = useCallback(async (): Promise<boolean> => {
+    clearTimer();
+    const {
+      state: currentState,
+      revision: currentRev,
+      remoteSettings: currentRemote,
+      toast: currentToast,
+      t: currentT,
+    } = latestRef.current;
+    if (currentRev === null) return false;
+    if (inFlightRef.current) return true;
+    if (lastSavedRevRef.current !== null && currentRev === lastSavedRevRef.current) return true;
+    const target = queuedRef.current;
+    if (!target) return true;
+    if (sameSidebarSettings(target, currentRemote)) {
+      queuedRef.current = null;
+      draftRef.current = null;
+      if (mountedRef.current) setDraft(null);
+      return true;
+    }
+    queuedRef.current = null;
+    inFlightRef.current = true;
+    if (mountedRef.current) setLocalSaving(true);
+    const epoch = epochRef.current;
+    let ok = false;
+    try {
+      ok = await currentState.save(target, currentRev);
+    } catch {
+      ok = false;
+    }
+    inFlightRef.current = false;
+    if (epoch !== epochRef.current) {
+      if (mountedRef.current) setLocalSaving(false);
       return ok;
+    }
+    if (!ok) {
+      queuedRef.current = null;
+      lastSavedRevRef.current = null;
+      draftRef.current = null;
+      if (mountedRef.current) {
+        setDraft(null);
+        setLocalSaving(false);
+      }
+      currentToast.error(currentT("saveFailed"));
+      return false;
+    }
+    lastSavedRevRef.current = currentRev;
+    if (latestRef.current.revision !== currentRev) {
+      lastSavedRevRef.current = null;
+      if (queuedRef.current !== null && timerRef.current === null) {
+        if (mountedRef.current) setLocalSaving(false);
+        return flush();
+      }
+      if (queuedRef.current === null && timerRef.current === null) {
+        draftRef.current = null;
+        if (mountedRef.current) setDraft(null);
+      }
+    }
+    if (mountedRef.current) setLocalSaving(false);
+    return true;
+  }, [clearTimer]);
+
+  useEffect(() => {
+    if (revision === null) return;
+    if (lastSavedRevRef.current !== null && revision !== lastSavedRevRef.current) {
+      lastSavedRevRef.current = null;
+      if (queuedRef.current !== null && timerRef.current === null && !inFlightRef.current) {
+        void flush();
+      } else if (queuedRef.current === null && timerRef.current === null && !inFlightRef.current) {
+        draftRef.current = null;
+        setDraft(null);
+      }
+    }
+  }, [revision, remoteSettings, flush]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+        if (queuedRef.current !== null && !inFlightRef.current && latestRef.current.revision !== null) {
+          void flush();
+        }
+      }
+    };
+  }, [flush]);
+
+  const patch = useCallback(
+    async <K extends keyof SidebarSettings>(
+      key: K,
+      value: SidebarSettings[K],
+      options?: PatchSettingOptions,
+    ): Promise<boolean> => {
+      const { revision: currentRev, remoteSettings: currentRemote } = latestRef.current;
+      if (currentRev === null) return false;
+      const base = draftRef.current ?? currentRemote;
+      const next = patchSidebarSetting(base, key, value);
+      if (sameSidebarSettings(next, base)) return true;
+      draftRef.current = next;
+      setDraft(next);
+      queuedRef.current = next;
+      const debounceMs = options?.debounceMs ?? 0;
+      if (debounceMs > 0) {
+        clearTimer();
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null;
+          void flush();
+        }, debounceMs);
+        return true;
+      }
+      return flush();
     },
-    [revision, settings, state, toast, t],
+    [clearTimer, flush],
   );
 
   const reset = useCallback(async (): Promise<boolean> => {
-    const ok = await state.reset();
-    if (ok) toast.show(t("resetSuccess"), { variant: "success" });
-    else toast.error(t("saveFailed"));
+    clearTimer();
+    epochRef.current += 1;
+    queuedRef.current = null;
+    lastSavedRevRef.current = null;
+    const { state: currentState, toast: currentToast, t: currentT } = latestRef.current;
+    const ok = await currentState.reset();
+    if (ok) {
+      draftRef.current = null;
+      if (mountedRef.current) setDraft(null);
+      currentToast.show(currentT("resetSuccess"), { variant: "success" });
+    } else {
+      currentToast.error(currentT("saveFailed"));
+    }
     return ok;
-  }, [state, toast, t]);
+  }, [clearTimer]);
 
   return {
-    settings,
-    saving: state.saving,
+    settings: draft ?? remoteSettings,
+    saving: state.saving || localSaving,
     ready: state.status === "ready",
     patch,
     reset,

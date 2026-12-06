@@ -1,5 +1,5 @@
 // Row marks shared by the tree and the free chat section.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { useTranslation } from "@getpaseo/plugin/client";
@@ -16,19 +16,41 @@ import { sidebarText } from "./sidebar-strings";
 let SPIN: { value: Animated.Value; users: number; loop: Animated.CompositeAnimation | null } | null = null;
 const sharedSpin = () => (SPIN ??= { value: new Animated.Value(0), users: 0, loop: null });
 
-/** True while the system asks for reduced motion; the arc then holds still. */
-export function useReduceMotion(): boolean {
-  const [reduce, setReduce] = useState(false);
-  useEffect(() => {
+let reduceMotionValue = false;
+let reduceMotionCleanup: (() => void) | null = null;
+const reduceMotionListeners = new Set<() => void>();
+
+function subscribeReduceMotion(listener: () => void): () => void {
+  if (reduceMotionListeners.size === 0) {
     let live = true;
-    AccessibilityInfo.isReduceMotionEnabled?.().then((value) => live && setReduce(value), () => {});
-    const subscription = AccessibilityInfo.addEventListener?.("reduceMotionChanged", setReduce);
-    return () => {
+    const update = (value: boolean) => {
+      if (!live || reduceMotionValue === value) return;
+      reduceMotionValue = value;
+      for (const fn of [...reduceMotionListeners]) fn();
+    };
+    AccessibilityInfo.isReduceMotionEnabled?.().then(update, () => {});
+    const subscription = AccessibilityInfo.addEventListener?.("reduceMotionChanged", update);
+    reduceMotionCleanup = () => {
       live = false;
       subscription?.remove?.();
     };
-  }, []);
-  return reduce;
+  }
+  reduceMotionListeners.add(listener);
+  return () => {
+    reduceMotionListeners.delete(listener);
+    if (reduceMotionListeners.size === 0) {
+      reduceMotionCleanup?.();
+      reduceMotionCleanup = null;
+    }
+  };
+}
+
+const getReduceMotionSnapshot = () => reduceMotionValue;
+const getReduceMotionServerSnapshot = () => false;
+
+/** True while the system asks for reduced motion; shared across all rows via one listener. */
+export function useReduceMotion(): boolean {
+  return useSyncExternalStore(subscribeReduceMotion, getReduceMotionSnapshot, getReduceMotionServerSnapshot);
 }
 
 /** Running: a dot with a quarter arc turning on a faint track, one turn per 900ms. */
