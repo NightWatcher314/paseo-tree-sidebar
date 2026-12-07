@@ -1,0 +1,54 @@
+# Client Rendering & Performance Architecture
+
+This document defines the client-side state and rendering invariants for Tree Sidebar. It exists because Paseo's mobile runtime amplifies any violation of these boundaries into UI-thread freezes.
+
+## 1. Host Runtime Realities (First Principles)
+
+Every architectural rule below follows from four properties of Paseo's host runtime:
+
+1. **The mobile sidebar stays mounted when closed.** Paseo's `MobilePanelOverlay` hides the drawer with `opacity: 0, pointerEvents: "none"` to preserve scroll offsets. Every subscription, query timer, and animation inside `NestedSidebar` keeps running while the user chats.
+2. **Host SDK hooks do not guarantee referential stability.**
+   - `useSettings()` executes Zod `safeParse()` on every render and returns a brand-new `values` object reference even when no setting changed.
+   - `toPluginTheme(theme)` constructs a brand-new `{ colors }` wrapper on host re-renders.
+   - Any downstream `useMemo` or `Ctx` depending directly on raw host objects loses `React.memo` protection across the entire tree.
+3. **Collection queries re-evaluate eagerly and sort with `localeCompare`.**
+   - `@getpaseo/plugin/client` passes an inline selector to `useSyncExternalStoreWithSelector`, so every render of a component calling `useWorkspaces` / `useAgents` / `useProjects` re-runs its filter/sort/group pass.
+   - Tuple `orderBy: ["field", "desc"]` uses `String.prototype.localeCompare()`, which is orders of magnitude slower than `< / >` on ISO-8601 timestamps.
+   - `PluginClientStateSource` subscribes to Paseo's global `useSessionStore` (including streaming token updates), so redundant per-row entity subscriptions (`useWorkspace` / `useAgent`) add work on every stream tick.
+4. **Mobile JS threads cannot absorb unbounded synchronous mounts.** Large workspaces (100+ sessions) rendered inside `<ScrollView>` will freeze the UI thread if an uncapped group expands at once or spawns an `Animated.timing` per row.
+
+## 2. The Four-Tier Client State Architecture
+
+Client state is strictly partitioned by update frequency and blast radius:
+
+| Tier | What lives here | Mechanism | Blast radius on change |
+| :--- | :--- | :--- | :--- |
+| **1. Stabilized Host Boundaries** | `settings`, `g` (geometry), `p` (palette) | Value-comparison refs (`sameSidebarSettings` in `useSidebarSettingsValues`, `useStablePalette` in `client/look.ts`); `g` depends only on `settings.densityPreset` | Recomputes only when an actual value changes |
+| **2. Cold Structural `Ctx`** | Tree topology (`blocks`, `*Refs`, `agentWorkspace`, `workspaceProject`), layout flags (`compact`, `reordering`, `selectionActive`, `canDragSessions`), stable store handles & callbacks | `useMemo` in `client/nested-sidebar.tsx` | Full tree (only on structural topology or mode changes) |
+| **3. Per-Key Reactive Stores** | Active row/path, descendant summaries, urgency, pending permissions, background work, worktrees, terminals, lanes, branches below, batch caps, project partitions, project index, collapse/open state (`projectOpen`, `nodeOpen`, `groupOpen`), pins (`levelPinned`, `topPinned`), selection, drag offsets, flash | Per-key bucketed `KeyedStore` (`client/keyed-store.ts`): `useKeyedStore`, `useDerivedKeyedStore`, `createKeyedStore`, `mapKeyedStoreKey` | **O(changed keys)** — only the 1–2 rows subscribed to changed keys re-render; `Ctx` stays identical |
+| **4. Headless Bridges & Ref Callbacks** | 60s worktree polling (`WorktreeBridge`), 30s retitle polling (`RetitleBridge`), terminal stream (`TerminalIndexWatcher`), provider sub-agents (`useProviderSubagents`), event handlers (`toggle*`, `moveProject`, `drag*`, `markRead`, `reveal`) | Null-rendering sibling components writing directly to `MutableKeyedStore` / ref stores; zero-dep `useCallback` reading `ctxHandlersRef` | **0 renders of `NestedSidebar`** for background polling, terminal churn, and sub-agent events |
+
+## 3. Hard Invariants
+
+Follow these rules in every client change:
+
+1. **Never pass raw host hook objects into `useMemo` or `Ctx`.** Always stabilize `useSettings()` via `sameSidebarSettings` and `theme.colors` via `useStablePalette`. Derive geometry from `settings.densityPreset`, not `settings`.
+2. **Never add per-key lookup closures backed by mutable state to `Ctx`.** Functions like `isProjectOpen(k)`, `isNodeOpen(k)`, `isLevelPinned(k)`, or `isTopPinned(k)` invalidate `Ctx` on every toggle. Expose a `KeyedStore` (or `useDerivedKeyedStore`) and read it with `useKeyed(store, key)`. Pass `""` when inactive so `useKeyed` registers zero listeners.
+3. **Never put background polling or high-frequency streams in `NestedSidebar` state.** Isolate `useQuery` intervals and event streams in a headless bridge (`WorktreeBridge`, `RetitleBridge`, `TerminalIndexWatcher`) or a ref-backed per-key store (`useProviderSubagents`) so background ticks never re-render `NestedSidebar`.
+4. **Minimize Paseo collection & entity subscriptions.**
+   - Pack immutable structural relations into one `useWorkspaces` and one `useAgents` query instead of separate queries per field.
+   - Use `< / >` comparator functions (`compareCreatedDesc`, `compareCreatedAsc`, `comparePinnedDesc`) instead of tuple `orderBy` strings on ISO timestamps.
+   - Never call `useWorkspace` or `useAgent` unconditionally on rows that do not own that entity (split into conditional inner components, as in `WorkspaceRow` and `AgentRow`).
+5. **Every expandable list must be bounded.** Both active project roots, child sub-trees, and `Inactive` groups must go through `capSessionNodes` + `SessionBatchRow`. When an explicit bulk action ("Archive all") requires all descriptors, expand via `expandGroupAll`.
+6. **Cap animations and share native drivers.**
+   - `StatusRing` shares one `Animated.Value` and one cached `rotate` interpolation across all running rows — never call `.interpolate()` inside render.
+   - `useReveal` enforces `MAX_CONCURRENT_REVEALS` per toggle window so bulk expansions never spawn dozens of concurrent `Animated.timing` loops.
+7. **Disable desktop-only interaction overhead on `compact` (mobile).** When `compact` is true: do not attach `PanResponder`, `useDragSource`, `DragItem` subscriptions/refs, `scrollEventThrottle={16}` `onScroll` handlers (use `onMomentumScrollEnd`/`onScrollEndDrag`), or pointer hover handlers.
+
+## 4. Verification Checklist
+
+Before merging any client change:
+
+- Run `npm run typecheck && npm run typecheck:tests && npm test`.
+- Verify `tests/sidebar-optimizations.test.ts` (Section 9) and `tests/running-items.test.ts` pass without loosening invariants.
+- For any new field added to `Ctx`, confirm which tier it belongs to: if it changes per-row or more often than tree topology, it must be a `KeyedStore` or a stable ref-backed callback.

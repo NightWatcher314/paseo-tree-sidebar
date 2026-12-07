@@ -3,7 +3,7 @@ import { memo, useContext, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useAgent, useHosts, useProject, useTranslation, useWorkspace, type ProjectRef } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
-import { type ProjectTree, type TreeNode, type TreePointer } from "../../shared/tree";
+import { type ProjectTree, type TreePointer } from "../../shared/tree";
 import { worktreeKey } from "../../shared/project-rpc";
 import { worktreeBadge, type Bucket } from "../look";
 import { ProviderMark, StatusMark, agentBucket } from "../marks";
@@ -60,20 +60,22 @@ export const HostHeader = memo(function HostHeader({ hostId, first, ctx }: { hos
   );
 });
 
+const DEFAULT_PROJECT_INDEX = { index: 0, last: 0 } as const;
+
 /** A project: its header, then its rows on the indented rail; an empty project offers a new chat. */
 export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { project: ProjectTree & { readonly movedOut?: number }; ctx: Ctx }) {
   const ref = ctx.projectRefs.get(project.projectKey);
   // While reordering only the headers show, so the whole list fits and moves read clearly.
-  const open = !ctx.reordering && ctx.isProjectOpen(project.projectKey);
+  const projectOpen = useKeyed(ctx.projectOpen, ctx.reordering ? "" : project.projectKey) ?? true;
+  const open = !ctx.reordering && projectOpen;
   const { p, g } = ctx;
   const { t } = useTranslation(sidebarText);
   const pointers = !ctx.reordering && open ? (project.pointers ?? NO_POINTERS) : NO_POINTERS;
   const chat = ctx.isChatProject(project.projectKey);
-  // General's empty workspaces are chats never started (each new chat opens one): not worth a row.
-  const idle = !ctx.reordering && open && !chat ? (project.idle ?? NO_NODES) : NO_NODES;
   // Rows moved to the pinned section still belong here: the project is not empty for them.
   const empty = project.roots.length === 0 && (project.pointers?.length ?? 0) === 0 && !project.movedOut;
   const activeRootKey = useKeyed(ctx.activeProjectRoot, project.projectKey) ?? null;
+  const partition = useKeyed(ctx.projectPartitions, open ? project.projectKey : "") ?? null;
   const shownRoots = ctx.reordering
     ? NO_NODES
     : open
@@ -81,21 +83,21 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
       : ctx.settings.keepActiveVisibleWhenCollapsed && activeRootKey !== null
         ? project.roots.filter((root) => root.key === activeRootKey)
         : NO_NODES;
-  // One "Inactive" group at the end of the project: sessions quiet for `olderAfterDays` (General
-  // only by default; never the open one or one pinned in its level), then empty workspaces.
-  const isOlder = (node: TreeNode) => {
-    return ctx.isOlderRoot(node.key) && node.key !== activeRootKey && !ctx.isLevelPinned(node.key);
-  };
-  const older = open ? shownRoots.filter(isOlder) : NO_NODES;
-  const activeRoots = older.length > 0 ? shownRoots.filter((node) => !isOlder(node)) : shownRoots;
+  const activeRoots = open ? (partition?.activeRoots ?? shownRoots) : shownRoots;
+  // General's empty workspaces are chats never started (each new chat opens one): not worth a row.
+  const inactive = open ? (partition?.inactive ?? (!chat ? (project.idle ?? NO_NODES) : NO_NODES)) : NO_NODES;
   const batchGroupKey = `proj:${project.projectKey}`;
   const capped = useKeyed(ctx.groupCaps, open ? batchGroupKey : "") ?? null;
   const visibleRoots = open && capped ? capped.visible : activeRoots;
   const showBatchRow = open && capped !== null && (capped.hiddenCount > 0 || capped.canCollapse);
-  const inactive = older.length > 0 && idle.length > 0 ? [...older, ...idle] : older.length > 0 ? older : idle;
   // The key the idle-workspaces group used, so a group someone opened stays open.
   const inactiveKey = `idle:${project.projectKey}`;
-  const inactiveOpen = ctx.isGroupOpen(inactiveKey);
+  const inactiveOpen = useKeyed(ctx.groupOpen, open && inactive.length > 0 ? inactiveKey : "") === true;
+  const inactiveBatchKey = `inactive:${project.projectKey}`;
+  const cappedInactive = useKeyed(ctx.groupCaps, open && inactiveOpen && inactive.length > 0 ? inactiveBatchKey : "") ?? null;
+  const visibleInactive = open && inactiveOpen && cappedInactive ? cappedInactive.visible : inactive;
+  const showInactiveBatchRow =
+    open && inactiveOpen && cappedInactive !== null && (cappedInactive.hiddenCount > 0 || cappedInactive.canCollapse);
   const hasVisibleBody = visibleRoots.length > 0 || showBatchRow || pointers.length > 0 || inactive.length > 0 || (open && empty);
   const projectsGroup = ctx.projectsGroup(project.projectKey);
   const target = useMemo(() => ({ group: projectsGroup, key: project.projectKey }), [projectsGroup, project.projectKey]);
@@ -167,6 +169,7 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
             onArchiveAll={() => {
               // The rows register what archiving them takes only once drawn.
               if (!inactiveOpen) ctx.toggleGroup(inactiveKey);
+              ctx.expandGroupAll(inactiveBatchKey, inactive.length);
               ctx.archiveRows(inactive.map((node) => node.key));
             }}
             ctx={ctx}
@@ -174,7 +177,7 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
         </TrailContext.Provider>
       ) : null}
       {inactive.length > 0 && inactiveOpen
-        ? inactive.map((node, i) => (
+        ? visibleInactive.map((node, i) => (
             <Node
               key={node.key}
               node={node}
@@ -182,11 +185,26 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
               depth={1}
               place={null}
               trailContinues={IDLE_CONTINUES}
-              trailLast={i === inactive.length - 1}
+              trailLast={i === visibleInactive.length - 1 && !showInactiveBatchRow}
               ctx={ctx}
             />
           ))
         : null}
+      {showInactiveBatchRow && cappedInactive ? (
+        <TrailContext.Provider value={{ continues: IDLE_CONTINUES, last: true }}>
+          <SessionBatchRow
+            hiddenCount={cappedInactive.hiddenCount}
+            canCollapse={cappedInactive.canCollapse}
+            hiddenStatus={cappedInactive.hiddenStatus}
+            depth={1}
+            onExpand={() =>
+              ctx.expandGroupBatch(inactiveBatchKey, inactive, new Set(cappedInactive.visible.map((n) => n.key)))
+            }
+            onCollapse={() => ctx.collapseGroupBatch(inactiveBatchKey)}
+            ctx={ctx}
+          />
+        </TrailContext.Provider>
+      ) : null}
     </DragItem>
   );
 });
@@ -256,7 +274,7 @@ export function PointerRow({ pointer, projectKey, ctx }: { pointer: TreePointer;
   const projectRef = ctx.projectRefs.get(pointer.rootProject);
   const label = t("pointerRow", { n: pointer.agents.length, root: rootLabel });
   const listKey = `${pointer.key}\u0000${projectKey}`;
-  const open = ctx.isGroupOpen(listKey);
+  const open = useKeyed(ctx.groupOpen, listKey) === true;
   const trail = useContext(TrailContext);
   return (
     <>
@@ -472,7 +490,7 @@ export const ProjectRow = memo(function ProjectRow({
   const [hovered, setHovered] = useState(false);
   const hide = useHideProject(reference);
   const removal = useDeleteProject(reference);
-  const { index, last } = ctx.projectIndex.get(reference.key) ?? { index: 0, last: 0 };
+  const { index, last } = useKeyed(ctx.projectIndex, reference.key) ?? DEFAULT_PROJECT_INDEX;
   const dragTarget = useContext(DragTargetContext);
   const dragSource = useDragSource(dragTarget, ctx);
   // Folded, the header stands in for its rows: it shows the most urgent state among them.
@@ -570,8 +588,8 @@ export const ProjectRow = memo(function ProjectRow({
     <View
       {...dragSource}
       style={{ marginBottom: g.projectGapBelow }}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
+      onPointerEnter={ctx.compact ? undefined : () => setHovered(true)}
+      onPointerLeave={ctx.compact ? undefined : () => setHovered(false)}
     >
       <Pressable
         accessibilityRole="button"

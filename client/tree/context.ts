@@ -81,6 +81,17 @@ export interface BranchBelow {
   readonly count: number;
 }
 
+/** Pre-partitioned roots for an open project: active roots vs quiet/empty inactive rows. */
+export interface ProjectPartition {
+  readonly activeRoots: readonly TreeNode[];
+  readonly inactive: readonly TreeNode[];
+}
+
+export interface ProjectIndexEntry {
+  readonly index: number;
+  readonly last: number;
+}
+
 export interface Ctx {
   /** Stable getter returning the latest PluginSidebarViewProps for event handlers (navigation, dismiss, active check). */
   getView(): PluginSidebarViewProps;
@@ -148,30 +159,33 @@ export interface Ctx {
   /** The git worktree of each session folder on the plugin's own host, keyed by `worktreeKey(hostId, cwd)`;
    *  folders outside git and other hosts' folders are absent. */
   worktrees: KeyedStore<Extract<WorktreeInfo, { kind: "git" }>>;
-  /** Whether AI rename has a title plugin to answer it on a host; computed once at top level. */
+  /** Whether AI rename has a title plugin to answer it on a host; ref-backed so 30s polling never invalidates Ctx. */
   retitleAvailable(hostId: string): boolean;
-  isProjectOpen(projectKey: string): boolean;
-  isNodeOpen(nodeKey: string, hasChildren: boolean): boolean;
+  /** Per-project open state, keyed by `projectKey`. */
+  projectOpen: KeyedStore<boolean>;
+  /** Per-node open state (for nodes with children), keyed by `node.key`. */
+  nodeOpen: KeyedStore<boolean>;
   toggleProject(projectKey: string): void;
   toggleNode(nodeKey: string, hasChildren: boolean): void;
-  /** Groups closed by default (a project's idle workspaces); the choice is saved like the rest. */
-  isGroupOpen(key: string): boolean;
+  /** Groups closed by default (a project's inactive group, running work, pinned nodes); keyed by group key. */
+  groupOpen: KeyedStore<boolean>;
   toggleGroup(key: string): void;
-  /** Pinned within its level: first among its siblings (see `hoistLevelPins`). */
-  isLevelPinned(nodeKey: string): boolean;
+  /** Pinned within its level: first among its siblings (see `hoistLevelPins`), keyed by `node.key`. */
+  levelPinned: KeyedStore<boolean>;
   toggleLevelPin(nodeKey: string): void;
-  /** Pinned to the pinned section: an agent ref key (saved in the sidebar state, #36). */
-  isTopPinned(agentKey: string): boolean;
+  /** Pinned to the pinned section: keyed by agent ref key (saved in the sidebar state, #36). */
+  topPinned: KeyedStore<boolean>;
   setTopPinned(agentKeys: readonly string[], pinned: boolean): void;
   /** The chat folder's project, drawn as "General". */
   isChatProject(projectKey: string): boolean;
-  /** A project's top-level row with nothing active in it, or under it, for `olderAfterDays`; it
-   *  folds into the project's "Inactive" group (see `olderSessions`). */
-  isOlderRoot(nodeKey: string): boolean;
-  /** Precomputed per-group `maxVisibleSessions` cap results, keyed by `proj:<key>`, `node:<key>`, or `pin:node:<key>`. */
+  /** Pre-partitioned `activeRoots` and `inactive` rows per `projectKey`, so `ProjectBlock` never re-filters. */
+  projectPartitions: KeyedStore<ProjectPartition>;
+  /** Precomputed per-group `maxVisibleSessions` cap results, keyed by `proj:<key>`, `inactive:<key>`, `node:<key>`, or `pin:node:<key>`. */
   groupCaps: KeyedStore<CappedSessionsResult>;
   /** Reveals one more batch of hidden rows in `groupKey` (session-only memory state). */
   expandGroupBatch(groupKey: string, nodes: readonly TreeNode[], visibleKeys: ReadonlySet<string>): void;
+  /** Reveals every row in `groupKey` (used before batch-archiving a capped Inactive group). */
+  expandGroupAll(groupKey: string, count: number): void;
   /** Collapses `groupKey` back to `settings.maxVisibleSessions`. */
   collapseGroupBatch(groupKey: string): void;
   /** True for the row briefly highlighted after a jump to it (a pointer row's root). */
@@ -194,8 +208,8 @@ export interface Ctx {
   startReorder(): void;
   /** Moves a project one place up (-1) or down (+1). */
   moveProject(key: string, delta: -1 | 1): void;
-  /** Each project's place among the projects it can move between (its host's section). */
-  projectIndex: ReadonlyMap<string, { index: number; last: number }>;
+  /** Each project's place among the projects it can move between (its host's section), keyed by `projectKey`. */
+  projectIndex: KeyedStore<ProjectIndexEntry>;
   /** `dy`: how far the pointer moved since the press; `pageY`: where it is now on the page. */
   dragMove(target: DragTarget, dy: number, pageY: number): void;
   /** Drops the dragged item where it is, or cancels the drag when `dy` is null. */

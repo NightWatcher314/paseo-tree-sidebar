@@ -228,12 +228,13 @@ test("trails continue lines to later siblings and to what follows the list", () 
   assert.deepEqual(entryTrails([{ depth: 0 }], true), [{ continues: [], last: false }]);
 });
 
-test("the sub-agent subscription runs per online host, bumps syncEpoch on snapshot, ignores timeline rows and releases on cleanup", async () => {
+test("the sub-agent subscription runs per online host, bumps syncEpoch on snapshot, ignores timeline rows, notifies only the affected parent without setState, and releases on cleanup", async () => {
   type Observer = { snapshot: () => void; update: (message: unknown) => void };
   const observers = new Map<string, Observer>();
   const released: string[] = [];
   const slots: unknown[] = [];
   let slotIdx = 0;
+  let stateUpdates = 0;
   let cleanup: (() => void) | undefined;
   const react = {
     useState: (initial: unknown) => {
@@ -242,6 +243,7 @@ test("the sub-agent subscription runs per online host, bumps syncEpoch on snapsh
       return [
         slots[idx],
         (update: unknown) => {
+          stateUpdates += 1;
           slots[idx] = typeof update === "function" ? (update as (v: unknown) => unknown)(slots[idx]) : update;
         },
       ];
@@ -249,7 +251,11 @@ test("the sub-agent subscription runs per online host, bumps syncEpoch on snapsh
     useEffect: (effect: () => (() => void) | void) => { cleanup = effect() ?? undefined; },
     useCallback: <T extends (...args: never[]) => unknown>(fn: T) => fn,
     useMemo: <T,>(fn: () => T) => fn(),
-    useRef: <T,>(value: T) => ({ current: value }),
+    useRef: <T,>(value: T) => {
+      const idx = slotIdx++;
+      if (!(idx in slots)) slots[idx] = { current: value };
+      return slots[idx] as { current: T };
+    },
     useSyncExternalStore: () => undefined,
   };
   const plugin = {
@@ -270,7 +276,13 @@ test("the sub-agent subscription runs per online host, bumps syncEpoch on snapsh
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const shared = await import("../shared/running-items.ts");
   const agentRpc = await import("../shared/agent-rpc.ts");
-  const moduleExports: { useProviderSubagents?: (enabled: boolean) => { byHost: ReadonlyMap<string, SubagentIndex>; syncEpoch: number } } = {};
+  const moduleExports: {
+    useProviderSubagents?: (enabled: boolean) => {
+      byHost: ReadonlyMap<string, SubagentIndex>;
+      syncEpoch: number;
+      subscribeAgent(hostId: string, agentId: string, listener: () => void): () => void;
+    };
+  } = {};
   const require = (name: string) =>
     name === "react"
       ? react
@@ -281,23 +293,36 @@ test("the sub-agent subscription runs per online host, bumps syncEpoch on snapsh
           : plugin;
   runInNewContext(js, { exports: moduleExports, require, AbortController, Map, Set, JSON, Object, Date });
   slotIdx = 0;
-  moduleExports.useProviderSubagents!(true);
+  const api = moduleExports.useProviderSubagents!(true);
   assert.deepEqual([...observers.keys()], ["one"]);
   const one = observers.get("one")!;
-  assert.equal(slots[1], 0);
+  assert.equal(slots[0], 0);
   one.snapshot();
-  assert.equal(slots[1], 1, "snapshot increments syncEpoch for own-host seeding");
+  assert.equal(slots[0], 1, "snapshot increments syncEpoch for own-host seeding");
+  const stateUpdatesAfterSnapshot = stateUpdates;
+
+  let pTicks = 0;
+  let otherTicks = 0;
+  const unsubP = api.subscribeAgent("one", "p", () => { pTicks += 1; });
+  const unsubOther = api.subscribeAgent("one", "other", () => { otherTicks += 1; });
+
   one.update({ type: "agent.provider_subagents.update", payload: { kind: "upsert", subagent: sub("a") } });
-  const before = slots[0] as ReadonlyMap<string, SubagentIndex>;
+  assert.equal(stateUpdates, stateUpdatesAfterSnapshot, "sub-agent upserts must NOT trigger root setState re-renders");
+  assert.equal(pTicks, 1, "affected parent listener is notified");
+  assert.equal(otherTicks, 0, "unrelated parent listener is untouched");
+
+  const before = api.byHost;
   one.update({ type: "agent.provider_subagents.update", payload: { kind: "timeline" } });
   one.update({ type: "agent.background_work.update", payload: {} });
-  assert.equal(slots[0], before);
-  assert.deepEqual([...(slots[0] as ReadonlyMap<string, SubagentIndex>).get("one")!.get("p")!.keys()], ["a"]);
+  assert.equal(api.byHost, before);
+  assert.deepEqual([...api.byHost.get("one")!.get("p")!.keys()], ["a"]);
+  unsubP();
+  unsubOther();
   cleanup!();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(released, ["one"]);
   one.update({ type: "agent.provider_subagents.update", payload: { kind: "upsert", subagent: sub("late") } });
-  assert.deepEqual([...(slots[0] as ReadonlyMap<string, SubagentIndex>).get("one")!.get("p")!.keys()], ["a"]);
+  assert.deepEqual([...api.byHost.get("one")!.get("p")!.keys()], ["a"]);
 });
 
 test("heartbeats and other background kinds wait; shells, monitors and sub-agents work", () => {

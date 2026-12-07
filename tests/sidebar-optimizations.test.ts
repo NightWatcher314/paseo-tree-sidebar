@@ -28,6 +28,7 @@ import {
   sameTerminalBucket,
   shareUnchanged,
 } from "../shared/sidebar-perf.ts";
+import * as sidebarSettingsMod from "../shared/sidebar-settings.ts";
 import { computeGeometry, DEFAULT_SIDEBAR_SETTINGS } from "../shared/sidebar-settings.ts";
 import { EMPTY_KEYED_STORE } from "../client/keyed-store.ts";
 import { clearOwnHostId } from "../server/core/host-id.ts";
@@ -330,8 +331,8 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
       workspaceTerminals: storeOf([]),
       worktrees: storeOf([[worktreeKey("h1", "/repo-wt-1"), { kind: "git", worktreePath: "/repo-wt-1", mainWorktreePath: "/repo", isMain: false, branch: "feat/sub", defaultBranch: "main", head: "1234567", detached: false }]]),
       branchesBelow: storeOf([]),
-      isTopPinned: () => true,
-      isLevelPinned: () => false,
+      topPinned: storeOf([[agentKey, true]]),
+      levelPinned: storeOf([]),
       unreadUnder: () => [],
       markRead() {},
       setTopPinned() {},
@@ -342,9 +343,15 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
       openBatchContextMenu() {},
     };
 
+    const unwrap = (el: Any): Any => {
+      let current = el;
+      while (current && typeof current.type === "function") current = current.type(current.props);
+      return current;
+    };
+
     capturedEffects = [];
     const node = { kind: "agent" as const, key: agentKey, ownsWorkspace: true, children: [] };
-    const out = AgentRow({ node, depth: 1, open: true, away: wsKey, lane: null, runningBadge: null, ctx });
+    const out = unwrap(AgentRow({ node, depth: 1, open: true, away: wsKey, lane: null, runningBadge: null, ctx }));
     for (const eff of capturedEffects) eff();
 
     // Descriptor reports worktree + uncommitted changes for batch archive warnings.
@@ -472,7 +479,7 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
 describe("6. KeyedStore comparators and EMPTY_KEYED_STORE keep unchanged references stable", () => {
   test("EMPTY_KEYED_STORE never holds keys", () => {
     assert.equal(EMPTY_KEYED_STORE.get("anything"), undefined);
-    const unsub = EMPTY_KEYED_STORE.subscribe(() => {});
+    const unsub = EMPTY_KEYED_STORE.subscribe("anything", () => {});
     unsub();
   });
 
@@ -878,8 +885,8 @@ describe("8. P0 + P1 client rendering optimizations", () => {
       workspaceTerminals: EMPTY_KEYED_STORE,
       worktrees: EMPTY_KEYED_STORE,
       branchesBelow: EMPTY_KEYED_STORE,
-      isTopPinned: () => false,
-      isLevelPinned: () => false,
+      topPinned: EMPTY_KEYED_STORE,
+      levelPinned: EMPTY_KEYED_STORE,
       unreadUnder: () => [],
       markRead() {},
       setTopPinned() {},
@@ -890,15 +897,319 @@ describe("8. P0 + P1 client rendering optimizations", () => {
       openBatchContextMenu() {},
     };
     const node = { kind: "agent" as const, key: agentKey, children: [] };
+    const unwrap = (el: Any): Any => {
+      let current = el;
+      while (current && typeof current.type === "function") current = current.type(current.props);
+      return current;
+    };
 
-    const idleTree = AgentRow({ node, depth: 0, open: false, away: null, lane: null, runningBadge: null, ctx });
+    const idleTree = unwrap(AgentRow({ node, depth: 0, open: false, away: null, lane: null, runningBadge: null, ctx }));
     assert.equal(findAll(idleTree, (el) => el.type === "ArchiveModal").length, 0);
     assert.equal(findAll(idleTree, (el) => el.type === "RenameModal").length, 0);
 
     archiveConfirming = true;
     renameEditing = true;
-    const activeTree = AgentRow({ node, depth: 0, open: false, away: null, lane: null, runningBadge: null, ctx });
+    const activeTree = unwrap(AgentRow({ node, depth: 0, open: false, away: null, lane: null, runningBadge: null, ctx }));
     assert.equal(findAll(activeTree, (el) => el.type === "ArchiveModal").length, 1);
     assert.equal(findAll(activeTree, (el) => el.type === "RenameModal").length, 1);
+  });
+});
+
+describe("9. First-principles mobile performance invariants (#81)", () => {
+  test("createKeyedStore and mapKeyedStoreKey notify only listeners for keys whose value actually changed", () => {
+    const keyed = loadClient<Any>("client/keyed-store.ts", [], {
+      modules: { "../shared/sidebar-perf": sidebarPerf },
+    });
+    const store = keyed.createKeyedStore(
+      new Map([["a", { index: 0, last: 1 }], ["b", { index: 1, last: 1 }], ["pin:x", { index: 0, last: 0 }]]),
+      sidebarPerf.sameProjectIndex,
+    );
+    const mapped = keyed.mapKeyedStoreKey(store, (k: string) => `pin:${k}`);
+
+    let aCalls = 0;
+    let bCalls = 0;
+    let emptyCalls = 0;
+    let mappedXCalls = 0;
+    const unsubA = store.subscribe("a", () => { aCalls += 1; });
+    const unsubB = store.subscribe("b", () => { bCalls += 1; });
+    const unsubEmpty = store.subscribe("", () => { emptyCalls += 1; });
+    const unsubMappedX = mapped.subscribe("x", () => { mappedXCalls += 1; });
+
+    // Structurally equal map: 0 notifications.
+    store.setMap(new Map([["a", { index: 0, last: 1 }], ["b", { index: 1, last: 1 }], ["pin:x", { index: 0, last: 0 }]]));
+    assert.equal(aCalls, 0);
+    assert.equal(bCalls, 0);
+    assert.equal(emptyCalls, 0);
+    assert.equal(mappedXCalls, 0);
+
+    // Only "a" changes: only "a" is notified.
+    store.setMap(new Map([["a", { index: 0, last: 2 }], ["b", { index: 1, last: 1 }], ["pin:x", { index: 0, last: 0 }]]));
+    assert.equal(aCalls, 1);
+    assert.equal(bCalls, 0);
+    assert.equal(mappedXCalls, 0);
+
+    // Only "pin:x" changes: mapped listener for "x" fires, others stay silent.
+    store.setMap(new Map([["a", { index: 0, last: 2 }], ["b", { index: 1, last: 1 }], ["pin:x", { index: 1, last: 1 }]]));
+    assert.equal(aCalls, 1);
+    assert.equal(bCalls, 0);
+    assert.equal(mappedXCalls, 1);
+    assert.deepEqual(plain(mapped.get("x")), { index: 1, last: 1 });
+
+    unsubA();
+    unsubB();
+    unsubEmpty();
+    unsubMappedX();
+  });
+
+  test("useSidebarSettingsValues stabilizes remoteSettings identity across fresh Zod-parsed objects", () => {
+    const slots: unknown[] = [];
+    let idx = 0;
+    const depReact = {
+      useState<T>(initial: T) {
+        const i = idx++;
+        if (!(i in slots)) slots[i] = initial;
+        return [slots[i] as T, (v: T) => { slots[i] = v; }];
+      },
+      useRef<T>(initial: T) {
+        const i = idx++;
+        if (!(i in slots)) slots[i] = { current: initial };
+        return slots[i] as { current: T };
+      },
+      useCallback<T>(fn: T) { idx++; return fn; },
+      useMemo<T>(fn: () => T) { idx++; return fn(); },
+      useEffect() { idx++; },
+    };
+    const settingsModule = loadClient<Any>("client/sidebar/use-sidebar-prefs.ts", [], {
+      react: depReact,
+      modules: {
+        "../../shared/sidebar-settings": sidebarSettingsMod,
+        "@tanstack/react-query": { useQuery: () => ({ data: undefined }), useQueryClient: () => ({}) },
+        "@getpaseo/plugin/client": {
+          // Mimic Paseo's useSettings(): fresh values object on every render.
+          useSettings: () => ({
+            status: "ready",
+            revision: "rev-1",
+            saving: false,
+            values: { ...DEFAULT_SIDEBAR_SETTINGS, hoverActions: [...DEFAULT_SIDEBAR_SETTINGS.hoverActions] },
+            save: async () => true,
+            reset: async () => true,
+          }),
+          useRpc: () => async () => ({}),
+          useTranslation: () => ({ t: (k: string) => k }),
+        },
+        "@getpaseo/plugin/client/ui": { useToast: () => ({ show() {}, error() {} }) },
+      },
+    });
+
+    idx = 0;
+    const first = settingsModule.useSidebarSettingsValues();
+    idx = 0;
+    const second = settingsModule.useSidebarSettingsValues();
+    assert.equal(second.settings, first.settings, "settings reference must stay identical when values are equal");
+  });
+
+  test("useStablePalette preserves Palette identity when Paseo toPluginTheme returns a new colors wrapper", () => {
+    const slots: unknown[] = [];
+    let idx = 0;
+    const depReact = {
+      useRef<T>(initial: T) {
+        const i = idx++;
+        if (!(i in slots)) slots[i] = { current: initial };
+        return slots[i] as { current: T };
+      },
+    };
+    const look = loadClient<Any>("client/look.ts", [], { react: depReact });
+    const makeColors = () => ({
+      surface0: "#111111",
+      surface1: "#1a1a1a",
+      surface2: "#242424",
+      border: "#333333",
+      foreground: "#eeeeee",
+      foregroundMuted: "#999999",
+      accent: "#3b82f6",
+      accentForeground: "#ffffff",
+      statusSuccess: "#22c55e",
+      statusWarning: "#eab308",
+      statusDanger: "#ef4444",
+    });
+
+    idx = 0;
+    const p1 = look.useStablePalette(makeColors());
+    idx = 0;
+    const p2 = look.useStablePalette(makeColors());
+    assert.equal(p2, p1, "palette reference must stay stable across equal color objects");
+
+    idx = 0;
+    const p3 = look.useStablePalette({ ...makeColors(), surface0: "#ffffff" });
+    assert.notEqual(p3, p1, "palette must recompute when a color string actually changes");
+  });
+
+  test("claimRevealSlot caps concurrent reveal animations per toggle window", () => {
+    const reveal = loadClient<Any>("client/tree/reveal.ts", [], {
+      modules: {
+        "react-native": { Animated: { Value: class {}, timing: () => ({ start() {}, stop() {} }) }, Easing: { out: () => () => 0, cubic: () => 0 }, Platform: { OS: "ios" } },
+        "../marks": { useReduceMotion: () => false },
+      },
+    });
+    reveal.markToggle();
+    const now = Date.now();
+    let granted = 0;
+    for (let i = 0; i < 40; i += 1) {
+      if (reveal.claimRevealSlot(now)) granted += 1;
+    }
+    assert.equal(granted, reveal.MAX_CONCURRENT_REVEALS);
+  });
+
+  test("AgentRow without ownWorkspace skips useWorkspace and WorkspaceRow without rootAgent skips useAgent", () => {
+    let useWorkspaceCalls = 0;
+    let useAgentCalls = 0;
+    const { AgentRow, WorkspaceRow } = loadClient<Any>("client/tree/session-rows.tsx", [], {
+      modules: {
+        "../../shared/project-rpc": projectRpc,
+        "@getpaseo/plugin/client": {
+          useAgent: (_ref: unknown, sel: (a: Any) => Any) => {
+            useAgentCalls += 1;
+            return sel({ title: "Agent", provider: "claude", status: "idle", requiresAttention: false, attentionReason: null, parentAgent: null, cwd: "/repo" });
+          },
+          useWorkspace: (_ref: unknown, sel: (w: Any) => Any) => {
+            useWorkspaceCalls += 1;
+            return sel({ title: "WS", name: "ws", kind: "directory", indicator: "done", branch: "main", directory: "/repo", pinnedAt: null, diffStat: null });
+          },
+          usePaseo: () => ({}),
+          useTranslation: () => ({ t: (k: string) => k }),
+        },
+        "@getpaseo/plugin/client/ui": { Icon: "Icon", copyText: async () => {}, useToast: () => ({ show() {}, error() {} }) },
+        "../archive": { ArchiveModal: "ArchiveModal", useArchive: () => ({ confirming: false, pending: false, begin() {}, cancel() {}, confirm() {} }) },
+        "../rename": { RenameModal: "RenameModal", renameFallback: () => ({ kind: "folder", name: "repo" }), useAgentRename: () => ({ available: true, editing: false, begin() {} }), useCarrierRename: () => ({ available: true, editing: false, begin() {} }) },
+        "../keyed-store": { useKeyed: (store: Any, key: string) => store.get(key) },
+        "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark", WorktreeBadge: "WorktreeBadge", WorktreeBar: "WorktreeBar", WorktreeBranchText: "WorktreeBranchText", WorktreeMark: "WorktreeMark", agentBucket: () => "done", isAgentTurnActive: () => false, mostUrgent: () => "done", workspaceIndicator: () => "done" },
+        "../look": { worktreeBadge: () => null, worktreeColor: () => "c1" },
+        "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
+        "./row": { ForeignProjectChip: "ForeignProjectChip", PinnedProjectChip: () => null, ProjectName: "ProjectName", SUB_LINE: 16, SubLine: "SubLine", pinnedProject: () => undefined, readSelectionModifiers: () => ({}), Row: "Row", RowCapsule: "RowCapsule", HoverActions: "HoverActions", levelPinItem: () => ({ id: "level-pin", label: "pinLevel", icon: "Pin", onPress() {} }), PinMark: "PinMark", titleStyle: () => ({}), Glyph: "Glyph" },
+      },
+    });
+
+    const unwrap = (el: Any): Any => {
+      let current = el;
+      while (current && typeof current.type === "function") current = current.type(current.props);
+      return current;
+    };
+
+    const settings = DEFAULT_SIDEBAR_SETTINGS;
+    const agentKey = '["h1","ag1"]';
+    const wsKey = '["h1","ws1"]';
+    const ctx: Any = {
+      getView: () => ({ active: { agent: null, workspace: null }, navigation: { openAgent() {}, openWorkspace() {} } }),
+      p: { muted: "m", foreground: "f", background: "bg", accent: "a", accentTint: "at", accentBorder: "ab", success: "s", danger: "d", dangerTint: "dt", warning: "w", warningTint: "wt", running: "r", hover: "h", pressed: "p", guide: "g", worktrees: ["c1"] },
+      g: computeGeometry(settings),
+      settings,
+      compact: true,
+      agentRefs: new Map([[agentKey, { key: agentKey, id: "ag1", hostId: "h1" }]]),
+      workspaceRefs: new Map([[wsKey, { key: wsKey, id: "ws1", hostId: "h1" }]]),
+      projectRefs: new Map(),
+      agentWorkspace: new Map([[agentKey, wsKey]]),
+      activeRow: EMPTY_KEYED_STORE,
+      pendingPermissions: EMPTY_KEYED_STORE,
+      descendantSummary: EMPTY_KEYED_STORE,
+      selectedRows: EMPTY_KEYED_STORE,
+      workspaceTerminals: EMPTY_KEYED_STORE,
+      worktrees: EMPTY_KEYED_STORE,
+      branchesBelow: EMPTY_KEYED_STORE,
+      topPinned: EMPTY_KEYED_STORE,
+      levelPinned: EMPTY_KEYED_STORE,
+      unreadUnder: () => [],
+      markRead() {},
+      setTopPinned() {},
+      toggleSelectRow() {},
+      handleRowSelect: () => true,
+      setRowDescriptor() {},
+      openContextMenu() {},
+      openBatchContextMenu() {},
+      retitleAvailable: () => false,
+    };
+
+    // Plain sub-agent row (away=null): calls useAgent, NEVER calls useWorkspace.
+    unwrap(AgentRow({ node: { kind: "agent", key: agentKey, ownsWorkspace: false, children: [] }, depth: 1, open: false, away: null, lane: null, runningBadge: null, ctx }));
+    assert.equal(useAgentCalls, 1);
+    assert.equal(useWorkspaceCalls, 0);
+
+    // Empty workspace row (agentKey=null): calls useWorkspace, NEVER calls useAgent.
+    useAgentCalls = 0;
+    useWorkspaceCalls = 0;
+    unwrap(WorkspaceRow({ node: { kind: "workspace", key: wsKey, agentKey: null, children: [] }, depth: 0, open: false, lane: null, runningBadge: null, ctx }));
+    assert.equal(useWorkspaceCalls, 1);
+    assert.equal(useAgentCalls, 0);
+  });
+
+  test("compact mode skips DragItem subscription/ref and Row hover handlers", () => {
+    const subscribedKeys: string[] = [];
+    const baseReact = createReact();
+    const { Row, DragItem, useDragSource } = loadClient<Any>("client/tree/row.tsx", [], {
+      react: { ...baseReact.react, useContext: () => ({ group: "grp", key: "rowA" }) },
+      modules: {
+        "react-native": { Animated: { View: "AnimatedView" }, Pressable: "Pressable", Text: "Text", View: "View" },
+        "../keyed-store": {
+          useKeyed: (store: Any, key: string) => {
+            subscribedKeys.push(key);
+            return store.get(key);
+          },
+        },
+        "./reveal": { useReveal: () => 1 },
+        "./hover-card": { RowCard: "RowCard", useRowCard: () => ({ ref: { current: null }, open() {}, close() {}, anchor: null }) },
+        "../sidebar/context-menu": { ContextMenuArea: "ContextMenuArea" },
+        "./context": {
+          TrailContext: { Provider: "TrailProvider" },
+          DragTargetContext: { Provider: "DragTargetProvider" },
+          dragItemKey: (t: { group: string; key: string }) => `${t.group}\0${t.key}`,
+        },
+      },
+    });
+
+    const settings = DEFAULT_SIDEBAR_SETTINGS;
+    const compactCtx: Any = {
+      p: { foreground: "#fff", muted: "#888", background: "#000", accent: "#09f", accentTint: "#012", accentBorder: "#046", hover: "#111", pressed: "#222", guide: "#333" },
+      g: computeGeometry(settings),
+      settings,
+      compact: true,
+      pinnedScope: false,
+      selectionActive: false,
+      flashing: EMPTY_KEYED_STORE,
+      selectedRows: EMPTY_KEYED_STORE,
+      dragItems: EMPTY_KEYED_STORE,
+      register() {},
+      pressed() {},
+      guard: <T>(fn: T) => fn,
+      scrollToRow() {},
+    };
+
+    const dragProps = useDragSource({ group: "grp", key: "rowA" }, compactCtx);
+    assert.deepEqual(plain(dragProps), {});
+
+    const dragItemEl = DragItem({ target: { group: "grp", key: "rowA" }, inset: 12, ctx: compactCtx, children: "body" });
+    assert.equal(dragItemEl.props.ref, undefined);
+    assert.equal(subscribedKeys[0], "", "compact DragItem passes empty key to skip listener registration");
+
+    const rowEl = Row({ depth: 0, active: false, label: "A", onPress() {}, ctx: compactCtx, children: () => null });
+    const pressable = findAll(rowEl, (el) => el.type === "Pressable")[0]!;
+    assert.equal(pressable.props.onPointerEnter, undefined);
+    assert.equal(pressable.props.onPointerLeave, undefined);
+  });
+
+  test("fast ISO comparators order timestamps correctly and keep nulls last", () => {
+    const items = [
+      { id: "n", createdAt: null as string | null },
+      { id: "old", createdAt: "2026-12-01T00:00:00.000Z" },
+      { id: "new", createdAt: "2026-12-07T12:00:00.000Z" },
+    ];
+    assert.deepEqual(
+      [...items].sort(sidebarPerf.compareCreatedDesc).map((x) => x.id),
+      ["new", "old", "n"],
+    );
+    assert.deepEqual(
+      [{ createdAt: "2026-12-07T12:00:00.000Z" }, { createdAt: "2026-12-01T00:00:00.000Z" }]
+        .sort(sidebarPerf.compareCreatedAsc)
+        .map((x) => x.createdAt),
+      ["2026-12-01T00:00:00.000Z", "2026-12-07T12:00:00.000Z"],
+    );
   });
 });

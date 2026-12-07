@@ -38,7 +38,7 @@ export const Node = memo(function Node({
   ctx: Ctx;
 }) {
   const hasChildren = node.children.length > 0;
-  const open = ctx.isNodeOpen(node.key, hasChildren);
+  const open = useKeyed(ctx.nodeOpen, hasChildren ? node.key : "") === true;
   const activeChildKey = useKeyed(ctx.activeNodeChild, hasChildren && !open ? node.key : "") ?? null;
   const rawVisibleChildren = open
     ? node.children
@@ -61,7 +61,9 @@ export const Node = memo(function Node({
   // own: open by default while something works, folded when it only waits (a heartbeat).
   const runningKeys = runningFoldKeys(node.key, ctx.pinnedScope);
   const runningDefault = runningOpenByDefault(running);
-  const runningOpen = runningDefault ? !ctx.isGroupOpen(runningKeys.closed) : ctx.isGroupOpen(runningKeys.opened);
+  const runningWatchKey = running.length > 0 && !hasChildren ? (runningDefault ? runningKeys.closed : runningKeys.opened) : "";
+  const runningGroupFlag = useKeyed(ctx.groupOpen, runningWatchKey) === true;
+  const runningOpen = runningDefault ? !runningGroupFlag : runningGroupFlag;
   const toggleRunning = useCallback(
     () => ctx.toggleGroup(runningDefault ? runningKeys.closed : runningKeys.opened),
     [ctx, runningDefault, runningKeys.closed, runningKeys.opened],

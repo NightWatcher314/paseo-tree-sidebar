@@ -14,6 +14,7 @@ import {
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import type { SidebarGeometry, SidebarSettings } from "../../shared/sidebar-settings";
+import { comparePinnedDesc } from "../../shared/sidebar-perf";
 import { selectionColors, type Palette } from "../look";
 import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive, mostUrgent, workspaceIndicator } from "../marks";
 import { ContextMenuArea, type ContextMenuItem } from "./context-menu";
@@ -55,7 +56,7 @@ export const PinnedSection = memo(function PinnedSection({
   const show = settings.showPinnedSection;
   const pinnedRefs = useWorkspaces({
     where: show ? visiblePinned : NEVER,
-    orderBy: ["pinnedAt", "desc"],
+    orderBy: comparePinnedDesc,
   });
   // Agents pinned by this sidebar, newest pin first; a pin whose agent is gone shows nothing.
   const pinOrder = useMemo(() => new Map(topPins.map((key, i) => [key, i] as const)), [topPins]);

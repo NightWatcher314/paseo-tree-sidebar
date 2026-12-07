@@ -7,6 +7,30 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-08
+
+### Fixed
+
+- Fixed mobile UI-thread freezes by stabilizing Paseo host hook objects (`useSettings` and
+  `theme.colors`) by value, deriving layout geometry solely from `densityPreset`, upgrading
+  `KeyedStore` to per-key listener buckets, and moving collapse, pin, partition and index state into
+  `KeyedStore` with stable ref-backed callbacks so `Ctx` stays cold and `React.memo` holds across
+  the tree.
+- Isolated 60s worktree polling (`WorktreeBridge`), 30s retitle polling (`RetitleBridge`), terminal
+  index updates (`TerminalIndexWatcher`) and provider sub-agent streams (`useProviderSubagents`) out
+  of `NestedSidebar` React state so hidden mobile drawers do not churn the JS thread.
+- Consolidated structural workspace/agent queries, replaced ISO timestamp `localeCompare` sorting
+  with `< / >` comparators, skipped unconditional `useAgent`/`useWorkspace` subscriptions on rows
+  that do not own those entities, capped `Inactive` groups with batch expansion (auto-expanding on
+  "Archive all"), bounded concurrent reveal animations (`MAX_CONCURRENT_REVEALS`), shared a single
+  `StatusRing` rotate interpolation, and disabled desktop drag/hover/60fps `onScroll` work in
+  compact (mobile) layouts.
+
+### Changed
+
+- Documented client rendering boundaries and performance invariants in
+  `docs/architecture-performance.md` and `AGENTS.md`.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

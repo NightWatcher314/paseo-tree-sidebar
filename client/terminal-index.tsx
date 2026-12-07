@@ -1,8 +1,9 @@
 // Open terminals and scripts per workspace, for the chips on the rows that carry them. Kept in its
-// own component so terminal churn re-renders only it, and so a host whose terminal list fails
-// (useTerminals throws then) costs the chips, not the whole sidebar.
+// own headless bridge component so terminal churn writes straight into a MutableKeyedStore without
+// re-rendering the root sidebar, and so a host whose terminal list fails costs only the chips.
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTerminals, type TerminalRef } from "@getpaseo/plugin/client";
+import type { MutableKeyedStore } from "./keyed-store";
 
 export interface WorkspaceTerminals {
   terminals: readonly TerminalRef[];
@@ -12,6 +13,7 @@ export interface WorkspaceTerminals {
 export type TerminalIndex = ReadonlyMap<string, WorkspaceTerminals>;
 
 const SEP = "\u0000";
+const EMPTY_INDEX: TerminalIndex = new Map();
 
 /** What the chips show: per workspace, the counts and the first of each kind. */
 export function terminalSignature(index: TerminalIndex): string {
@@ -37,7 +39,15 @@ export function indexTerminalGroups(groups: readonly { key: string; items: reado
   return map;
 }
 
-function Watcher({ inTree, onChange }: { inTree(workspaceKey: string): boolean; onChange(index: TerminalIndex): void }) {
+function Watcher({
+  inTree,
+  store,
+  onChange,
+}: {
+  inTree(workspaceKey: string): boolean;
+  store?: MutableKeyedStore<WorkspaceTerminals>;
+  onChange?(index: TerminalIndex): void;
+}) {
   const groups = useTerminals({
     where: (term) => inTree(term.workspace.key),
     groupBy: (term) => `${term.workspace.key}${SEP}${term.isScript ? "s" : "t"}`,
@@ -45,10 +55,11 @@ function Watcher({ inTree, onChange }: { inTree(workspaceKey: string): boolean; 
   const index = useMemo(() => indexTerminalGroups(groups), [groups]);
   const signature = useMemo(() => terminalSignature(index), [index]);
   useEffect(() => {
-    onChange(index);
+    store?.setMap(index);
+    onChange?.(index);
     // Only a change the chips would show is passed on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, onChange]);
+  }, [signature, store, onChange]);
   return null;
 }
 
@@ -68,21 +79,26 @@ class Boundary extends Component<{ children: ReactNode; onError(): void }, { fai
 const RETRY_MS = 30_000;
 
 /**
- * Renders nothing; reports the index through `onChange`. When terminals fail it reports an empty
- * index and tries again a little later.
+ * Renders nothing; writes the terminal index into `store` (and optionally calls `onChange`)
+ * without re-rendering its parent. When terminals fail it publishes an empty index and retries later.
  */
-export function TerminalIndexWatcher(props: { inTree(workspaceKey: string): boolean; onChange(index: TerminalIndex): void }) {
+export function TerminalIndexWatcher(props: {
+  inTree(workspaceKey: string): boolean;
+  store?: MutableKeyedStore<WorkspaceTerminals>;
+  onChange?(index: TerminalIndex): void;
+}) {
   const [attempt, setAttempt] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
   }, []);
-  const { onChange } = props;
+  const { store, onChange } = props;
   return (
     <Boundary
       key={attempt}
       onError={() => {
-        onChange(new Map());
+        store?.setMap(EMPTY_INDEX);
+        onChange?.(EMPTY_INDEX);
         if (timer.current) clearTimeout(timer.current);
         timer.current = setTimeout(() => setAttempt((n) => n + 1), RETRY_MS);
       }}

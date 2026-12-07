@@ -4,15 +4,16 @@
 // Paseo's workspace snapshot already has the branch and whether a workspace is a worktree. It has
 // no linked worktree path, no default branch and no detached HEAD, and nothing at all per agent
 // folder, so the badge still needs this lookup; the branch-only fallback uses the snapshot.
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAgents, useRpc, useWorkspaces } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { MAX_WORKTREE_CWDS, projectWorktrees, worktreeKey, type WorktreeInfo } from "../shared/project-rpc";
 import { sameGitWorktree, shareUnchanged } from "../shared/sidebar-perf";
+import type { MutableKeyedStore } from "./keyed-store";
 import { OWN_HOST_KEY, useOwnHost } from "./own-host";
 
-type GitWorktree = Extract<WorktreeInfo, { kind: "git" }>;
+export type GitWorktree = Extract<WorktreeInfo, { kind: "git" }>;
 
 const visibleWorkspace = (w: PluginWorkspaceSnapshot) => !w.background && !w.archivingAt;
 const visibleAgent = (a: PluginAgentSnapshot) => !a.background;
@@ -67,51 +68,25 @@ export function dueWatchCwds(
 }
 
 /**
- * The git worktree and branch of every session folder, asked of the server in batches. A session
- * can switch branches while it works, so the answer is refreshed periodically and immediately
- * (throttled) when the active session switches or an agent turn completes.
- *
- * Only the plugin's own daemon can look into a folder, so only its host's sessions are asked
- * about, and the map is keyed by `worktreeKey(hostId, cwd)`: the same path on another host is a
- * different folder. Other hosts' rows keep Paseo's own branch line.
+ * Queries git worktree metadata for a caller-supplied sorted `cwds` list without registering any
+ * extra `useAgents`/`useWorkspaces` collection subscriptions.
  */
-export function useWorktrees(
-  options: {
-    agents?: boolean;
-    enabled?: boolean;
-    cwds?: readonly string[];
-    watchCwds?: readonly string[];
-    turnCompleteCount?: number;
-  } = {},
-): ReadonlyMap<string, GitWorktree> {
-  const withAgents = options.agents ?? true;
+export function useWorktreesFromCwds(options: {
+  readonly cwds: readonly string[];
+  readonly enabled?: boolean;
+  readonly ownHost?: string | null;
+  readonly watchCwds?: readonly string[];
+  readonly turnCompleteCount?: number;
+}): ReadonlyMap<string, GitWorktree> {
   const enabled = options.enabled ?? true;
-  const externalCwds = options.cwds;
+  const cwds = options.cwds;
   const watchCwds = options.watchCwds;
   const turnCompleteCount = options.turnCompleteCount ?? 0;
   const fetchWorktrees = useRpc(projectWorktrees);
   const queryClient = useQueryClient();
-  const ownHost = useOwnHost();
-  const onOwnHost = useCallback((s: { hostId: string }) => ownHost !== null && s.hostId === ownHost, [ownHost]);
-  const needOwnQueries = enabled && externalCwds === undefined;
-  const agentWhere = useCallback(
-    (a: PluginAgentSnapshot) => needOwnQueries && withAgents && visibleAgent(a) && onOwnHost(a),
-    [needOwnQueries, withAgents, onOwnHost],
-  );
-  const workspaceWhere = useCallback(
-    (w: PluginWorkspaceSnapshot) => needOwnQueries && visibleWorkspace(w) && onOwnHost(w),
-    [needOwnQueries, onOwnHost],
-  );
-  // Agents grouped by the folder they work in: one entry per distinct cwd.
-  const byCwd = useAgents({ where: needOwnQueries && withAgents ? agentWhere : NEVER, groupBy: (a) => a.cwd });
-  // Sorted and distinct, so the key only changes when the set of folders does, not their order.
-  // A workspace's own folder is asked about too: a workspace with one agent is drawn as one row.
-  const byDirectory = useWorkspaces({ where: needOwnQueries ? workspaceWhere : NEVER, groupBy: (w) => w.directory });
-  const cwds = useMemo(() => {
-    if (!enabled) return [];
-    if (externalCwds !== undefined) return externalCwds;
-    return [...new Set([...byCwd, ...byDirectory].map((g) => g.key).filter((c) => c.length > 0))].sort();
-  }, [enabled, externalCwds, byCwd, byDirectory]);
+  const detectedHost = useOwnHost();
+  const ownHost = options.ownHost !== undefined ? options.ownHost : detectedHost;
+
   const cwdsSet = useMemo(() => new Set(cwds), [cwds]);
   const cwdsKey = cwds.join("\n");
   const queryKey = useMemo(() => ["tree-sidebar", "worktrees", ownHost, cwdsKey] as const, [ownHost, cwdsKey]);
@@ -145,11 +120,14 @@ export function useWorktrees(
   });
 
   const lastRefreshedAt = useRef(new Map<string, number>());
+  const watchCwdsRef = useRef(watchCwds);
+  watchCwdsRef.current = watchCwds;
   const watchKey = watchCwds?.join("\n") ?? "";
   const queryLoaded = query.data !== undefined && !query.isPlaceholderData;
   useEffect(() => {
-    if (!enabled || ownHost === null || !queryLoaded || !watchCwds || watchCwds.length === 0) return;
-    const due = dueWatchCwds(watchCwds, cwdsSet, lastRefreshedAt.current, Date.now());
+    const currentWatchCwds = watchCwdsRef.current;
+    if (!enabled || ownHost === null || !queryLoaded || !currentWatchCwds || currentWatchCwds.length === 0) return;
+    const due = dueWatchCwds(currentWatchCwds, cwdsSet, lastRefreshedAt.current, Date.now());
     if (due.length === 0) return;
     let cancelled = false;
     void (async () => {
@@ -173,7 +151,7 @@ export function useWorktrees(
     return () => {
       cancelled = true;
     };
-  }, [enabled, ownHost, queryLoaded, watchKey, turnCompleteCount, cwdsSet, fetchWorktrees, queryClient, queryKey, watchCwds]);
+  }, [enabled, ownHost, queryLoaded, watchKey, turnCompleteCount, cwdsSet, fetchWorktrees, queryClient, queryKey]);
 
   // A failed refresh (or a server without project.worktrees) keeps the last answer, or none: the
   // rows lose their badge at worst and the sidebar is unaffected. An answer is only kept for the
@@ -183,4 +161,83 @@ export function useWorktrees(
     last.current = { host: ownHost, map: shareUnchanged(last.current.map, query.data, sameGitWorktree) };
   }
   return last.current.map;
+}
+
+/**
+ * Headless bridge that isolates the 60s worktree TanStack Query polling from `NestedSidebar`.
+ * Writes directly into `store` (notifying only rows whose worktree changed) and calls `onChange`
+ * only when the worktree map reference itself changes (never on no-op `isFetching` ticks).
+ */
+export const WorktreeBridge = memo(function WorktreeBridge({
+  cwds,
+  ownHost,
+  watchCwds,
+  turnCompleteCount,
+  store,
+  onChange,
+}: {
+  cwds: readonly string[];
+  ownHost: string | null;
+  watchCwds?: readonly string[];
+  turnCompleteCount?: number;
+  store: MutableKeyedStore<GitWorktree>;
+  onChange?: (worktrees: ReadonlyMap<string, GitWorktree>) => void;
+}) {
+  const map = useWorktreesFromCwds({ cwds, ownHost, watchCwds, turnCompleteCount });
+  const prevRef = useRef<ReadonlyMap<string, GitWorktree> | null>(null);
+  useEffect(() => {
+    if (prevRef.current === map) return;
+    if (prevRef.current === null && map.size === 0) {
+      prevRef.current = map;
+      return;
+    }
+    prevRef.current = map;
+    store.setMap(map);
+    onChange?.(map);
+  }, [map, store, onChange]);
+  return null;
+});
+
+/**
+ * The git worktree and branch of every session folder, asked of the server in batches. Used by
+ * `worktree-badge-item.tsx` on Paseo's default sidebar where the caller does not maintain its own
+ * cwd index.
+ */
+export function useWorktrees(
+  options: {
+    agents?: boolean;
+    enabled?: boolean;
+    cwds?: readonly string[];
+    watchCwds?: readonly string[];
+    turnCompleteCount?: number;
+  } = {},
+): ReadonlyMap<string, GitWorktree> {
+  const withAgents = options.agents ?? true;
+  const enabled = options.enabled ?? true;
+  const externalCwds = options.cwds;
+  const ownHost = useOwnHost();
+  const onOwnHost = useCallback((s: { hostId: string }) => ownHost !== null && s.hostId === ownHost, [ownHost]);
+  const needOwnQueries = enabled && externalCwds === undefined;
+  const agentWhere = useCallback(
+    (a: PluginAgentSnapshot) => needOwnQueries && withAgents && visibleAgent(a) && onOwnHost(a),
+    [needOwnQueries, withAgents, onOwnHost],
+  );
+  const workspaceWhere = useCallback(
+    (w: PluginWorkspaceSnapshot) => needOwnQueries && visibleWorkspace(w) && onOwnHost(w),
+    [needOwnQueries, onOwnHost],
+  );
+  const byCwd = useAgents({ where: needOwnQueries && withAgents ? agentWhere : NEVER, groupBy: (a) => a.cwd });
+  const byDirectory = useWorkspaces({ where: needOwnQueries ? workspaceWhere : NEVER, groupBy: (w) => w.directory });
+  const cwds = useMemo(() => {
+    if (!enabled) return [];
+    if (externalCwds !== undefined) return externalCwds;
+    return [...new Set([...byCwd, ...byDirectory].map((g) => g.key).filter((c) => c.length > 0))].sort();
+  }, [enabled, externalCwds, byCwd, byDirectory]);
+  return useWorktreesFromCwds({
+    cwds,
+    enabled,
+    ownHost,
+    watchCwds: options.watchCwds,
+    turnCompleteCount: options.turnCompleteCount,
+  });
 }

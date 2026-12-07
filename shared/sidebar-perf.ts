@@ -298,6 +298,51 @@ export function sameDragItemState(a: DragItemState, b: DragItemState): boolean {
   return a.dy === b.dy && a.mark === b.mark;
 }
 
+export function sameProjectIndex(
+  a: { readonly index: number; readonly last: number },
+  b: { readonly index: number; readonly last: number },
+): boolean {
+  return a.index === b.index && a.last === b.last;
+}
+
+export function sameProjectPartition<T extends { readonly key: string }>(
+  a: { readonly activeRoots: readonly T[]; readonly inactive: readonly T[] },
+  b: { readonly activeRoots: readonly T[]; readonly inactive: readonly T[] },
+): boolean {
+  if (a === b) return true;
+  if (a.activeRoots.length !== b.activeRoots.length || a.inactive.length !== b.inactive.length) return false;
+  for (let i = 0; i < a.activeRoots.length; i += 1) {
+    if (a.activeRoots[i] !== b.activeRoots[i]) return false;
+  }
+  for (let i = 0; i < a.inactive.length; i += 1) {
+    if (a.inactive[i] !== b.inactive[i]) return false;
+  }
+  return true;
+}
+
+/** Fast lexicographical comparators for ISO-8601 timestamps (avoids O(N log N) ICU `localeCompare`). */
+export function compareCreatedDesc(a: { readonly createdAt: string | null }, b: { readonly createdAt: string | null }): number {
+  const left = a.createdAt;
+  const right = b.createdAt;
+  if (left === right) return 0;
+  if (left === null) return 1;
+  if (right === null) return -1;
+  return left < right ? 1 : -1;
+}
+
+export function compareCreatedAsc(a: { readonly createdAt: string }, b: { readonly createdAt: string }): number {
+  return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
+}
+
+export function comparePinnedDesc(a: { readonly pinnedAt: string | null }, b: { readonly pinnedAt: string | null }): number {
+  const left = a.pinnedAt;
+  const right = b.pinnedAt;
+  if (left === right) return 0;
+  if (left === null) return 1;
+  if (right === null) return -1;
+  return left < right ? 1 : -1;
+}
+
 /**
  * The next map with every value that did not change kept as the previous object, and the previous
  * map itself when nothing changed, so rows reading one key re-render only when their value does.

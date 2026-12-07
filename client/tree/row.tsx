@@ -75,14 +75,14 @@ export function DragItem({
   ctx: Ctx;
   children: ReactNode;
 }) {
-  const { register } = ctx;
-  const dragState = useKeyed(ctx.dragItems, dragItemKey(target));
+  const { register, compact } = ctx;
+  const dragState = useKeyed(ctx.dragItems, compact ? "" : dragItemKey(target));
   const ref = useCallback((node: View | null) => register(target, "item", node), [register, target]);
   const dy = dragState?.dy ?? null;
   const mark = dragState?.mark ?? null;
   return (
     <View
-      ref={ref}
+      ref={compact ? undefined : ref}
       style={{
         paddingBottom,
         // The dragged item follows the pointer above the others.
@@ -240,15 +240,23 @@ export function Row({
       onPress={ctx.guard((e: GestureResponderEvent) => onPress(e))}
       // Desktop rows use right-click & hover buttons; compact layouts open the unified menu on long-press.
       onLongPress={onLongPress && ctx.compact ? onLongPress : undefined}
-      onPressIn={details.close}
-      onPointerEnter={() => {
-        setHovered(true);
-        details.open();
-      }}
-      onPointerLeave={() => {
-        setHovered(false);
-        details.close();
-      }}
+      onPressIn={ctx.compact ? undefined : details.close}
+      onPointerEnter={
+        ctx.compact
+          ? undefined
+          : () => {
+              setHovered(true);
+              details.open();
+            }
+      }
+      onPointerLeave={
+        ctx.compact
+          ? undefined
+          : () => {
+              setHovered(false);
+              details.close();
+            }
+      }
       // Indent is row padding, so hover and selection still span the full width.
       style={({ pressed }) => ({
         minHeight: g.rowMinHeight,
@@ -441,7 +449,7 @@ export function HoverActions({ items, unpin, ctx }: { items: readonly ContextMen
 
 /** The menu item that pins a row within its level, or unpins it. */
 export function levelPinItem(nodeKey: string, ctx: Ctx, te: (key: "pinLevel" | "unpinLevel") => string): ContextMenuItem {
-  const pinned = ctx.isLevelPinned(nodeKey);
+  const pinned = ctx.levelPinned.get(nodeKey) === true;
   return {
     id: "level-pin",
     label: pinned ? te("unpinLevel") : te("pinLevel"),
@@ -559,18 +567,21 @@ export function Glyph({ name, ctx }: { name: string; ctx: Ctx }) {
   );
 }
 
+const EMPTY_DRAG_SOURCE: Record<string, never> = Object.freeze({});
+
 /**
  * Props for the row or header an item is dragged by. A press on it only records the item: the drag
  * itself is caught by the list (see `useListDrag`), because react-native-web asks only the pressed
  * element's common ancestors with the element under the pointer, and after a quick move that is no
- * longer the row.
+ * longer the row. Disabled on compact/mobile layouts where touch dragging is off.
  */
 export function useDragSource(target: DragTarget | null, ctx: Ctx) {
   const latest = useRef(ctx);
   latest.current = ctx;
+  const enabled = target !== null && !ctx.compact;
   return useMemo(
     () =>
-      target
+      enabled && target
         ? {
             onStartShouldSetResponderCapture: () => {
               latest.current.pressed(target);
@@ -578,7 +589,7 @@ export function useDragSource(target: DragTarget | null, ctx: Ctx) {
             },
             ref: (node: View | null) => latest.current.register(target, "head", node),
           }
-        : {},
-    [target],
+        : EMPTY_DRAG_SOURCE,
+    [enabled, target],
   );
 }

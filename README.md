@@ -37,7 +37,7 @@ npm install && npm run typecheck && npm test
 paseo plugin add /absolute/path/to/tree-sidebar   # try a local checkout
 ```
 
-Releases: [RELEASING.md](RELEASING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+Releases: [RELEASING.md](RELEASING.md). Changes: [CHANGELOG.md](CHANGELOG.md). Client architecture & performance invariants: [docs/architecture-performance.md](docs/architecture-performance.md).
 
 Tree Sidebar began as a fork of [Mr-DooSun/atrium](https://github.com/Mr-DooSun/atrium); Atrium's saved state is picked up on first run. Ideas for mark as read and shared animation loops came from the Project Groups, Agent Observatory and Workspace Organizer plugins.
 

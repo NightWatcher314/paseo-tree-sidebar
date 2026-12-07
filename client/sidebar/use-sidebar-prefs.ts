@@ -48,7 +48,18 @@ export function useSidebarSettingsValues(): {
   const toast = useToast();
   const { t } = useTranslation(extText);
 
-  const remoteSettings = state.status === "ready" ? state.values : DEFAULT_SIDEBAR_SETTINGS;
+  // Paseo's `useSettings()` runs Zod `safeParse()` on every render and returns a fresh `values`
+  // object reference even when nothing changed. Stabilize by value so downstream `useMemo`/`Ctx`
+  // keep referential identity across unrelated root re-renders.
+  const stableRemoteRef = useRef<SidebarSettings>(DEFAULT_SIDEBAR_SETTINGS);
+  if (state.status === "ready") {
+    if (!sameSidebarSettings(stableRemoteRef.current, state.values)) {
+      stableRemoteRef.current = state.values;
+    }
+  } else if (stableRemoteRef.current !== DEFAULT_SIDEBAR_SETTINGS) {
+    stableRemoteRef.current = DEFAULT_SIDEBAR_SETTINGS;
+  }
+  const remoteSettings = stableRemoteRef.current;
   const revision = state.status === "ready" ? state.revision : null;
 
   const [draft, setDraft] = useState<SidebarSettings | null>(null);

@@ -1,7 +1,8 @@
 // The two kinds of session row: a workspace row (its first agent) and an agent row, with their menus.
 import { memo, useEffect, useMemo, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { useAgent, usePaseo, useTranslation, useWorkspace, type TerminalRef } from "@getpaseo/plugin/client";
+import { useAgent, usePaseo, useTranslation, useWorkspace, type AgentRef, type TerminalRef, type WorkspaceRef } from "@getpaseo/plugin/client";
+import type { PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { worktreeKey, type WorktreeInfo } from "../../shared/project-rpc";
 import { type Lane, type TreeNode } from "../../shared/tree";
@@ -75,14 +76,7 @@ export function TerminalChips({ workspaceKey, height, ctx }: { workspaceKey: str
   );
 }
 
-export const WorkspaceRow = memo(function WorkspaceRow({
-  node,
-  depth,
-  open,
-  lane,
-  runningBadge,
-  ctx,
-}: {
+interface WorkspaceRowProps {
   node: Extract<TreeNode, { kind: "workspace" }>;
   depth: number;
   open: boolean;
@@ -90,7 +84,43 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   lane: Lane | null;
   runningBadge: RunningBadge | null;
   ctx: Ctx;
-}) {
+}
+
+interface RootAgentSnapshot {
+  readonly provider: string;
+  readonly title: string | null;
+  readonly activeTurn: boolean;
+  readonly bucket: Bucket;
+}
+
+/** Empty workspaces skip `useAgent` completely so they never subscribe to Paseo's global state source for an agent. */
+export const WorkspaceRow = memo(function WorkspaceRow(props: WorkspaceRowProps) {
+  const rootAgent = props.node.agentKey ? props.ctx.agentRefs.get(props.node.agentKey) : undefined;
+  if (rootAgent) return <WorkspaceRowWithAgent {...props} rootAgent={rootAgent} />;
+  return <WorkspaceRowBody {...props} rootAgent={undefined} root={null} />;
+});
+
+function WorkspaceRowWithAgent(props: WorkspaceRowProps & { rootAgent: AgentRef }) {
+  const rootPendingPerm = useKeyed(props.ctx.pendingPermissions, props.rootAgent.key) === true;
+  const root = useAgent(props.rootAgent, (a) => ({
+    provider: a.provider,
+    title: a.title,
+    activeTurn: isAgentTurnActive(a.status),
+    bucket: agentBucket(a, rootPendingPerm),
+  }));
+  return <WorkspaceRowBody {...props} root={root} />;
+}
+
+function WorkspaceRowBody({
+  node,
+  depth,
+  open,
+  lane,
+  runningBadge,
+  ctx,
+  rootAgent,
+  root,
+}: WorkspaceRowProps & { rootAgent: AgentRef | undefined; root: RootAgentSnapshot | null }) {
   const reference = ctx.workspaceRefs.get(node.key);
   const ws = useWorkspace(reference ?? node.key, (w) => ({
     label: w.title ?? w.name,
@@ -111,27 +141,18 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   const summary = useKeyed(ctx.descendantSummary, node.key);
   const hasActiveDescendants = summary?.hasActiveDescendants ?? false;
   const below: Bucket = !open ? (summary?.urgentBelow ?? "done") : "done";
-  // The row stands for the workspace's first root agent and opens it: opening the workspace would
-  // restore whichever tab was focused last, often a sub-agent's chat. With no agent it is an
-  // empty-workspace row, the one kind of row that is not an agent.
-  const rootAgent = node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
   const activeSelf = useKeyed(ctx.activeRow, node.key) === true;
   const activeRoot = useKeyed(ctx.activeRow, rootAgent?.key ?? "") === true;
   const active = activeRoot || activeSelf;
-  const rootPendingPerm = useKeyed(ctx.pendingPermissions, rootAgent?.key ?? "") === true;
-  const root = useAgent(rootAgent ?? node.key, (a) => ({
-    provider: a.provider,
-    title: a.title,
-    activeTurn: isAgentTurnActive(a.status),
-    bucket: agentBucket(a, rootPendingPerm),
-  }));
+  const topPinned = useKeyed(ctx.topPinned, rootAgent?.key ?? "") === true;
+  const levelPinned = useKeyed(ctx.levelPinned, node.key) === true;
   // One name per row: the workspace's own title when it has one (usually the better, AI-made
   // one), else the agent's name, else the name Paseo derives. Renaming here sets both.
   const label = ws
     ? workspaceRowLabel({ customTitle: ws.customTitle, name: ws.label, singleAgent: !!rootAgent, agentTitle: root?.title })
     : undefined;
   // Pinned on the agent; a workspace pinned before pins moved to agents still counts.
-  const rowPinned = ws ? (rootAgent ? ctx.isTopPinned(rootAgent.key) || ws.pinned : ws.pinned) : false;
+  const rowPinned = ws ? (rootAgent ? topPinned || ws.pinned : ws.pinned) : false;
   // Archiving an agent row archives the agent (and, in Paseo, its sub-sessions) and nothing else:
   // its workspace stays, as an empty row, until it is cleaned up on purpose. Cleaning up is the
   // archive of an empty row, or the owning row's "clean up worktree" once nothing runs there.
@@ -416,7 +437,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             {label}
           </Text>
         );
-        const pins = actions ? null : <PinMark global={rowPinned} level={ctx.isLevelPinned(node.key)} ctx={ctx} />;
+        const pins = actions ? null : <PinMark global={rowPinned} level={levelPinned} ctx={ctx} />;
         const status = (
           <>
             {actions ? (
@@ -511,17 +532,9 @@ export const WorkspaceRow = memo(function WorkspaceRow({
     </Row>
     </>
   );
-});
+}
 
-export const AgentRow = memo(function AgentRow({
-  node,
-  depth,
-  open,
-  away,
-  lane,
-  runningBadge,
-  ctx,
-}: {
+interface AgentRowProps {
   node: Extract<TreeNode, { kind: "agent" }>;
   depth: number;
   open: boolean;
@@ -531,9 +544,77 @@ export const AgentRow = memo(function AgentRow({
   lane: Lane | null;
   runningBadge: RunningBadge | null;
   ctx: Ctx;
+}
+
+interface OwnWorkspaceSnapshot {
+  readonly kind: string;
+  readonly indicator: PluginWorkspaceSnapshot["indicator"];
+  readonly branch: string | null;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+}
+
+/** Plain agent rows skip `useWorkspace` completely; only rows owning a foreign workspace subscribe. */
+export const AgentRow = memo(function AgentRow(props: AgentRowProps) {
+  const agentWsKey = props.ctx.agentWorkspace.get(props.node.key);
+  const agentWsRef = agentWsKey ? (props.ctx.workspaceRefs.get(agentWsKey) ?? null) : null;
+  const ownWorkspace = props.away && props.node.ownsWorkspace ? props.away : null;
+  const ownWsRef = ownWorkspace ? agentWsRef : null;
+  if (ownWorkspace && ownWsRef) {
+    return (
+      <AgentRowWithOwnWorkspace
+        {...props}
+        agentWsRef={agentWsRef}
+        ownWorkspace={ownWorkspace}
+        ownWsRef={ownWsRef}
+      />
+    );
+  }
+  return (
+    <AgentRowBody
+      {...props}
+      agentWsRef={agentWsRef}
+      ownWorkspace={ownWorkspace}
+      ownWsRef={ownWsRef}
+      ownWs={null}
+    />
+  );
+});
+
+function AgentRowWithOwnWorkspace(
+  props: AgentRowProps & { agentWsRef: WorkspaceRef | null; ownWorkspace: string; ownWsRef: WorkspaceRef },
+) {
+  const ownWs = useWorkspace(props.ownWsRef, (w) => ({
+    kind: w.kind,
+    indicator: w.indicator,
+    branch: w.branch,
+    additions: w.diffStat?.additions ?? null,
+    deletions: w.diffStat?.deletions ?? null,
+  }));
+  return <AgentRowBody {...props} ownWs={ownWs} />;
+}
+
+function AgentRowBody({
+  node,
+  depth,
+  open,
+  away,
+  lane,
+  runningBadge,
+  ctx,
+  agentWsRef,
+  ownWorkspace,
+  ownWsRef,
+  ownWs,
+}: AgentRowProps & {
+  agentWsRef: WorkspaceRef | null;
+  ownWorkspace: string | null;
+  ownWsRef: WorkspaceRef | null;
+  ownWs: OwnWorkspaceSnapshot | null;
 }) {
   const reference = ctx.agentRefs.get(node.key);
-  const pinned = ctx.isTopPinned(node.key);
+  const pinned = useKeyed(ctx.topPinned, node.key) === true;
+  const levelPinned = useKeyed(ctx.levelPinned, node.key) === true;
   const agent = useAgent(reference ?? node.key, (a) => ({
     label: a.title ?? a.provider,
     title: a.title,
@@ -560,19 +641,6 @@ export const AgentRow = memo(function AgentRow({
   const togglePin = () => {
     if (reference) ctx.setTopPinned([reference.key], !pinned);
   };
-  const agentWsKey = ctx.agentWorkspace.get(node.key);
-  const agentWsRef = agentWsKey ? (ctx.workspaceRefs.get(agentWsKey) ?? null) : null;
-  // A row that owns a workspace other than its parent's shows that workspace's terminals, diff and worktree cleanup.
-  const ownWorkspace = away && node.ownsWorkspace ? away : null;
-  const ownWsRef = ownWorkspace ? agentWsRef : null;
-  const ownWsRaw = useWorkspace(ownWsRef ?? ownWorkspace ?? node.key, (w) => ({
-    kind: w.kind,
-    indicator: w.indicator,
-    branch: w.branch,
-    additions: w.diffStat?.additions ?? null,
-    deletions: w.diffStat?.deletions ?? null,
-  }));
-  const ownWs = ownWorkspace && ownWsRaw ? ownWsRaw : null;
   const ownDiff =
     ownWs && ownWs.additions !== null && ownWs.deletions !== null
       ? { additions: ownWs.additions, deletions: ownWs.deletions }
@@ -809,7 +877,7 @@ export const AgentRow = memo(function AgentRow({
             {agent.label}
           </Text>
         );
-        const pins = actions ? null : <PinMark global={pinned} level={ctx.isLevelPinned(node.key)} ctx={ctx} />;
+        const pins = actions ? null : <PinMark global={pinned} level={levelPinned} ctx={ctx} />;
         const status = (
           <>
             {actions ? (
@@ -884,7 +952,7 @@ export const AgentRow = memo(function AgentRow({
     </Row>
     </>
   );
-});
+}
 
 // ── Running background work and provider sub-agents ────────────────────
 

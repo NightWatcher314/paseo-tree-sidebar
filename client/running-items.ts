@@ -16,16 +16,24 @@ import { backgroundWorkStore } from "./background-work-store";
 
 const EMPTY: SubagentIndex = new Map();
 const NO_WORK: readonly BackgroundWorkItem[] = [];
+const NOOP_UNSUBSCRIBE = () => {};
+const AGENT_KEY_SEP = "\u0000";
+
+function agentBucketKey(hostId: string, agentId: string): string {
+  return `${hostId}${AGENT_KEY_SEP}${agentId}`;
+}
 
 export interface ProviderSubagents {
-  /** Host id → sub-agent index, as of the last render. */
+  /** Host id → sub-agent index, as of the latest update. */
   readonly byHost: ReadonlyMap<string, SubagentIndex>;
   /** Increments when an event stream establishes or reconnects so own-host lists can resync. */
   readonly syncEpoch: number;
   /** The latest sub-agents of one agent; unchanged agents keep the same map. */
   forAgent(ref: AgentRef): ReadonlyMap<string, ProviderSubagent> | undefined;
-  /** Called after any agent's sub-agents change, for rows that read `forAgent` (see `useAgentSubagents`). */
+  /** Called after any agent's sub-agents change (legacy broad subscription). */
   subscribe(listener: () => void): () => void;
+  /** Per-agent subscription — notifies only when this specific `(hostId, agentId)` map changes. */
+  subscribeAgent(hostId: string, agentId: string, listener: () => void): () => void;
   /** Forgets a parent's failed sub-agents; called when the user opens the parent. */
   acknowledge(ref: AgentRef): void;
   /** Dismisses one failed sub-agent from its parent's list. */
@@ -39,27 +47,73 @@ export interface ProviderSubagents {
 }
 
 /**
- * Provider sub-agents per host, from `agent.provider_subagents.update` events. `getPaseoClient`
- * does not expose the list request to plugins yet, so on this plugin's own host `useSyncOwnHostSubagents`
- * seeds running/failed sub-agents via the shared local daemon connection on establish and reconnect;
- * `useSeedSubagents` also probes the client handle in case a future Paseo adds it for all hosts.
+ * Provider sub-agents per host, from `agent.provider_subagents.update` events.
+ *
+ * Stored in a ref + per-agent listener buckets (NOT React state) so incoming sub-agent events
+ * NEVER re-render the root sidebar component — only the single row subscribed to the affected
+ * parent agent updates via `useSyncExternalStore`.
  */
 export function useProviderSubagents(enabled: boolean): ProviderSubagents {
   const hosts = useHosts();
   const onlineHosts = JSON.stringify(hosts.filter((host) => host.status === "online").map((host) => host.serverId).sort());
-  const [byHost, setByHost] = useState<ReadonlyMap<string, SubagentIndex>>(new Map());
   const [syncEpoch, setSyncEpoch] = useState(0);
-  // The object handed to rows stays the same across updates, so an update re-renders only the rows
-  // whose agent's sub-agents changed (they subscribe), not every row through the sidebar context.
-  const latest = useRef(byHost);
-  latest.current = byHost;
-  const listeners = useRef(new Set<() => void>());
-  useEffect(() => {
-    for (const listener of [...listeners.current]) listener();
-  }, [byHost]);
+  const byHostRef = useRef<ReadonlyMap<string, SubagentIndex>>(new Map());
+  const globalListeners = useRef(new Set<() => void>());
+  const agentListeners = useRef(new Map<string, Set<() => void>>());
+
+  const notifyAllChanged = useCallback(
+    (previous: ReadonlyMap<string, SubagentIndex>, next: ReadonlyMap<string, SubagentIndex>) => {
+      if (previous === next) return;
+      const toNotify: Array<() => void> = [];
+      agentListeners.current.forEach((listeners, bucketKey) => {
+        const sep = bucketKey.indexOf(AGENT_KEY_SEP);
+        if (sep <= 0) return;
+        const hostId = bucketKey.slice(0, sep);
+        const agentId = bucketKey.slice(sep + 1);
+        if (previous.get(hostId)?.get(agentId) !== next.get(hostId)?.get(agentId)) {
+          listeners.forEach((listener) => toNotify.push(listener));
+        }
+      });
+      globalListeners.current.forEach((listener) => toNotify.push(listener));
+      for (let i = 0; i < toNotify.length; i += 1) toNotify[i]!();
+    },
+    [],
+  );
+
+  const notifyAgent = useCallback((hostId: string, agentId: string) => {
+    const bucket = agentListeners.current.get(agentBucketKey(hostId, agentId));
+    const toNotify: Array<() => void> = [];
+    bucket?.forEach((listener) => toNotify.push(listener));
+    globalListeners.current.forEach((listener) => toNotify.push(listener));
+    for (let i = 0; i < toNotify.length; i += 1) toNotify[i]!();
+  }, []);
+
+  const applyHostChange = useCallback(
+    (hostId: string, fn: (index: SubagentIndex) => SubagentIndex, affectedParentId?: string) => {
+      const current = byHostRef.current;
+      const index = current.get(hostId) ?? EMPTY;
+      const next = fn(index);
+      if (next === index) return;
+      const result = new Map(current);
+      if (next.size === 0) result.delete(hostId);
+      else result.set(hostId, next);
+      byHostRef.current = result;
+      if (affectedParentId) {
+        notifyAgent(hostId, affectedParentId);
+      } else {
+        notifyAllChanged(current, result);
+      }
+    },
+    [notifyAgent, notifyAllChanged],
+  );
 
   useEffect(() => {
-    setByHost(new Map());
+    const previous = byHostRef.current;
+    if (previous.size > 0) {
+      const cleared = new Map<string, SubagentIndex>();
+      byHostRef.current = cleared;
+      notifyAllChanged(previous, cleared);
+    }
     if (!enabled) return;
     const lifetime = new AbortController();
     for (const hostId of JSON.parse(onlineHosts) as string[]) {
@@ -72,54 +126,50 @@ export function useProviderSubagents(enabled: boolean): ProviderSubagents {
           if (lifetime.signal.aborted || message.type !== "agent.provider_subagents.update") return;
           const update = message.payload as ProviderSubagentUpdate;
           if (update.kind === "timeline") return;
-          setByHost((current) => {
-            const index = current.get(hostId) ?? EMPTY;
-            const next = applySubagentUpdate(index, update);
-            if (next === index) return current;
-            const result = new Map(current);
-            result.set(hostId, next);
-            return result;
-          });
+          const parentId = update.kind === "remove" ? update.parentAgentId : update.subagent.parentAgentId;
+          applyHostChange(hostId, (index) => applySubagentUpdate(index, update), parentId);
         },
         error() {},
       });
       lifetime.signal.addEventListener("abort", () => void subscription.release().catch(() => {}), { once: true });
     }
     return () => lifetime.abort();
-  }, [onlineHosts, enabled]);
+  }, [onlineHosts, enabled, applyHostChange, notifyAllChanged]);
 
-  const change = useCallback(
-    (ref: AgentRef, fn: (index: SubagentIndex) => SubagentIndex) =>
-      setByHost((current) => {
-        const index = current.get(ref.hostId) ?? EMPTY;
-        const next = fn(index);
-        if (next === index) return current;
-        const result = new Map(current);
-        result.set(ref.hostId, next);
-        return result;
-      }),
-    [],
-  );
-
-  const forAgent = useCallback((ref: AgentRef) => latest.current.get(ref.hostId)?.get(ref.id), []);
+  const forAgent = useCallback((ref: AgentRef) => byHostRef.current.get(ref.hostId)?.get(ref.id), []);
   const subscribe = useCallback((listener: () => void) => {
-    listeners.current.add(listener);
+    globalListeners.current.add(listener);
     return () => {
-      listeners.current.delete(listener);
+      globalListeners.current.delete(listener);
+    };
+  }, []);
+  const subscribeAgent = useCallback((hostId: string, agentId: string, listener: () => void) => {
+    const key = agentBucketKey(hostId, agentId);
+    let set = agentListeners.current.get(key);
+    if (!set) {
+      set = new Set();
+      agentListeners.current.set(key, set);
+    }
+    set.add(listener);
+    return () => {
+      const current = agentListeners.current.get(key);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) agentListeners.current.delete(key);
     };
   }, []);
   const acknowledge = useCallback(
-    (ref: AgentRef) => change(ref, (index) => clearFailed(index, ref.id)),
-    [change],
+    (ref: AgentRef) => applyHostChange(ref.hostId, (index) => clearFailed(index, ref.id), ref.id),
+    [applyHostChange],
   );
   const dismiss = useCallback(
-    (ref: AgentRef, subagentId: string) => change(ref, (index) => dismissSubagent(index, ref.id, subagentId)),
-    [change],
+    (ref: AgentRef, subagentId: string) => applyHostChange(ref.hostId, (index) => dismissSubagent(index, ref.id, subagentId), ref.id),
+    [applyHostChange],
   );
   const seed = useCallback(
     (ref: AgentRef, list: readonly ProviderSubagent[], options?: SeedSubagentOptions) =>
-      change(ref, (index) => seedSubagents(index, ref.id, list, options)),
-    [change],
+      applyHostChange(ref.hostId, (index) => seedSubagents(index, ref.id, list, options), ref.id),
+    [applyHostChange],
   );
   const seedHostBatch = useCallback(
     (
@@ -127,38 +177,35 @@ export function useProviderSubagents(enabled: boolean): ProviderSubagents {
       lists: Readonly<Record<string, readonly ProviderSubagent[]>>,
       options: { readonly includeFailedFor: ReadonlySet<string>; readonly requestedAt: string },
     ) => {
-      setByHost((current) => {
-        let index = current.get(hostId) ?? EMPTY;
+      applyHostChange(hostId, (currentIndex) => {
+        let index = currentIndex;
         for (const [parentAgentId, list] of Object.entries(lists)) {
           index = seedSubagents(index, parentAgentId, list, {
             includeFailed: options.includeFailedFor.has(parentAgentId),
             requestedAt: options.requestedAt,
           });
         }
-        if (index === (current.get(hostId) ?? EMPTY)) return current;
-        const result = new Map(current);
-        if (index.size === 0) result.delete(hostId);
-        else result.set(hostId, index);
-        return result;
+        return index;
       });
     },
-    [],
+    [applyHostChange],
   );
 
   return useMemo(
     () => ({
       get byHost() {
-        return latest.current;
+        return byHostRef.current;
       },
       syncEpoch,
       forAgent,
       subscribe,
+      subscribeAgent,
       acknowledge,
       dismiss,
       seed,
       seedHostBatch,
     }),
-    [syncEpoch, forAgent, subscribe, acknowledge, dismiss, seed, seedHostBatch],
+    [syncEpoch, forAgent, subscribe, subscribeAgent, acknowledge, dismiss, seed, seedHostBatch],
   );
 }
 
@@ -180,6 +227,8 @@ export function useSyncOwnHostSubagents(input: {
     epoch: 0,
     ids: new Set(),
   });
+  const latestRef = useRef({ candidateParentIds, includeFailedIds });
+  latestRef.current = { candidateParentIds, includeFailedIds };
   const candidateKey = candidateParentIds.join("\u0000");
 
   useEffect(() => {
@@ -188,13 +237,13 @@ export function useSyncOwnHostSubagents(input: {
       seededRef.current = { hostId: ownHost, epoch: subagents.syncEpoch, ids: new Set() };
     }
     const existingTracked = [...(subagents.byHost.get(ownHost)?.keys() ?? [])];
-    const toFetch = [...new Set([...candidateParentIds, ...existingTracked])].filter(
+    const toFetch = [...new Set([...latestRef.current.candidateParentIds, ...existingTracked])].filter(
       (id) => !seededRef.current.ids.has(id),
     );
     if (toFetch.length === 0) return;
     for (const id of toFetch) seededRef.current.ids.add(id);
     const requestedAt = new Date().toISOString();
-    const includeFailedSnapshot = new Set(includeFailedIds);
+    const includeFailedSnapshot = new Set(latestRef.current.includeFailedIds);
     let alive = true;
     invoke({ hostId: ownHost, parentAgentIds: toFetch.slice(0, 200) })
       .then((res) => {
@@ -208,13 +257,27 @@ export function useSyncOwnHostSubagents(input: {
     return () => {
       alive = false;
     };
-  }, [enabled, ownHost, subagents.syncEpoch, candidateKey, invoke, subagents, candidateParentIds, includeFailedIds]);
+  }, [enabled, ownHost, subagents.syncEpoch, candidateKey, invoke, subagents]);
 }
 
-/** One agent's sub-agents, re-rendering the caller only when they change. */
-export function useAgentSubagents(subagents: ProviderSubagents, ref: AgentRef | null): ReadonlyMap<string, ProviderSubagent> | undefined {
-  const get = () => (ref ? subagents.forAgent(ref) : undefined);
-  return useSyncExternalStore(subagents.subscribe, get, get);
+/** One agent's sub-agents, re-rendering the caller only when that agent's map changes. */
+export function useAgentSubagents(
+  subagents: ProviderSubagents,
+  ref: AgentRef | null,
+): ReadonlyMap<string, ProviderSubagent> | undefined {
+  const hostId = ref?.hostId ?? "";
+  const agentId = ref?.id ?? "";
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!hostId || !agentId) return NOOP_UNSUBSCRIBE;
+      return typeof subagents.subscribeAgent === "function"
+        ? subagents.subscribeAgent(hostId, agentId, listener)
+        : subagents.subscribe(listener);
+    },
+    [subagents, hostId, agentId],
+  );
+  const get = useCallback(() => (ref ? subagents.forAgent(ref) : undefined), [subagents, ref]);
+  return useSyncExternalStore(subscribe, get, get);
 }
 
 interface SubagentLister {
@@ -243,7 +306,7 @@ export function useSeedSubagents(ref: AgentRef | null, subagents: ProviderSubage
     let alive = true;
     lister.list().then((list) => { if (alive) subagents.seed(ref, list); }).catch(() => {});
     return () => { alive = false; };
-    // `subagents` changes on every update; seeding once per row is enough.
+    // Seeding once per row is enough.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 }

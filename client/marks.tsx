@@ -1,5 +1,5 @@
 // Row marks shared by the tree and the free chat section.
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { useTranslation } from "@getpaseo/plugin/client";
@@ -11,10 +11,30 @@ import { sidebarText } from "./sidebar-strings";
 
 // ── Status mark: same geometry as Paseo's own sidebar ──────────────────
 
-// Every running row turns with one shared value: one animation loop however many sessions run,
-// and the arcs turn in step. The first ring starts it, the last one stops it.
-let SPIN: { value: Animated.Value; users: number; loop: Animated.CompositeAnimation | null } | null = null;
-const sharedSpin = () => (SPIN ??= { value: new Animated.Value(0), users: 0, loop: null });
+// Every running row turns with one shared value and one shared interpolation: one animation loop
+// and zero per-render native interpolation allocations however many sessions run.
+let SPIN: {
+  value: Animated.Value;
+  rotate: Animated.AnimatedInterpolation<string>;
+  users: number;
+  loop: Animated.CompositeAnimation | null;
+} | null = null;
+const sharedSpin = () => {
+  if (!SPIN) {
+    const value = new Animated.Value(0);
+    SPIN = {
+      value,
+      rotate: value.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }),
+      users: 0,
+      loop: null,
+    };
+  }
+  return SPIN;
+};
+
+let STILL_ROTATE: Animated.AnimatedInterpolation<string> | null = null;
+const sharedStillRotate = () =>
+  (STILL_ROTATE ??= new Animated.Value(0.125).interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }));
 
 let reduceMotionValue = false;
 let reduceMotionCleanup: (() => void) | null = null;
@@ -55,7 +75,6 @@ export function useReduceMotion(): boolean {
 
 /** Running: a dot with a quarter arc turning on a faint track, one turn per 900ms. */
 function StatusRing({ color }: { color: string }) {
-  const still = useRef(new Animated.Value(0.125)).current;
   const reduceMotion = useReduceMotion();
   const shared = sharedSpin();
   useEffect(() => {
@@ -76,8 +95,7 @@ function StatusRing({ color }: { color: string }) {
       }
     };
   }, [reduceMotion, shared]);
-  const spin = reduceMotion ? still : shared.value;
-  const rotate = spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
+  const rotate = reduceMotion ? sharedStillRotate() : shared.rotate;
   const circle = { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5 } as const;
   return (
     <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>

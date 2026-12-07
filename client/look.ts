@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import type { WorktreeInfo } from "../shared/project-rpc";
 import type { SelectionStyle } from "../shared/sidebar-settings";
@@ -177,6 +178,36 @@ function parseRgb(color: string): [number, number, number] | null {
     return Math.max(0, Math.min(255, part.endsWith("%") ? (n / 100) * 255 : n));
   });
   return channels.some(Number.isNaN) ? null : (channels as [number, number, number]);
+}
+
+/**
+ * Value equality for Paseo's `theme.colors`. `toPluginTheme()` constructs a fresh colors object on
+ * host re-renders; comparing string fields keeps `Palette` and downstream `Ctx` stable.
+ */
+export function sameThemeColors(a: Colors, b: Colors): boolean {
+  return (
+    a === b ||
+    (a.surface0 === b.surface0 &&
+      a.surface1 === b.surface1 &&
+      a.surface2 === b.surface2 &&
+      a.border === b.border &&
+      a.foreground === b.foreground &&
+      a.foregroundMuted === b.foregroundMuted &&
+      a.accent === b.accent &&
+      a.accentForeground === b.accentForeground &&
+      a.statusSuccess === b.statusSuccess &&
+      a.statusWarning === b.statusWarning &&
+      a.statusDanger === b.statusDanger)
+  );
+}
+
+/** Returns a referentially stable `Palette` that updates only when a theme color value actually changes. */
+export function useStablePalette(colors: Colors): Palette {
+  const ref = useRef<{ colors: Colors; value: Palette } | null>(null);
+  if (ref.current === null || !sameThemeColors(ref.current.colors, colors)) {
+    ref.current = { colors, value: palette(colors) };
+  }
+  return ref.current.value;
 }
 
 /** Dark unless the color is readable and bright; a value this cannot read counts as dark. */
