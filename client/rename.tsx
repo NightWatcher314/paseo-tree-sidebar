@@ -48,8 +48,12 @@ export function useCanRenameAgent(ref: AgentRef | null): boolean {
  * An agent's name is its Paseo title too (what Paseo's tabs show). The plugin server sets it
  * through the CLI, since the SDK has no rename for agents; an agent name cannot be empty.
  */
-export function useAgentRename(ref: AgentRef | null, current: string | null): RenameState {
-  const local = useCanRenameAgent(ref);
+export function useAgentRename(
+  ref: AgentRef | null,
+  current: string | null,
+  ownHost: string | null,
+): RenameState {
+  const local = !!ref && !!ownHost && ref.hostId === ownHost;
   const rename = useRpc(renameAgent);
   const commit = useCallback(
     (next: string | null) => rename({ agentId: ref!.id, hostId: ref!.hostId, name: next ?? "" }),
@@ -65,10 +69,15 @@ export function useAgentRename(ref: AgentRef | null, current: string | null): Re
  * the row falls back to the agent's name or the name Paseo derives; an agent name stays as it is.
  * An agent on another host keeps its name: only the workspace title changes.
  */
-export function useCarrierRename(workspace: WorkspaceRef | null, agent: AgentRef | null, current: string | null): RenameState {
+export function useCarrierRename(
+  workspace: WorkspaceRef | null,
+  agent: AgentRef | null,
+  current: string | null,
+  ownHost: string | null,
+): RenameState {
   const paseo = usePaseo();
   const rename = useRpc(renameAgent);
-  const agentLocal = useCanRenameAgent(agent);
+  const agentLocal = !!agent && !!ownHost && agent.hostId === ownHost;
   const commit = useCallback(
     async (next: string | null) => {
       await paseo.workspaces.ref(workspace!).setTitle(next);

@@ -2,7 +2,7 @@
 // they run in one scratch folder on the daemon (~/.paseo-chat). That folder is a project like any
 // other in the tree, named "General" (see `isChatProject` in the sidebar); until its first chat
 // Paseo has no project for it, and this header stands in.
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -10,7 +10,7 @@ import {
   usePaseo,
   useRpc,
   useTranslation,
-  type PluginSidebarViewProps,
+  type ProjectRef,
 } from "@getpaseo/plugin/client";
 import type { PluginProjectSnapshot } from "@getpaseo/plugin";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
@@ -37,14 +37,14 @@ export function useChatDir(create = true): string | null {
  * The General header before the chat folder is a Paseo project. Its first chat registers the
  * folder, the tree then draws General as a project, and this opens it for the new chat.
  */
-export function GeneralPlaceholder({
+export const GeneralPlaceholder = memo(function GeneralPlaceholder({
   chatDir,
-  view,
+  openProject,
   p,
   g,
 }: {
   chatDir: string | null;
-  view: PluginSidebarViewProps;
+  openProject(ref: ProjectRef): void;
   p: Palette;
   g: SidebarGeometry;
 }) {
@@ -61,9 +61,9 @@ export function GeneralPlaceholder({
   useEffect(() => {
     if (starting && project) {
       setStarting(false);
-      view.navigation.openProject(project);
+      openProject(project);
     }
-  }, [starting, project, view.navigation]);
+  }, [starting, project, openProject]);
 
   if (project && !starting) return null;
 
@@ -114,4 +114,4 @@ export function GeneralPlaceholder({
       </Pressable>
     </View>
   );
-}
+});

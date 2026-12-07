@@ -260,6 +260,76 @@ export function useSyncOwnHostSubagents(input: {
   }, [enabled, ownHost, subagents.syncEpoch, candidateKey, invoke, subagents]);
 }
 
+const REMOTE_SUBAGENT_SEED_CONCURRENCY = 4;
+
+/**
+ * Seeds provider sub-agents for active/non-done parent sessions on remote hosts (when the host
+ * exposes `agents.ref(id).providerSubagents.list`, Paseo 0.19+), bounded in concurrency and
+ * deduplicated per `(syncEpoch, agentKey)` so mounting or expanding rows never fires an N+1 RPC storm.
+ */
+export function useSyncRemoteHostSubagents(input: {
+  readonly enabled: boolean;
+  readonly ownHost: string | null;
+  readonly subagents: ProviderSubagents;
+  readonly candidates: readonly AgentRef[];
+  readonly includeFailedKeys: ReadonlySet<string>;
+}): void {
+  const { enabled, ownHost, subagents, candidates, includeFailedKeys } = input;
+  const seededRef = useRef<{ epoch: number; keys: Set<string> }>({ epoch: 0, keys: new Set() });
+  const latestRef = useRef({ candidates, includeFailedKeys });
+  latestRef.current = { candidates, includeFailedKeys };
+  const candidateKey = candidates.map((ref) => ref.key).join("\u0000");
+
+  useEffect(() => {
+    if (!enabled || subagents.syncEpoch === 0) return;
+    if (seededRef.current.epoch !== subagents.syncEpoch) {
+      seededRef.current = { epoch: subagents.syncEpoch, keys: new Set() };
+    }
+    const toFetch = latestRef.current.candidates.filter(
+      (ref) => ref.hostId !== ownHost && !seededRef.current.keys.has(ref.key),
+    );
+    if (toFetch.length === 0) return;
+    for (const ref of toFetch) seededRef.current.keys.add(ref.key);
+    const requestedAt = new Date().toISOString();
+    const includeFailedSnapshot = new Set(latestRef.current.includeFailedKeys);
+    let alive = true;
+    let cursor = 0;
+    const workers = Array.from(
+      { length: Math.min(REMOTE_SUBAGENT_SEED_CONCURRENCY, toFetch.length) },
+      async () => {
+        while (alive) {
+          const idx = cursor;
+          cursor += 1;
+          if (idx >= toFetch.length) break;
+          const ref = toFetch[idx]!;
+          let lister: SubagentLister | null = null;
+          try {
+            lister = subagentLister(ref);
+          } catch {
+            continue;
+          }
+          if (!lister) continue;
+          try {
+            const list = await lister.list();
+            if (alive) {
+              subagents.seed(ref, list, {
+                includeFailed: includeFailedSnapshot.has(ref.key),
+                requestedAt,
+              });
+            }
+          } catch {
+            // Remote host may be offline or on Paseo < 0.19 without providerSubagents.list.
+          }
+        }
+      },
+    );
+    void Promise.all(workers);
+    return () => {
+      alive = false;
+    };
+  }, [enabled, ownHost, subagents.syncEpoch, candidateKey, subagents]);
+}
+
 /** One agent's sub-agents, re-rendering the caller only when that agent's map changes. */
 export function useAgentSubagents(
   subagents: ProviderSubagents,

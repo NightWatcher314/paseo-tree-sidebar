@@ -11,7 +11,6 @@ import type { ArchiveTarget } from "../archive";
 import type { Palette } from "../look";
 import { sidebarText } from "../sidebar-strings";
 import { requestAndConfirmAiRetitle, type WorkspaceMetadataHandle } from "../../shared/retitle-signal";
-import { useRetitleAvailable } from "../retitle";
 import {
   formatBatchReferences,
   partitionArchiveCandidates,
@@ -115,11 +114,12 @@ export interface BatchController {
 
 export function useBatchController(options: {
   selectedItems: readonly SelectedRowDescriptor[];
+  retitleAvailable(hostId: string | null | undefined): boolean;
   setTopPinned(agentKeys: readonly string[], pinned: boolean): void;
   clearSelection(): void;
   removeKeys(keys: readonly string[]): void;
 }): BatchController {
-  const { selectedItems, clearSelection, setTopPinned } = options;
+  const { selectedItems, retitleAvailable, clearSelection, setTopPinned } = options;
   const paseo = usePaseo();
   const toast = useToast();
   const { t: te } = useTranslation(extText);
@@ -129,7 +129,6 @@ export function useBatchController(options: {
   const [broadcastOpen, setBroadcastOpen] = useState(false);
 
   const workspaceItems = useMemo(() => uniqueWorkspaceItems(selectedItems), [selectedItems]);
-  const retitleAvailable = useRetitleAvailable();
   const retitleItems = useMemo(
     () => workspaceItems.filter((item) => retitleAvailable(item.workspaceRef?.hostId)),
     [workspaceItems, retitleAvailable],
@@ -470,20 +469,27 @@ function BarActionButton({
   );
 }
 
-/** Confirmation + per-item result modal for archiving multiple selected rows. */
-export function BatchArchiveModal({
-  open,
-  items,
-  onClose,
-  onArchivedKeys,
-  p,
-}: {
+interface BatchArchiveModalProps {
   open: boolean;
   items: readonly SelectedRowDescriptor[];
   onClose(): void;
   onArchivedKeys(keys: readonly string[]): void;
   p: Palette;
-}) {
+}
+
+/** Confirmation + per-item result modal for archiving multiple selected rows. */
+export function BatchArchiveModal(props: BatchArchiveModalProps) {
+  if (!props.open) return null;
+  return <BatchArchiveModalInner {...props} />;
+}
+
+function BatchArchiveModalInner({
+  open,
+  items,
+  onClose,
+  onArchivedKeys,
+  p,
+}: BatchArchiveModalProps) {
   const paseo = usePaseo();
   const toast = useToast();
   const { t: te } = useTranslation(extText);
@@ -691,18 +697,25 @@ export function BatchArchiveModal({
   );
 }
 
-/** Confirmation + message composer + per-item result modal for broadcasting to selected sessions. */
-export function BatchBroadcastModal({
-  open,
-  items,
-  onClose,
-  p,
-}: {
+interface BatchBroadcastModalProps {
   open: boolean;
   items: readonly SelectedRowDescriptor[];
   onClose(): void;
   p: Palette;
-}) {
+}
+
+/** Confirmation + message composer + per-item result modal for broadcasting to selected sessions. */
+export function BatchBroadcastModal(props: BatchBroadcastModalProps) {
+  if (!props.open) return null;
+  return <BatchBroadcastModalInner {...props} />;
+}
+
+function BatchBroadcastModalInner({
+  open,
+  items,
+  onClose,
+  p,
+}: BatchBroadcastModalProps) {
   const paseo = usePaseo();
   const toast = useToast();
   const { t: te } = useTranslation(extText);

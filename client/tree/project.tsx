@@ -1,7 +1,7 @@
 // A project block: its header and menu, its rows, pointer rows and the folded groups at its end.
 import { memo, useContext, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { useAgent, useHosts, useProject, useTranslation, useWorkspace, type ProjectRef } from "@getpaseo/plugin/client";
+import { useAgent, useHosts, useProject, useTranslation, useWorkspace, type AgentRef, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { type ProjectTree, type TreePointer } from "../../shared/tree";
 import { worktreeKey } from "../../shared/project-rpc";
@@ -263,14 +263,90 @@ export function FoldGroupRow({
  * session that started them). Pressing it jumps to that row; its chevron lists the sessions here.
  */
 export function PointerRow({ pointer, projectKey, ctx }: { pointer: TreePointer; projectKey: string; ctx: Ctx }) {
+  const rootWorkspace = ctx.workspaceRefs.get(pointer.rootKey);
+  const rootAgentRef: AgentRef | string | null = pointer.rootAgent
+    ? (ctx.agentRefs.get(pointer.rootAgent) ?? pointer.rootAgent)
+    : null;
+  if (rootWorkspace) {
+    return (
+      <PointerRowWithWorkspace
+        pointer={pointer}
+        projectKey={projectKey}
+        ctx={ctx}
+        rootWorkspace={rootWorkspace}
+        rootAgentRef={rootAgentRef}
+      />
+    );
+  }
+  if (rootAgentRef) {
+    return (
+      <PointerRowWithAgent
+        pointer={pointer}
+        projectKey={projectKey}
+        ctx={ctx}
+        rootAgentRef={rootAgentRef}
+      />
+    );
+  }
+  return <PointerRowBody pointer={pointer} projectKey={projectKey} ctx={ctx} rootLabel="" />;
+}
+
+function PointerRowWithWorkspace({
+  pointer,
+  projectKey,
+  ctx,
+  rootWorkspace,
+  rootAgentRef,
+}: {
+  pointer: TreePointer;
+  projectKey: string;
+  ctx: Ctx;
+  rootWorkspace: WorkspaceRef;
+  rootAgentRef: AgentRef | string | null;
+}) {
+  // Named as its row shows it: a workspace row reads its workspace title first.
+  const workspaceTitle = useWorkspace(rootWorkspace, (w) => workspaceCustomTitle(w)) ?? null;
+  if (workspaceTitle || !rootAgentRef) {
+    return <PointerRowBody pointer={pointer} projectKey={projectKey} ctx={ctx} rootLabel={workspaceTitle ?? ""} />;
+  }
+  return (
+    <PointerRowWithAgent
+      pointer={pointer}
+      projectKey={projectKey}
+      ctx={ctx}
+      rootAgentRef={rootAgentRef}
+    />
+  );
+}
+
+function PointerRowWithAgent({
+  pointer,
+  projectKey,
+  ctx,
+  rootAgentRef,
+}: {
+  pointer: TreePointer;
+  projectKey: string;
+  ctx: Ctx;
+  rootAgentRef: AgentRef | string;
+}) {
+  const agentLabel = useAgent(rootAgentRef, (a) => a.title ?? a.provider) ?? "";
+  return <PointerRowBody pointer={pointer} projectKey={projectKey} ctx={ctx} rootLabel={agentLabel} />;
+}
+
+function PointerRowBody({
+  pointer,
+  projectKey,
+  ctx,
+  rootLabel,
+}: {
+  pointer: TreePointer;
+  projectKey: string;
+  ctx: Ctx;
+  rootLabel: string;
+}) {
   const { t } = useTranslation(sidebarText);
   const { p } = ctx;
-  const rootRef = pointer.rootAgent ? ctx.agentRefs.get(pointer.rootAgent) : undefined;
-  const agentLabel = useAgent(rootRef ?? pointer.rootAgent ?? "", (a) => a.title ?? a.provider) ?? "";
-  // Named as its row shows it: a workspace row reads its workspace title first.
-  const rootWorkspace = ctx.workspaceRefs.get(pointer.rootKey);
-  const workspaceTitle = useWorkspace(rootWorkspace ?? "", (w) => workspaceCustomTitle(w)) ?? null;
-  const rootLabel = workspaceTitle || agentLabel;
   const projectRef = ctx.projectRefs.get(pointer.rootProject);
   const label = t("pointerRow", { n: pointer.agents.length, root: rootLabel });
   const listKey = `${pointer.key}\u0000${projectKey}`;
@@ -320,18 +396,46 @@ export function PointerRow({ pointer, projectKey, ctx }: { pointer: TreePointer;
   );
 }
 
-/** One session a pointer row lists: opens it, which also shows it under its root. */
-export function PointedAgentRow({
-  agentKey,
-  rootProject,
-  rootKey,
-  ctx,
-}: {
+interface PointedAgentRowProps {
   agentKey: string;
   rootProject: string;
   rootKey: string;
   ctx: Ctx;
-}) {
+}
+
+interface PointedWorkspaceSnapshot {
+  readonly branch: string | null;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+}
+
+/** One session a pointer row lists: opens it, which also shows it under its root. */
+export function PointedAgentRow(props: PointedAgentRowProps) {
+  const wsKey = props.ctx.agentWorkspace.get(props.agentKey) ?? null;
+  const wsRef = wsKey ? (props.ctx.workspaceRefs.get(wsKey) ?? null) : null;
+  if (wsKey && wsRef) {
+    return <PointedAgentRowWithWorkspace {...props} wsKey={wsKey} wsRef={wsRef} />;
+  }
+  return <PointedAgentRowBody {...props} wsKey={wsKey} ws={null} />;
+}
+
+function PointedAgentRowWithWorkspace(props: PointedAgentRowProps & { wsKey: string; wsRef: WorkspaceRef }) {
+  const ws = useWorkspace(props.wsRef, (w) => ({
+    branch: w.branch,
+    additions: w.diffStat?.additions ?? null,
+    deletions: w.diffStat?.deletions ?? null,
+  }));
+  return <PointedAgentRowBody {...props} ws={ws} />;
+}
+
+function PointedAgentRowBody({
+  agentKey,
+  rootProject,
+  rootKey,
+  ctx,
+  wsKey,
+  ws,
+}: PointedAgentRowProps & { wsKey: string | null; ws: PointedWorkspaceSnapshot | null }) {
   const { p } = ctx;
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
@@ -345,13 +449,6 @@ export function PointedAgentRow({
     attentionReason: a.attentionReason,
     parentAgent: a.parentAgent?.key ?? null,
     cwd: a.cwd,
-  }));
-  const wsKey = ctx.agentWorkspace.get(agentKey) ?? null;
-  const wsRef = wsKey ? (ctx.workspaceRefs.get(wsKey) ?? null) : null;
-  const ws = useWorkspace(wsRef ?? wsKey ?? agentKey, (w) => ({
-    branch: w.branch,
-    additions: w.diffStat?.additions ?? null,
-    deletions: w.diffStat?.deletions ?? null,
   }));
   const worktree = useKeyed(ctx.worktrees, reference && agent ? worktreeKey(reference.hostId, agent.cwd) : "") ?? null;
   const badge = worktreeBadge(worktree);
@@ -489,7 +586,7 @@ export const ProjectRow = memo(function ProjectRow({
   const name = displayName && host ? `${displayName} · ${host}` : displayName;
   const [hovered, setHovered] = useState(false);
   const hide = useHideProject(reference);
-  const removal = useDeleteProject(reference);
+  const removal = useDeleteProject(reference, ctx.ownHost);
   const { index, last } = useKeyed(ctx.projectIndex, reference.key) ?? DEFAULT_PROJECT_INDEX;
   const dragTarget = useContext(DragTargetContext);
   const dragSource = useDragSource(dragTarget, ctx);

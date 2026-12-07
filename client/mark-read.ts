@@ -19,12 +19,14 @@ export interface MarkRead {
   markRead(agentKeys: readonly string[]): void;
 }
 
-export function useMarkRead(blocks: readonly ProjectTree[], agentRefs: ReadonlyMap<string, AgentRef>): MarkRead {
+export function useMarkReadFromSet(
+  blocks: readonly ProjectTree[],
+  agentRefs: ReadonlyMap<string, AgentRef>,
+  unread: ReadonlySet<string>,
+): MarkRead {
   const { t } = useTranslation(sidebarText);
   const toast = useToast();
   const mark = useRpc(markAgentsRead);
-  const unreadRefs = useAgents({ where: isUnread });
-  const unread = useMemo(() => new Set(unreadRefs.map((ref) => ref.key)), [unreadRefs]);
   const nodes = useMemo(() => indexNodes(blocks), [blocks]);
   const byProject = useMemo(() => new Map(blocks.map((b) => [b.projectKey, b.roots] as const)), [blocks]);
 
@@ -67,4 +69,10 @@ export function useMarkRead(blocks: readonly ProjectTree[], agentRefs: ReadonlyM
   );
 
   return { unreadUnder, unreadInProject, markRead };
+}
+
+export function useMarkRead(blocks: readonly ProjectTree[], agentRefs: ReadonlyMap<string, AgentRef>): MarkRead {
+  const unreadRefs = useAgents({ where: isUnread });
+  const unread = useMemo(() => new Set(unreadRefs.map((ref) => ref.key)), [unreadRefs]);
+  return useMarkReadFromSet(blocks, agentRefs, unread);
 }

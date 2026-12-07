@@ -32,23 +32,27 @@ Client state is strictly partitioned by update frequency and blast radius:
 
 Follow these rules in every client change:
 
-1. **Never pass raw host hook objects into `useMemo` or `Ctx`.** Always stabilize `useSettings()` via `sameSidebarSettings` and `theme.colors` via `useStablePalette`. Derive geometry from `settings.densityPreset`, not `settings`.
+1. **Never pass raw host hook objects into `useMemo`, `Ctx`, or memoized children.** Always stabilize `useSettings()` via `sameSidebarSettings` and `theme.colors` via `useStablePalette`. Derive geometry from `settings.densityPreset`, not `settings`. Pass `getView` / `KeyedStore`s / stable callbacks to `PinnedSection`, `GeneralPlaceholder`, and rows instead of raw `view`.
 2. **Never add per-key lookup closures backed by mutable state to `Ctx`.** Functions like `isProjectOpen(k)`, `isNodeOpen(k)`, `isLevelPinned(k)`, or `isTopPinned(k)` invalidate `Ctx` on every toggle. Expose a `KeyedStore` (or `useDerivedKeyedStore`) and read it with `useKeyed(store, key)`. Pass `""` when inactive so `useKeyed` registers zero listeners.
-3. **Never put background polling or high-frequency streams in `NestedSidebar` state.** Isolate `useQuery` intervals and event streams in a headless bridge (`WorktreeBridge`, `RetitleBridge`, `TerminalIndexWatcher`) or a ref-backed per-key store (`useProviderSubagents`) so background ticks never re-render `NestedSidebar`.
-4. **Minimize Paseo collection & entity subscriptions.**
-   - Pack immutable structural relations into one `useWorkspaces` and one `useAgents` query instead of separate queries per field.
-   - Use `< / >` comparator functions (`compareCreatedDesc`, `compareCreatedAsc`, `comparePinnedDesc`) instead of tuple `orderBy` strings on ISO timestamps.
-   - Never call `useWorkspace` or `useAgent` unconditionally on rows that do not own that entity (split into conditional inner components, as in `WorkspaceRow` and `AgentRow`).
+3. **Never put background polling, high-frequency streams, or per-row RPCs in `NestedSidebar` or tree rows.**
+   - Isolate `useQuery` intervals and event streams in headless bridges (`WorktreeBridge`, `RetitleBridge`, `TerminalIndexWatcher`) or ref-backed per-key stores (`useProviderSubagents`). Never call `useRetitleAvailable()` inside `NestedSidebar`, `useBatchController`, or row components — read from `RetitleBridge`'s ref-backed callback instead.
+   - Never call `useOwnHost()` inside row, project-header, or bridge hooks — compute `ownHost` once in `NestedSidebar` and pass `ctx.ownHost` / `ownHost`.
+   - Never fire per-row `providerSubagents.list()` RPCs on mount (`useSeedSubagents` in rows causes an N+1 WebSocket storm on Paseo 0.19+); seed only active/non-done parent sessions from top-level batch/bounded sync hooks (`useSyncOwnHostSubagents`, `useSyncRemoteHostSubagents`) deduplicated per `syncEpoch`.
+4. **Minimize Paseo collection & entity subscriptions and lazy-mount inactive surfaces.**
+   - Pack immutable structural relations into one `useWorkspaces` and one `useAgents` query, and derive unread keys for `useMarkReadFromSet` from `agentsByStatus` instead of running a separate `useAgents` scan.
+   - Use `< / >` comparator functions (`compareCreatedDesc`, `compareCreatedAsc`, `comparePinnedDesc`, `compareDisplayNameAsc`) instead of tuple `orderBy` strings.
+   - Never call `useWorkspace` or `useAgent` unconditionally on rows that do not own that entity (split into conditional inner components, as in `WorkspaceRow`, `AgentRow`, `PinnedRow`, `PointerRow`, and `PointedAgentRow`).
+   - Lazy-mount modals (`ArchiveModal`, `RenameModal`, `BatchArchiveModal`, `BatchBroadcastModal`) only while open, and skip mounting empty sections (`GeneralPlaceholder` once General exists, `HiddenProjects` when empty).
 5. **Every expandable list must be bounded.** Both active project roots, child sub-trees, and `Inactive` groups must go through `capSessionNodes` + `SessionBatchRow`. When an explicit bulk action ("Archive all") requires all descriptors, expand via `expandGroupAll`.
 6. **Cap animations and share native drivers.**
    - `StatusRing` shares one `Animated.Value` and one cached `rotate` interpolation across all running rows — never call `.interpolate()` inside render.
    - `useReveal` enforces `MAX_CONCURRENT_REVEALS` per toggle window so bulk expansions never spawn dozens of concurrent `Animated.timing` loops.
-7. **Disable desktop-only interaction overhead on `compact` (mobile).** When `compact` is true: do not attach `PanResponder`, `useDragSource`, `DragItem` subscriptions/refs, `scrollEventThrottle={16}` `onScroll` handlers (use `onMomentumScrollEnd`/`onScrollEndDrag`), or pointer hover handlers.
+7. **Disable desktop-only interaction overhead on `compact` (mobile).** When `compact` is true: do not attach `PanResponder`, `useDragSource`, `DragItem` subscriptions/refs, `scrollEventThrottle={16}` `onScroll` handlers (use `onMomentumScrollEnd`/`onScrollEndDrag`), or pointer hover handlers (including in `PinnedRow`).
 
 ## 4. Verification Checklist
 
 Before merging any client change:
 
 - Run `npm run typecheck && npm run typecheck:tests && npm test`.
-- Verify `tests/sidebar-optimizations.test.ts` (Section 9) and `tests/running-items.test.ts` pass without loosening invariants.
+- Verify `tests/sidebar-optimizations.test.ts` (Sections 9 and 10) and `tests/running-items.test.ts` pass without loosening invariants.
 - For any new field added to `Ctx`, confirm which tier it belongs to: if it changes per-row or more often than tree topology, it must be a `KeyedStore` or a stable ref-backed callback.

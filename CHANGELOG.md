@@ -7,6 +7,28 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-08
+
+### Fixed
+
+- Eliminated the Paseo 0.19+ per-row `providerSubagents.list()` WebSocket RPC storm on mount and
+  expansion by removing per-row `useSeedSubagents` calls in `useRunning` and seeding only active or
+  non-done remote-host parents through a bounded, `syncEpoch`-deduplicated `useSyncRemoteHostSubagents`
+  hook (while own-host parents continue to batch-seed through `useSyncOwnHostSubagents`).
+- Removed remaining 30s `useRetitleAvailable()` polling inside `useBatchController` and `PinnedRow`
+  by reusing `RetitleBridge`'s ref-backed callback.
+- Eliminated 100+ redundant per-row/per-project `useOwnHost()` (`useHosts` + `useQuery`) observers
+  by passing `ctx.ownHost` directly into `useAgentRename`, `useCarrierRename`, `useDeleteProject`,
+  and `useWorktreesFromCwds`.
+- Lazy-mounted `BatchArchiveModal`, `BatchBroadcastModal`, `GeneralPlaceholder` (omitted once the
+  General project exists), and `HiddenProjects` (omitted when empty).
+- Stabilized `PinnedSection` and `PinnedRow` by removing raw `view` props, skipping `useAgents` when
+  `topPins` is empty, skipping `useAgent` on workspace-only pinned rows, and disabling pointer hover
+  handlers on compact layouts.
+- Replaced project `orderBy: ["displayName", "asc"]` (`localeCompare`) with `compareDisplayNameAsc`,
+  reused `agentsByStatus` unread flags in `useMarkReadFromSet` to eliminate a separate full
+  `useAgents` scan, and split `PointerRow` / `PointedAgentRow` to skip empty entity subscriptions.
+
 ## [0.14.1] - 2026-12-08
 
 ### Fixed

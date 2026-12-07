@@ -74,7 +74,7 @@ export function dueWatchCwds(
 export function useWorktreesFromCwds(options: {
   readonly cwds: readonly string[];
   readonly enabled?: boolean;
-  readonly ownHost?: string | null;
+  readonly ownHost: string | null;
   readonly watchCwds?: readonly string[];
   readonly turnCompleteCount?: number;
 }): ReadonlyMap<string, GitWorktree> {
@@ -84,8 +84,7 @@ export function useWorktreesFromCwds(options: {
   const turnCompleteCount = options.turnCompleteCount ?? 0;
   const fetchWorktrees = useRpc(projectWorktrees);
   const queryClient = useQueryClient();
-  const detectedHost = useOwnHost();
-  const ownHost = options.ownHost !== undefined ? options.ownHost : detectedHost;
+  const ownHost = options.ownHost;
 
   const cwdsSet = useMemo(() => new Set(cwds), [cwds]);
   const cwdsKey = cwds.join("\n");

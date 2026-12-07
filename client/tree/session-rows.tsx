@@ -175,7 +175,7 @@ function WorkspaceRowBody({
   );
   const archive = useArchive(target);
   const cleanup = useArchive(rootAgent && ws?.kind === "worktree" ? workspaceTarget : null);
-  const rename = useCarrierRename(reference ?? null, rootAgent ?? null, ws?.title ?? null);
+  const rename = useCarrierRename(reference ?? null, rootAgent ?? null, ws?.title ?? null, ctx.ownHost);
   const beginRename = rename.begin;
   const togglePin = () => {
     if (!reference) return;
@@ -637,7 +637,7 @@ function AgentRowBody({
     () => (reference ? { kind: "agent", ref: reference } : null),
     [reference],
   );
-  const rename = useAgentRename(reference ?? null, agent?.title ?? null);
+  const rename = useAgentRename(reference ?? null, agent?.title ?? null, ctx.ownHost);
   const togglePin = () => {
     if (reference) ctx.setTopPinned([reference.key], !pinned);
   };

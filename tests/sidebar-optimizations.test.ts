@@ -463,7 +463,8 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
       },
     };
 
-    const row = PointedAgentRow({ agentKey, rootProject: "proj_root", rootKey: "node_root", ctx });
+    const unwrap = (el: Any): Any => (el && typeof el.type === "function" ? unwrap(el.type(el.props)) : el);
+    const row = unwrap(PointedAgentRow({ agentKey, rootProject: "proj_root", rootKey: "node_root", ctx }));
     assert.equal(typeof row.props.card, "function", "hover card is wired");
     row.props.onContextMenu(10, 10);
     assert.ok(capturedMenu.details, "compact details are wired");
@@ -1211,5 +1212,312 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
         .map((x) => x.createdAt),
       ["2026-12-01T00:00:00.000Z", "2026-12-07T12:00:00.000Z"],
     );
+    assert.deepEqual(
+      [{ displayName: "zeta" }, { displayName: "Alpha" }, { displayName: "beta" }]
+        .sort(sidebarPerf.compareDisplayNameAsc)
+        .map((x) => x.displayName),
+      ["Alpha", "beta", "zeta"],
+    );
+  });
+});
+
+describe("10. Second-pass deep audit invariants (#85)", () => {
+  test("useRunning does not invoke per-row providerSubagents.list RPCs", () => {
+    let listCalls = 0;
+    const baseReact = createReact();
+    const { useRunning } = loadClient<Any>("client/tree/running.tsx", [], {
+      react: baseReact.react,
+      modules: {
+        "react-native": { Platform: { OS: "ios" }, Pressable: "Pressable", Text: "Text", View: "View" },
+        "@getpaseo/plugin/client": {
+          useTranslation: () => ({ t: (k: string) => k }),
+          getPaseoClient: () => ({
+            agents: {
+              ref: () => ({
+                providerSubagents: {
+                  list: async () => {
+                    listCalls += 1;
+                    return [];
+                  },
+                },
+              }),
+            },
+          }),
+        },
+        "@getpaseo/plugin/client/ui": { Icon: "Icon", copyText: async () => {}, useToast: () => ({ show() {}, error() {} }) },
+        "../marks": { StatusMark: "StatusMark" },
+        "../running-items": {
+          stopBackgroundWork: async () => {},
+          useAgentSubagents: () => undefined,
+          useBackgroundWork: () => [],
+          useSeedSubagents: () => {
+            listCalls += 1;
+          },
+        },
+        "../keyed-store": { useKeyed: () => false },
+        "../workspace-layout": {},
+        "./hover-card": { CardLine: "CardLine", CardTitle: "CardTitle" },
+        "./row": { Row: "Row" },
+      },
+    });
+    const ctx: Any = {
+      settings: { showRunningItems: true },
+      backgroundWorkAgents: EMPTY_KEYED_STORE,
+      subagents: { byHost: new Map(), forAgent: () => undefined, subscribe: () => () => {} },
+    };
+    useRunning({ key: '["h1","a1"]', hostId: "h1", id: "a1" }, ctx);
+    assert.equal(listCalls, 0, "useRunning must not fire per-row providerSubagents.list RPCs");
+  });
+
+  test("useSyncRemoteHostSubagents skips ownHost and deduplicates per syncEpoch", async () => {
+    const listed: string[] = [];
+    const seeded: string[] = [];
+    const baseReact = createReact();
+    const { useSyncRemoteHostSubagents } = loadClient<Any>("client/running-items.ts", [], {
+      react: {
+        ...baseReact.react,
+        useEffect: (fn: () => (() => void) | void) => {
+          fn();
+        },
+      },
+      modules: {
+        "@getpaseo/plugin/client": {
+          useHosts: () => [],
+          useRpc: () => async () => ({ done: false, subagents: {} }),
+          getPaseoClient: (hostId: string) => ({
+            agents: {
+              ref: (agentId: string) => ({
+                providerSubagents: {
+                  list: async () => {
+                    listed.push(`${hostId}:${agentId}`);
+                    return [];
+                  },
+                },
+              }),
+            },
+          }),
+        },
+        "./background-work-store": { backgroundWorkStore: { rememberLiveItems() {} } },
+      },
+    });
+    const subagents: Any = {
+      syncEpoch: 1,
+      seed(ref: Any) {
+        seeded.push(ref.key);
+      },
+    };
+    const candidates = [
+      { key: '["own","a1"]', hostId: "own", id: "a1" },
+      { key: '["remote","a2"]', hostId: "remote", id: "a2" },
+    ];
+    const mounted = baseReact.mount(
+      (p: Any) => {
+        useSyncRemoteHostSubagents(p);
+        return null;
+      },
+      {
+        enabled: true,
+        ownHost: "own",
+        subagents,
+        candidates,
+        includeFailedKeys: new Set(['["remote","a2"]']),
+      },
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(plain(listed), ["remote:a2"]);
+    assert.deepEqual(plain(seeded), ['["remote","a2"]']);
+
+    // Re-rendering in the same syncEpoch must NOT re-fetch already seeded remote agents.
+    mounted.update({
+      enabled: true,
+      ownHost: "own",
+      subagents,
+      candidates,
+      includeFailedKeys: new Set(['["remote","a2"]']),
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(plain(listed), ["remote:a2"]);
+  });
+
+  test("useBatchController uses passed retitleAvailable without useQuery and batch modals short-circuit when closed", () => {
+    let retitleHookCalls = 0;
+    let modalHookCalls = 0;
+    const baseReact = createReact();
+    const { useBatchController, BatchArchiveModal, BatchBroadcastModal } = loadClient<Any>(
+      "client/sidebar/batch-actions.tsx",
+      [],
+      {
+        react: {
+          ...baseReact.react,
+          useState: (init: unknown) => {
+            modalHookCalls += 1;
+            return baseReact.react.useState(init);
+          },
+        },
+        modules: {
+          "react-native": { Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", View: "View" },
+          "@getpaseo/plugin/client": {
+            usePaseo: () => ({ workspaces: { ref: () => ({}) }, agents: { ref: () => ({}) } }),
+            useTranslation: () => ({ t: (k: string) => k }),
+          },
+          "@getpaseo/plugin/client/ui": {
+            Icon: "Icon",
+            Modal: "Modal",
+            TextInput: "TextInput",
+            copyText: async () => {},
+            useToast: () => ({ show() {}, error() {} }),
+          },
+          "../retitle": {
+            useRetitleAvailable: () => {
+              retitleHookCalls += 1;
+              return () => false;
+            },
+          },
+        },
+      },
+    );
+
+    // Closed batch modals must return null before invoking any hooks.
+    modalHookCalls = 0;
+    assert.equal(BatchArchiveModal({ open: false, items: [], onClose() {}, onArchivedKeys() {}, p: {} }), null);
+    assert.equal(BatchBroadcastModal({ open: false, items: [], onClose() {}, p: {} }), null);
+    assert.equal(modalHookCalls, 0, "closed batch modals must not invoke hooks");
+
+    const ctrl = useBatchController({
+      selectedItems: [
+        {
+          key: "ws1",
+          kind: "workspace",
+          label: "One",
+          workspaceRef: { key: "ws1", hostId: "h1", id: "1" },
+          agentRef: null,
+          pinned: false,
+          canArchive: true,
+          worktree: false,
+          hasChanges: false,
+          archiveTarget: null,
+          activeTurn: false,
+          copyRefId: "1",
+        },
+      ],
+      retitleAvailable: (hostId: string | null | undefined) => hostId === "h1",
+      setTopPinned() {},
+      clearSelection() {},
+      removeKeys() {},
+    });
+    assert.equal(retitleHookCalls, 0, "useBatchController must not call useRetitleAvailable()");
+    assert.equal(ctrl.retitleItems.length, 1);
+  });
+
+  test("per-row rename, project delete, and WorktreeBridge do not call useOwnHost", () => {
+    let ownHostCalls = 0;
+    const baseReact = createReact();
+    const ownHostStub = {
+      OWN_HOST_KEY: ["own"],
+      useOwnHost: () => {
+        ownHostCalls += 1;
+        return "h1";
+      },
+    };
+    const { useAgentRename, useCarrierRename } = loadClient<Any>("client/rename.tsx", [], {
+      react: baseReact.react,
+      modules: {
+        "react-native": { Pressable: "Pressable", Text: "Text", View: "View" },
+        "@getpaseo/plugin/client": {
+          usePaseo: () => ({ workspaces: { ref: () => ({ setTitle: async () => {} }) } }),
+          useRpc: () => async () => ({ ok: true }),
+          useTranslation: () => ({ t: (k: string) => k }),
+        },
+        "@getpaseo/plugin/client/ui": { Icon: "Icon", Modal: "Modal", TextInput: "TextInput", useToast: () => ({ show() {}, error() {} }) },
+        "./own-host": ownHostStub,
+      },
+    });
+    const { useDeleteProject } = loadClient<Any>("client/hide-project.tsx", [], {
+      react: baseReact.react,
+      modules: {
+        "react-native": { Pressable: "Pressable", Text: "Text", View: "View" },
+        "@tanstack/react-query": { useQueryClient: () => ({ getQueryData: () => undefined, setQueryData() {}, invalidateQueries: async () => {} }) },
+        "@getpaseo/plugin/client": {
+          useAgents: () => [],
+          useHosts: () => [],
+          useProjects: () => [],
+          useRpc: () => async () => ({ ok: true, hiddenProjects: [] }),
+          useTranslation: () => ({ t: (k: string) => k }),
+        },
+        "@getpaseo/plugin/client/ui": { Icon: "Icon", useToast: () => ({ show() {}, error() {} }) },
+        "./own-host": ownHostStub,
+        "./archive": { ArchiveModal: "ArchiveModal" },
+        "./project-order": { PROJECT_ORDER_KEY: ["order"] },
+      },
+    });
+
+    const aRename = useAgentRename({ key: "a1", hostId: "h1", id: "a1" }, "A", "h1");
+    const cRename = useCarrierRename({ key: "w1", hostId: "h1", id: "w1" }, { key: "a1", hostId: "h2", id: "a1" }, "W", "h1");
+    const delOwn = useDeleteProject({ key: "p1", hostId: "h1", id: "p1" }, "h1");
+    const delRemote = useDeleteProject({ key: "p2", hostId: "h2", id: "p2" }, "h1");
+
+    assert.equal(ownHostCalls, 0, "row/project hooks must reuse passed ownHost instead of calling useOwnHost");
+    assert.equal(aRename.available, true);
+    assert.equal(cRename.available, true);
+    assert.equal(delOwn.available, true);
+    assert.equal(delRemote.available, false);
+  });
+
+  test("PointerRow and PointedAgentRow skip useWorkspace/useAgent when refs are absent", () => {
+    let agentCalls = 0;
+    let wsCalls = 0;
+    const baseReact = createReact();
+    const { PointerRow, PointedAgentRow } = loadClient<Any>("client/tree/project.tsx", [], {
+      react: { ...baseReact.react, useContext: () => ({ continues: [], last: true }) },
+      modules: {
+        "react-native": { Pressable: "Pressable", Text: "Text", View: "View" },
+        "@getpaseo/plugin/client": {
+          useAgent: () => {
+            agentCalls += 1;
+            return { title: "A", provider: "claude", status: "idle", requiresAttention: false, attentionReason: null, parentAgent: null, cwd: "/a" };
+          },
+          useWorkspace: () => {
+            wsCalls += 1;
+            return { branch: "main", diffStat: null };
+          },
+          useHosts: () => [],
+          useProject: () => ({ displayName: "P", rootPath: "/p" }),
+          useTranslation: () => ({ t: (k: string) => k }),
+        },
+        "@getpaseo/plugin/client/ui": { Icon: "Icon", copyText: async () => {}, useToast: () => ({ show() {}, error() {} }) },
+        "../keyed-store": { useKeyed: () => undefined },
+        "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark", agentBucket: () => "done" },
+        "../look": { worktreeBadge: () => null },
+        "../hide-project": { DeleteProjectModal: "D", HideProjectModal: "H", useDeleteProject: () => ({}), useHideProject: () => ({}) },
+        "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
+        "./session-rows": { CardBranch: "CardBranch", CardProject: "CardProject", CardTerminals: "CardTerminals" },
+        "./row": { ProjectName: "ProjectName", DragItem: "DragItem", Row: "Row", titleStyle: () => ({}), Glyph: "Glyph", useDragSource: () => ({}) },
+      },
+    });
+    const unwrap = (el: Any): Any => (el && typeof el.type === "function" ? unwrap(el.type(el.props)) : el);
+    const ctx: Any = {
+      p: { foreground: "#fff", muted: "#888" },
+      agentRefs: new Map(),
+      workspaceRefs: new Map(),
+      projectRefs: new Map(),
+      agentWorkspace: new Map(),
+      groupOpen: EMPTY_KEYED_STORE,
+      activeRow: EMPTY_KEYED_STORE,
+      pendingPermissions: EMPTY_KEYED_STORE,
+      worktrees: EMPTY_KEYED_STORE,
+      reveal() {},
+      guard: <T>(fn: T) => fn,
+      unreadUnder: () => [],
+      markRead() {},
+      openContextMenu() {},
+    };
+
+    unwrap(PointerRow({ pointer: { key: "ptr", rootProject: "p1", rootKey: "missing_ws", rootAgent: null, agents: [] }, projectKey: "p2", ctx }));
+    assert.equal(agentCalls, 0);
+    assert.equal(wsCalls, 0);
+
+    unwrap(PointedAgentRow({ agentKey: "a1", rootProject: "p1", rootKey: "r1", ctx }));
+    assert.equal(agentCalls, 1);
+    assert.equal(wsCalls, 0, "PointedAgentRow without a workspace ref skips useWorkspace");
   });
 });

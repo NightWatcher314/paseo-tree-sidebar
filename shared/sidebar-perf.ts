@@ -343,6 +343,17 @@ export function comparePinnedDesc(a: { readonly pinnedAt: string | null }, b: { 
   return left < right ? 1 : -1;
 }
 
+/** Fast lexicographical comparator for project display names (avoids ICU `localeCompare`). */
+export function compareDisplayNameAsc(
+  a: { readonly displayName: string },
+  b: { readonly displayName: string },
+): number {
+  const left = a.displayName.toLowerCase();
+  const right = b.displayName.toLowerCase();
+  if (left !== right) return left < right ? -1 : 1;
+  return a.displayName < b.displayName ? -1 : a.displayName > b.displayName ? 1 : 0;
+}
+
 /**
  * The next map with every value that did not change kept as the previous object, and the previous
  * map itself when nothing changed, so rows reading one key re-render only when their value does.

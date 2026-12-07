@@ -10,7 +10,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAgents, useHosts, useProjects, useRpc, useTranslation, type ProjectRef } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { deleteProject, hideProject, unhideProject, type HiddenProject } from "../shared/project-rpc";
-import { useOwnHost } from "./own-host";
 import { ArchiveModal, type ArchiveState } from "./archive";
 import { ROW, type Palette } from "./look";
 import { PROJECT_ORDER_KEY, type Saved } from "./project-order";
@@ -79,10 +78,9 @@ export interface DeleteProjectState extends HideProjectState {
 }
 
 /** Removes the project from Paseo (sessions archived, project forgotten, folders kept), after asking. */
-export function useDeleteProject(reference: ProjectRef): DeleteProjectState {
+export function useDeleteProject(reference: ProjectRef, ownHost: string | null): DeleteProjectState {
   const remove = useRpc(deleteProject);
   const applyHidden = useApplyHidden();
-  const ownHost = useOwnHost();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
   const [confirming, setConfirming] = useState(false);

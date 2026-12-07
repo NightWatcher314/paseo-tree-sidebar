@@ -8,6 +8,7 @@ import {
   useWorkspaces,
   type AgentRef,
   type PluginSidebarViewProps,
+  type ProjectRef,
 } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { checkoutKey, worktreeKey } from "../shared/project-rpc";
@@ -38,6 +39,7 @@ import {
   PROJECT_INDICATOR_SEP,
   compareCreatedAsc,
   compareCreatedDesc,
+  compareDisplayNameAsc,
   computeDescendantSummaries,
   computeProjectIndex,
   computeProjectPendingPermissions,
@@ -59,7 +61,7 @@ import {
 } from "../shared/sidebar-perf";
 import { useStablePalette, worktreeBadge } from "./look";
 import { agentBucket, isAgentTurnActive } from "./marks";
-import { useMarkRead } from "./mark-read";
+import { useMarkReadFromSet } from "./mark-read";
 import type { Bucket } from "./look";
 import { GeneralPlaceholder, useChatDir } from "./chat";
 import { RetitleBridge, createRetitleAvailabilityStore } from "./retitle";
@@ -80,7 +82,7 @@ import {
   type BlockLayout,
 } from "../shared/project-order";
 import { usePendingPermissions } from "./pending-permissions";
-import { useProviderSubagents, useSyncOwnHostSubagents } from "./running-items";
+import { useProviderSubagents, useSyncOwnHostSubagents, useSyncRemoteHostSubagents } from "./running-items";
 import {
   EMPTY_KEYED_STORE,
   createKeyedStore,
@@ -191,7 +193,7 @@ export function NestedSidebar(
     groupBy: (a) => `${a.workspace.key}${STRUCT_SEP}${a.parentAgent?.key ?? ROOT}${STRUCT_SEP}${a.cwd}`,
   });
   // Every project, empty ones included: a project whose sessions are all archived keeps its block.
-  const projects = useProjects({ orderBy: ["displayName", "asc"] });
+  const projects = useProjects({ orderBy: compareDisplayNameAsc });
   const byRoot = useProjects({ groupBy: (pr) => pr.rootPath });
   const ownHost = useOwnHost();
 
@@ -342,28 +344,40 @@ export function NestedSidebar(
 
   const g = useMemo(() => computeGeometry({ densityPreset: settings.densityPreset }), [settings.densityPreset]);
 
-  // Top-level aggregated status queries replace 7-9 per-row/per-project collection subscriptions.
+  // Top-level aggregated status queries replace 7-9 per-row/per-project collection subscriptions
+  // and also supply the unread set for `useMarkReadFromSet` (avoiding a separate `useAgents` scan).
   const agentsByStatus = useAgents({
     where: visibleAgent,
     groupBy: (a) => {
       const pendingPerm = hasPendingPermission(a.ref);
-      return `${agentBucket(a, pendingPerm)}|${isAgentTurnActive(a.status) ? "1" : "0"}|${pendingPerm ? "1" : "0"}`;
+      const unreadFlag = a.requiresAttention && a.attentionReason === "finished" ? "1" : "0";
+      return `${agentBucket(a, pendingPerm)}|${isAgentTurnActive(a.status) ? "1" : "0"}|${pendingPerm ? "1" : "0"}|${unreadFlag}`;
     },
   });
-  const { descendantSummary, projectPendingPermissions, agentStatus } = useMemo(() => {
+  const { descendantSummary, projectPendingPermissions, agentStatus, unreadAgents } = useMemo(() => {
     const statusMap = new Map<string, AgentStatusEntry>();
+    const unread = new Set<string>();
     for (const group of agentsByStatus) {
-      const [bucket = "done", activeFlag = "0", permFlag = "0"] = String(group.key).split("|");
+      const [bucket = "done", activeFlag = "0", permFlag = "0", unreadFlag = "0"] = String(group.key).split("|");
       const entry: AgentStatusEntry = {
         bucket: bucket as Bucket,
         activeTurn: activeFlag === "1",
         pendingPermission: permFlag === "1",
       };
-      for (const ref of group.items) statusMap.set(ref.key, entry);
+      const isUnreadGroup = unreadFlag === "1";
+      for (const ref of group.items) {
+        statusMap.set(ref.key, entry);
+        if (isUnreadGroup) unread.add(ref.key);
+      }
     }
     const summary = computeDescendantSummaries(tree, statusMap);
     const pendingProjects = computeProjectPendingPermissions(tree, summary, statusMap);
-    return { descendantSummary: summary, projectPendingPermissions: pendingProjects, agentStatus: statusMap };
+    return {
+      descendantSummary: summary,
+      projectPendingPermissions: pendingProjects,
+      agentStatus: statusMap,
+      unreadAgents: unread,
+    };
   }, [tree, agentsByStatus]);
   // Unchanged values keep their object so only the rows whose numbers moved re-render.
   const sharedSummary = useRef<ReadonlyMap<string, NodeDescendantSummary>>(new Map());
@@ -523,6 +537,13 @@ export function NestedSidebar(
     (key: string) => chatDir !== null && projectRoot.get(key)?.root === chatDir,
     [chatDir, projectRoot],
   );
+  const hasChatProject = useMemo(() => {
+    if (chatDir === null) return false;
+    for (const entry of projectRoot.values()) {
+      if (entry.root === chatDir) return true;
+    }
+    return false;
+  }, [chatDir, projectRoot]);
   // Agents by the day of their last activity, for the "Inactive" groups: a coarse key, so streaming
   // does not re-render. Only General's agents unless the setting covers every project.
   const olderScope = settings.olderSessions;
@@ -914,20 +935,36 @@ export function NestedSidebar(
   );
 
   const subagents = useProviderSubagents(settings.showRunningItems);
-  const { ownSubagentCandidates, ownSubagentIncludeFailed } = useMemo(() => {
-    if (!ownHost) return { ownSubagentCandidates: [] as readonly string[], ownSubagentIncludeFailed: EMPTY_KEYS };
-    const candidates: string[] = [];
-    const includeFailed = new Set<string>();
+  const {
+    ownSubagentCandidates,
+    ownSubagentIncludeFailed,
+    remoteSubagentCandidates,
+    remoteSubagentIncludeFailed,
+  } = useMemo(() => {
+    const ownCandidates: string[] = [];
+    const ownIncludeFailed = new Set<string>();
+    const remoteCandidates: AgentRef[] = [];
+    const remoteIncludeFailed = new Set<string>();
     for (const [key, entry] of agentStatus) {
+      if (!entry.activeTurn && entry.bucket === "done") continue;
       const ref = agentRefs.get(key);
-      if (!ref || ref.hostId !== ownHost) continue;
-      if (entry.activeTurn || entry.bucket !== "done") {
-        candidates.push(ref.id);
-        includeFailed.add(ref.id);
+      if (!ref) continue;
+      if (ownHost && ref.hostId === ownHost) {
+        ownCandidates.push(ref.id);
+        ownIncludeFailed.add(ref.id);
+      } else {
+        remoteCandidates.push(ref);
+        remoteIncludeFailed.add(ref.key);
       }
     }
-    candidates.sort();
-    return { ownSubagentCandidates: candidates, ownSubagentIncludeFailed: includeFailed };
+    ownCandidates.sort();
+    remoteCandidates.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    return {
+      ownSubagentCandidates: ownCandidates,
+      ownSubagentIncludeFailed: ownIncludeFailed,
+      remoteSubagentCandidates: remoteCandidates,
+      remoteSubagentIncludeFailed: remoteIncludeFailed,
+    };
   }, [ownHost, agentStatus, agentRefs]);
   useSyncOwnHostSubagents({
     enabled: settings.showRunningItems,
@@ -935,6 +972,13 @@ export function NestedSidebar(
     subagents,
     candidateParentIds: ownSubagentCandidates,
     includeFailedIds: ownSubagentIncludeFailed,
+  });
+  useSyncRemoteHostSubagents({
+    enabled: settings.showRunningItems,
+    ownHost,
+    subagents,
+    candidates: remoteSubagentCandidates,
+    includeFailedKeys: remoteSubagentIncludeFailed,
   });
   // Switching into a session counts as seeing its earlier failed sub-agents; a failure that happens
   // while already viewing the session stays visible until dismissed or until leaving and returning.
@@ -1277,12 +1321,13 @@ export function NestedSidebar(
 
   const batch = useBatchController({
     selectedItems,
+    retitleAvailable,
     setTopPinned: collapse.setTopPinned,
     clearSelection,
     removeKeys: removeSelectedKeys,
   });
 
-  const { unreadUnder, unreadInProject, markRead } = useMarkRead(fullBlocks, agentRefs);
+  const { unreadUnder, unreadInProject, markRead } = useMarkReadFromSet(fullBlocks, agentRefs, unreadAgents);
 
   // Archiving a whole group: select its rows, wait until each has drawn and registered what
   // archiving it takes, then open the batch dialog. Cancelling it drops the selection again.
@@ -1357,6 +1402,7 @@ export function NestedSidebar(
   const viewRef = useRef(view);
   viewRef.current = view;
   const getView = useCallback(() => viewRef.current, []);
+  const openProject = useCallback((ref: ProjectRef) => viewRef.current.navigation.openProject(ref), []);
   const hasOpenProviderSubagent =
     typeof (view.navigation as typeof view.navigation & { openProviderSubagent?: unknown }).openProviderSubagent === "function";
 
@@ -1829,16 +1875,19 @@ export function NestedSidebar(
       ) : null}
       {!reordering ? (
         <PinnedSection
-          view={view}
+          getView={getView}
+          compact={compact}
+          activeRow={activeRowStore}
+          pendingPermissions={pendingPermissionsStore}
+          retitleAvailable={retitleAvailable}
           p={p}
           g={g}
           settings={settings}
           resolveRootAgent={resolveRootAgent}
-          hasPendingPermission={hasPendingPermission}
           onOpenContextMenu={openContextMenu}
           renderTreeRow={renderPinnedTreeRow}
           topPins={collapse.state.topPins}
-          setTopPinned={collapse.setTopPinned}
+          setTopPinned={stableSetTopPinned}
         />
       ) : null}
       {blocks.map((project, i) => {
@@ -1851,8 +1900,10 @@ export function NestedSidebar(
           </Fragment>
         );
       })}
-      {reordering || !settings.showGeneral ? null : <GeneralPlaceholder chatDir={chatDir} view={view} p={p} g={g} />}
-      {reordering ? null : <HiddenProjects hidden={order.hidden} p={p} />}
+      {reordering || !settings.showGeneral || hasChatProject ? null : (
+        <GeneralPlaceholder chatDir={chatDir} openProject={openProject} p={p} g={g} />
+      )}
+      {reordering || order.hidden.length === 0 ? null : <HiddenProjects hidden={order.hidden} p={p} />}
     </ScrollView>
     </View>
     {selectionActive && !reordering ? (
@@ -1865,19 +1916,23 @@ export function NestedSidebar(
         p={p}
       />
     ) : null}
-    <BatchArchiveModal
-      open={batch.archiveOpen}
-      items={selectedItems}
-      onClose={closeBatchArchive}
-      onArchivedKeys={removeSelectedKeys}
-      p={p}
-    />
-    <BatchBroadcastModal
-      open={batch.broadcastOpen}
-      items={selectedItems}
-      onClose={batch.closeBroadcast}
-      p={p}
-    />
+    {batch.archiveOpen ? (
+      <BatchArchiveModal
+        open={batch.archiveOpen}
+        items={selectedItems}
+        onClose={closeBatchArchive}
+        onArchivedKeys={removeSelectedKeys}
+        p={p}
+      />
+    ) : null}
+    {batch.broadcastOpen ? (
+      <BatchBroadcastModal
+        open={batch.broadcastOpen}
+        items={selectedItems}
+        onClose={batch.closeBroadcast}
+        p={p}
+      />
+    ) : null}
     <ContextMenuHost
       menu={contextMenu}
       compact={view.layout.compact}

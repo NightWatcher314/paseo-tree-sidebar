@@ -4,7 +4,7 @@ import { Platform, Pressable, Text, View, type GestureResponderEvent } from "rea
 import { useTranslation, type AgentRef } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { StatusMark } from "../marks";
-import { stopBackgroundWork, useAgentSubagents, useBackgroundWork, useSeedSubagents } from "../running-items";
+import { stopBackgroundWork, useAgentSubagents, useBackgroundWork } from "../running-items";
 import {
   entryDetail,
   entryIcon,
@@ -45,7 +45,6 @@ export function useRunning(ref: AgentRef | null, ctx: Ctx): RunningEntry[] {
   const hasBg = useKeyed(ctx.backgroundWorkAgents, enabled && ref ? ref.key : "") === true;
   const count = hasBg ? 1 : 0;
   const background = useBackgroundWork(ref, count, enabled);
-  useSeedSubagents(ref, ctx.subagents, enabled);
   const subagents = useAgentSubagents(ctx.subagents, ref);
   return useMemo(
     () => (enabled && ref ? runningEntries(subagents, background) : NO_RUNNING),
