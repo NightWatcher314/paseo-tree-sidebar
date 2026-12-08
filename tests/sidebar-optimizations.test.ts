@@ -30,7 +30,9 @@ import {
 } from "../shared/sidebar-perf.ts";
 import * as sidebarSettingsMod from "../shared/sidebar-settings.ts";
 import { computeGeometry, DEFAULT_SIDEBAR_SETTINGS } from "../shared/sidebar-settings.ts";
-import { EMPTY_KEYED_STORE } from "../client/keyed-store.ts";
+import { EMPTY_KEYED_STORE, createKeyedStore } from "../client/keyed-store.ts";
+import { createRowNavigationController, shouldUseLightweightWorkspaceOpen } from "../client/row-navigation.ts";
+import { applyRowSelectionClick, EMPTY_SELECTION, shouldCommitSelectionState } from "../shared/sidebar-selection.ts";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 import { createLocalDaemonPool, type LocalDaemon } from "../server/core/local-daemon.ts";
 import { clearWorktreeCache, getWorktreeInfo } from "../server/core/worktree.ts";
@@ -1521,3 +1523,188 @@ describe("10. Second-pass deep audit invariants (#85)", () => {
     assert.equal(wsCalls, 0, "PointedAgentRow without a workspace ref skips useWorkspace");
   });
 });
+
+describe("11. Tap-to-switch responsiveness & navigation invariants (#87)", () => {
+  test("shouldUseLightweightWorkspaceOpen matches Paseo native openWorkspace on cross-workspace single-agent switches", () => {
+    // Empty workspace always uses openWorkspace.
+    assert.equal(
+      shouldUseLightweightWorkspaceOpen({
+        workspaceKey: "ws-b",
+        rootAgentKey: null,
+        activeWorkspaceKey: "ws-a",
+        workspaceAgentCount: 0,
+      }),
+      true,
+    );
+    // Cross-workspace switch into a single-agent workspace uses lightweight openWorkspace.
+    assert.equal(
+      shouldUseLightweightWorkspaceOpen({
+        workspaceKey: "ws-b",
+        rootAgentKey: "ag-b",
+        activeWorkspaceKey: "ws-a",
+        workspaceAgentCount: 1,
+      }),
+      true,
+    );
+    // Switching within the already-active workspace uses openAgent so root agent tab is focused.
+    assert.equal(
+      shouldUseLightweightWorkspaceOpen({
+        workspaceKey: "ws-a",
+        rootAgentKey: "ag-a",
+        activeWorkspaceKey: "ws-a",
+        workspaceAgentCount: 1,
+      }),
+      false,
+    );
+    // Multi-agent workspaces keep openAgent so clicking the workspace row lands on its root agent.
+    assert.equal(
+      shouldUseLightweightWorkspaceOpen({
+        workspaceKey: "ws-b",
+        rootAgentKey: "ag-b",
+        activeWorkspaceKey: "ws-a",
+        workspaceAgentCount: 2,
+      }),
+      false,
+    );
+    // Explicit opt-out keeps openAgent.
+    assert.equal(
+      shouldUseLightweightWorkspaceOpen({
+        workspaceKey: "ws-b",
+        rootAgentKey: "ag-b",
+        activeWorkspaceKey: "ws-a",
+        workspaceAgentCount: 1,
+        allowLightweight: false,
+      }),
+      false,
+    );
+  });
+
+  test("createRowNavigationController paints optimistic highlight & dismisses mobile drawer before rAF navigation, and coalesces rapid taps", async () => {
+    const hostMapRef = { current: new Map<string, boolean>([["ag-a", true]]) };
+    const activeRowStore = createKeyedStore<boolean>(hostMapRef.current, (a, b) => a === b);
+    const notified: string[] = [];
+    activeRowStore.subscribe("ag-a", () => notified.push("ag-a"));
+    activeRowStore.subscribe("ag-b", () => notified.push("ag-b"));
+    activeRowStore.subscribe("ag-c", () => notified.push("ag-c"));
+    activeRowStore.subscribe("ag-unrelated", () => notified.push("ag-unrelated"));
+
+    const events: string[] = [];
+    let currentView: Any = {
+      layout: { compact: true, platform: "ios" },
+      active: { workspace: { key: "ws-a", hostId: "h1", id: "wa" }, agent: { key: "ag-a", hostId: "h1", id: "aa" } },
+      dismiss: () => events.push("dismiss"),
+      navigation: {
+        openWorkspace: (ref: Any) => events.push(`openWorkspace:${ref.key}`),
+        openAgent: (ref: Any) => events.push(`openAgent:${ref.key}`),
+      },
+    };
+
+    let nextFrameId = 1;
+    const frames = new Map<number, () => void>();
+    const controller = createRowNavigationController({
+      getView: () => currentView,
+      activeRowStore,
+      getWorkspaceAgentCount: (wsKey) => (wsKey === "ws-multi" ? 2 : 1),
+      getHostActiveMap: () => hostMapRef.current,
+      frameScheduler: {
+        schedule: (fn) => {
+          const id = nextFrameId++;
+          frames.set(id, fn);
+          return id;
+        },
+        cancel: (id) => {
+          frames.delete(id);
+        },
+      },
+      ttlMs: 30,
+    });
+
+    // 1. Tap single-agent workspace B: optimistic highlight + mobile dismiss run synchronously before rAF.
+    controller.openWorkspaceRow(
+      { kind: "workspace", key: "ws-b", hostId: "h1", id: "wb" },
+      { kind: "agent", key: "ag-b", hostId: "h1", id: "ab" },
+    );
+    assert.equal(activeRowStore.get("ag-a"), undefined);
+    assert.equal(activeRowStore.get("ag-b"), true);
+    assert.deepEqual(notified, ["ag-a", "ag-b"], "only old and new active rows should be notified");
+    assert.deepEqual(events, ["dismiss"], "mobile drawer dismiss starts before navigation frame");
+
+    // 2. Rapid second tap on agent C before frame fires cancels B's queued navigation.
+    controller.openAgentRow({ kind: "agent", key: "ag-c", hostId: "h1", id: "ac" });
+    assert.equal(frames.size, 1, "rapid tap replaces previous queued navigation frame");
+    assert.equal(activeRowStore.get("ag-b"), undefined);
+    assert.equal(activeRowStore.get("ag-c"), true);
+
+    // Flush the single surviving frame: only C navigates.
+    for (const fn of [...frames.values()]) {
+      frames.clear();
+      fn();
+    }
+    assert.deepEqual(events, ["dismiss", "dismiss", "openAgent:ag-c"]);
+
+    // 3. Reconciling host active cancels fallback TTL timer and keeps C active.
+    hostMapRef.current = new Map([["ag-c", true]]);
+    controller.reconcileHostActive(hostMapRef.current);
+    await new Promise((r) => setTimeout(r, 45));
+    assert.equal(activeRowStore.get("ag-c"), true);
+
+    // 4. Single-agent cross-workspace tap executes lightweight openWorkspace on frame flush.
+    events.length = 0;
+    controller.openWorkspaceRow(
+      { kind: "workspace", key: "ws-b", hostId: "h1", id: "wb" },
+      { kind: "agent", key: "ag-b", hostId: "h1", id: "ab" },
+    );
+    for (const fn of [...frames.values()]) {
+      frames.clear();
+      fn();
+    }
+    assert.deepEqual(events, ["dismiss", "openWorkspace:ws-b"]);
+
+    // 5. If host blocks/ignores navigation, TTL reconciles optimistic highlight back to host active.
+    await new Promise((r) => setTimeout(r, 45));
+    assert.equal(activeRowStore.get("ag-b"), undefined);
+    assert.equal(activeRowStore.get("ag-c"), true);
+
+    // 6. Multi-agent workspace still navigates via openAgent to land on its root agent.
+    events.length = 0;
+    controller.openWorkspaceRow(
+      { kind: "workspace", key: "ws-multi", hostId: "h1", id: "wm" },
+      { kind: "agent", key: "ag-m", hostId: "h1", id: "am" },
+    );
+    for (const fn of [...frames.values()]) {
+      frames.clear();
+      fn();
+    }
+    assert.deepEqual(events, ["dismiss", "openAgent:ag-m"]);
+    controller.dispose();
+  });
+
+  test("shouldCommitSelectionState skips React state commit on plain clicks outside multi-select mode", () => {
+    const order = ["r1", "r2", "r3"];
+    const click1 = applyRowSelectionClick(EMPTY_SELECTION, "r2", order, {});
+    assert.equal(click1.shouldOpen, true);
+    assert.equal(click1.next.anchor, "r2");
+    assert.equal(shouldCommitSelectionState(EMPTY_SELECTION, click1.next), false);
+
+    // Subsequent Shift+Click using the ref-stored anchor DOES commit selection state.
+    const shiftClick = applyRowSelectionClick(click1.next, "r3", order, { shift: true });
+    assert.equal(shiftClick.shouldOpen, false);
+    assert.equal(shouldCommitSelectionState(click1.next, shiftClick.next), true);
+    assert.deepEqual([...shiftClick.next.selected], ["r2", "r3"]);
+
+    // Plain click while rows are selected DOES commit to clear selection.
+    const clearClick = applyRowSelectionClick(shiftClick.next, "r1", order, {});
+    assert.equal(clearClick.shouldOpen, true);
+    assert.equal(shouldCommitSelectionState(shiftClick.next, clearClick.next), true);
+    assert.equal(clearClick.next.selected.size, 0);
+  });
+
+  test("NestedSidebar defers desktop drag layout measurement until drag grant and defers activePath", () => {
+    const src = readFileSync(join(process.cwd(), "client/nested-sidebar.tsx"), "utf8");
+    assert.match(src, /useDeferredValue\(view\.active\.workspace\?\.key \?\? null\)/);
+    assert.match(src, /useDeferredValue\(view\.active\.agent\?\.key \?\? focusedSubagentParentKey\)/);
+    assert.match(src, /onPanResponderGrant:[\s\S]*?measureGroupRef\.current\(target\.group\)/);
+    assert.doesNotMatch(src, /const pressed = useCallback\([\s\S]{0,160}measureGroup\(/);
+  });
+});
+

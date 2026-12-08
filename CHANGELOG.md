@@ -7,6 +7,24 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-08
+
+### Improved
+
+- Made sidebar session switching respond immediately on the first frame: clicking a session row now
+  updates `activeRowStore` optimistically (`O(2)` rows, zero `NestedSidebar` renders), starts the
+  mobile drawer close animation via `dismiss()` immediately on compact layouts, and yields one
+  animation frame before route navigation (coalescing rapid taps).
+- Switched cross-workspace navigation into single-agent workspaces from `openAgent` to Paseo's
+  lightweight `openWorkspace` path (matching Paseo's native sidebar), reserving `openAgent` for
+  multi-agent workspaces, sub-agent/agent rows, and intra-workspace focus changes.
+- Eliminated a synchronous `NestedSidebar` re-render on every plain row click by keeping the
+  Shift+Click selection `anchor` in a ref when outside multi-select mode (`shouldCommitSelectionState`).
+- Deferred full-tree `activePath`, `projectPartitionsMap`, `groupCapsMap`, and `visibleRowKeys`
+  recomputations with `useDeferredValue`, and moved desktop sibling layout measurement
+  (`measureGroup`) from pointer-down to `onPanResponderGrant` so plain clicks do zero
+  `measureInWindow` reflows.
+
 ## [0.14.2] - 2026-12-08
 
 ### Fixed

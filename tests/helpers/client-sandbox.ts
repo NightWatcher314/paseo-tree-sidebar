@@ -64,6 +64,7 @@ export function createReact() {
     },
     useMemo<T>(factory: () => T) { index++; return factory(); },
     useCallback<T>(fn: T) { index++; return fn; },
+    useDeferredValue<T>(value: T) { index++; return value; },
     useEffect() { index++; },
     useLayoutEffect() { index++; },
     useSyncExternalStore<T>(_subscribe: unknown, getSnapshot: () => T) { index++; return getSnapshot(); },

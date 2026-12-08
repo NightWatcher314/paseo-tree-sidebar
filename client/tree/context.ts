@@ -95,6 +95,14 @@ export interface ProjectIndexEntry {
 export interface Ctx {
   /** Stable getter returning the latest PluginSidebarViewProps for event handlers (navigation, dismiss, active check). */
   getView(): PluginSidebarViewProps;
+  /** Opens a workspace row with immediate optimistic active highlight, prompt mobile dismiss, and lightweight cross-workspace navigation. */
+  openWorkspaceRow(
+    workspace: WorkspaceRef,
+    rootAgent?: AgentRef | null,
+    options?: { readonly allowLightweight?: boolean },
+  ): void;
+  /** Opens an agent row with immediate optimistic active highlight and prompt mobile dismiss. */
+  openAgentRow(agent: AgentRef): void;
   /** True when the host navigation object exposes `openProviderSubagent`. */
   hasOpenProviderSubagent: boolean;
   /** The host id of the daemon serving this plugin, once known; null before or when unavailable. */

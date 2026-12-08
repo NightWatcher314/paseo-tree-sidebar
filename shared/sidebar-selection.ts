@@ -134,6 +134,20 @@ export function applyRowSelectionClick(
   };
 }
 
+/**
+ * Returns true when a selection transition changes anything rendered in React (`selected` or `mode`).
+ * Plain clicks outside multi-select mode only move `anchor` for a future Shift+Click, which can stay
+ * in a ref without triggering a full sidebar re-render on every navigation tap.
+ */
+export function shouldCommitSelectionState(prev: SelectionState, next: SelectionState): boolean {
+  if (prev.mode !== next.mode) return true;
+  if (prev.selected.size !== next.selected.size) return true;
+  for (const key of prev.selected) {
+    if (!next.selected.has(key)) return true;
+  }
+  return false;
+}
+
 /** Explicitly toggles a row in/out of selection (e.g. checkbox tap or context menu "Select"). */
 export function toggleRowSelection(
   state: SelectionState,

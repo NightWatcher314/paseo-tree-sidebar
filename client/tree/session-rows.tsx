@@ -189,8 +189,18 @@ function WorkspaceRowBody({
     Promise.all(work).catch(() => toast.error(te("pinFailed")));
   };
   const open_ = () => {
-    const nav = ctx.getView().navigation;
-    return rootAgent ? nav.openAgent(rootAgent) : reference && nav.openWorkspace(reference);
+    if (reference) {
+      if (ctx.openWorkspaceRow) {
+        ctx.openWorkspaceRow(reference, rootAgent ?? null);
+      } else {
+        const nav = ctx.getView().navigation;
+        if (rootAgent) nav.openAgent(rootAgent);
+        else nav.openWorkspace(reference);
+      }
+    } else if (rootAgent) {
+      if (ctx.openAgentRow) ctx.openAgentRow(rootAgent);
+      else ctx.getView().navigation.openAgent(rootAgent);
+    }
   };
   const canArchive = ws ? (rootAgent ? !root?.activeTurn : ws.indicator !== "running") && !hasActiveDescendants : false;
   // A worktree goes only when no session runs in it or under its row.
@@ -849,7 +859,8 @@ function AgentRowBody({
       label={t("openAgentRow", { name: agent.label })}
       onPress={(e) => {
         if (ctx.handleRowSelect(node.key, readSelectionModifiers(e))) {
-          ctx.getView().navigation.openAgent(reference);
+          if (ctx.openAgentRow) ctx.openAgentRow(reference);
+          else ctx.getView().navigation.openAgent(reference);
         }
       }}
       onLongPress={() =>

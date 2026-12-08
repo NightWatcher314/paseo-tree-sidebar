@@ -30,6 +30,8 @@ const visiblePinned = (w: PluginWorkspaceSnapshot) => !w.background && !w.archiv
 
 export const PinnedSection = memo(function PinnedSection({
   getView,
+  openWorkspaceRow,
+  openAgentRow,
   compact,
   activeRow,
   pendingPermissions,
@@ -44,6 +46,12 @@ export const PinnedSection = memo(function PinnedSection({
   setTopPinned,
 }: {
   getView(): PluginSidebarViewProps;
+  openWorkspaceRow?(
+    workspace: WorkspaceRef,
+    rootAgent?: AgentRef | null,
+    options?: { readonly allowLightweight?: boolean },
+  ): void;
+  openAgentRow?(agent: AgentRef): void;
   compact: boolean;
   activeRow: KeyedStore<boolean>;
   pendingPermissions: KeyedStore<boolean>;
@@ -99,6 +107,8 @@ export const PinnedSection = memo(function PinnedSection({
           agentRef={ref}
           resolveRootAgent={resolveRootAgent}
           getView={getView}
+          openWorkspaceRow={openWorkspaceRow}
+          openAgentRow={openAgentRow}
           compact={compact}
           activeRow={activeRow}
           pendingPermissions={pendingPermissions}
@@ -116,6 +126,8 @@ export const PinnedSection = memo(function PinnedSection({
           reference={ref}
           rootRef={resolveRootAgent(ref.key)}
           getView={getView}
+          openWorkspaceRow={openWorkspaceRow}
+          openAgentRow={openAgentRow}
           compact={compact}
           activeRow={activeRow}
           pendingPermissions={pendingPermissions}
@@ -138,6 +150,12 @@ type PinnedRowProps = {
    *  "carrier", the agent its workspace row stands for, reads as that row: workspace title first. */
   agentPinned?: false | "agent" | "carrier";
   getView(): PluginSidebarViewProps;
+  openWorkspaceRow?(
+    workspace: WorkspaceRef,
+    rootAgent?: AgentRef | null,
+    options?: { readonly allowLightweight?: boolean },
+  ): void;
+  openAgentRow?(agent: AgentRef): void;
   compact: boolean;
   activeRow: KeyedStore<boolean>;
   pendingPermissions: KeyedStore<boolean>;
@@ -197,6 +215,8 @@ function PinnedRowBody({
   rootRef,
   agentPinned = false,
   getView,
+  openWorkspaceRow,
+  openAgentRow,
   compact,
   activeRow,
   retitleAvailable,
@@ -247,6 +267,15 @@ function PinnedRowBody({
     );
 
   const openRow = () => {
+    if (agentPinned === "agent" && rootRef) {
+      if (openAgentRow) openAgentRow(rootRef);
+      else getView().navigation.openAgent(rootRef);
+      return;
+    }
+    if (openWorkspaceRow) {
+      openWorkspaceRow(reference, rootRef);
+      return;
+    }
     const nav = getView().navigation;
     if (rootRef) nav.openAgent(rootRef);
     else nav.openWorkspace(reference);

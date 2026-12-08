@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PanResponder, ScrollView, View, type ViewStyle } from "react-native";
 import {
   useAgents,
@@ -9,6 +9,7 @@ import {
   type AgentRef,
   type PluginSidebarViewProps,
   type ProjectRef,
+  type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { checkoutKey, worktreeKey } from "../shared/project-rpc";
@@ -120,11 +121,13 @@ import {
   applyRowSelectionClick,
   flattenVisibleRowKeys,
   pruneSelection,
+  shouldCommitSelectionState,
   toggleRowSelection,
   type SelectionModifiers,
   type SelectionState,
 } from "../shared/sidebar-selection";
 import { useOwnHost } from "./own-host";
+import { createRowNavigationController } from "./row-navigation";
 import { TerminalIndexWatcher, type WorkspaceTerminals } from "./terminal-index";
 import { WorktreeBridge, type GitWorktree } from "./worktrees";
 import {
@@ -202,6 +205,7 @@ export function NestedSidebar(
     workspaceParentAgent,
     workspaceRefs,
     workspaceDirs,
+    workspaceAgentCount,
     agentWorkspace,
     agentParent,
     agentRefs,
@@ -228,6 +232,7 @@ export function NestedSidebar(
     }
 
     const agentWorkspace = new Map<string, string>();
+    const workspaceAgentCount = new Map<string, number>();
     const agentParent = new Map<string, string | null>();
     const agentRefs = new Map<string, (typeof agentOrder)[number]>();
     const agentCwds: Array<{ readonly key: string; readonly hostId: string; readonly dir: string }> = [];
@@ -240,7 +245,10 @@ export function NestedSidebar(
       const cwd = group.key.slice(secondSep + 1);
       const parent = parentKey === ROOT ? null : parentKey;
       for (const ref of group.items) {
-        if (wsKey) agentWorkspace.set(ref.key, wsKey);
+        if (wsKey) {
+          agentWorkspace.set(ref.key, wsKey);
+          workspaceAgentCount.set(wsKey, (workspaceAgentCount.get(wsKey) ?? 0) + 1);
+        }
         agentParent.set(ref.key, parent);
         agentRefs.set(ref.key, ref);
         if (cwd.length > 0) agentCwds.push({ key: ref.key, hostId: ref.hostId, dir: cwd });
@@ -252,6 +260,7 @@ export function NestedSidebar(
       workspaceParentAgent,
       workspaceRefs,
       workspaceDirs,
+      workspaceAgentCount,
       agentWorkspace,
       agentParent,
       agentRefs,
@@ -679,14 +688,19 @@ export function NestedSidebar(
   }, [olderScope, agentDay, fullBlocks, isChatProject, settings.olderAfterDays]);
   const isOlderRoot = useCallback((key: string) => olderRoots.has(key), [olderRoots]);
 
+  // Defer full-tree active-path derivations (`activePath`, `projectPartitionsMap`, `groupCapsMap`,
+  // `visibleRowKeys`) so switching sessions never competes synchronously with the destination
+  // workspace's first-frame mount. Immediate row highlight stays synchronous via `activeRowStore`.
+  const deferredActiveWorkspaceKey = useDeferredValue(view.active.workspace?.key ?? null);
+  const deferredActiveAgentKey = useDeferredValue(view.active.agent?.key ?? focusedSubagentParentKey);
   const activePath = useMemo(
     () =>
       computeActivePath(
         fullBlocks,
-        view.active.workspace?.key ?? null,
-        view.active.agent?.key ?? focusedSubagentParentKey,
+        deferredActiveWorkspaceKey,
+        deferredActiveAgentKey,
       ),
-    [fullBlocks, view.active.workspace?.key, view.active.agent?.key, focusedSubagentParentKey],
+    [fullBlocks, deferredActiveWorkspaceKey, deferredActiveAgentKey],
   );
 
   const [reordering, setReordering] = useState(false);
@@ -779,13 +793,11 @@ export function NestedSidebar(
   const pressedRef = useRef<DragTarget | null>(null);
   const compactRef = useRef(view.layout.compact);
   compactRef.current = view.layout.compact;
-  const pressed = useCallback(
-    (target: DragTarget) => {
-      pressedRef.current = target;
-      if (!compactRef.current) measureGroup(target.group);
-    },
-    [measureGroup],
-  );
+  const measureGroupRef = useRef(measureGroup);
+  measureGroupRef.current = measureGroup;
+  const pressed = useCallback((target: DragTarget) => {
+    pressedRef.current = target;
+  }, []);
   const dragMove = useCallback(
     (target: DragTarget, dy: number, pageY: number) => {
       const a = active.current;
@@ -890,7 +902,13 @@ export function NestedSidebar(
         },
         onPanResponderGrant: (e) => {
           lastY.current = e.nativeEvent.pageY;
-          if (pressedRef.current) stepRef.current(pressedRef.current);
+          const target = pressedRef.current;
+          if (target) {
+            // Measure right before the first drag frame moves the item, so plain clicks never
+            // pay for batch `measureInWindow` reflows.
+            measureGroupRef.current(target.group);
+            stepRef.current(target);
+          }
         },
         onPanResponderMove: (e) => {
           lastY.current = e.nativeEvent.pageY;
@@ -1034,6 +1052,7 @@ export function NestedSidebar(
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
+  const anchorRef = useRef<string | null>(null);
   const rowDescriptorsRef = useRef(new Map<string, SelectedRowDescriptor>());
   const [descriptorTick, setDescriptorTick] = useState(0);
 
@@ -1211,6 +1230,9 @@ export function NestedSidebar(
   }, [order.nodes, onlineHostsSet, allLiveSessionKeys, projects.length, workspaceOrder.length, agentOrder.length, pruneNodes]);
 
   useEffect(() => {
+    if (anchorRef.current !== null && !allTreeKeys.has(anchorRef.current)) {
+      anchorRef.current = null;
+    }
     setSelection((prev) => pruneSelection(prev, allTreeKeys));
   }, [allTreeKeys]);
 
@@ -1241,12 +1263,14 @@ export function NestedSidebar(
   }, []);
 
   const clearSelection = useCallback(() => {
+    anchorRef.current = null;
     setSelection(EMPTY_SELECTION);
   }, []);
 
   const removeSelectedKeys = useCallback((keys: readonly string[]) => {
     if (keys.length === 0) return;
     const drop = new Set(keys);
+    if (anchorRef.current && drop.has(anchorRef.current)) anchorRef.current = null;
     setSelection((prev) => {
       const nextSelected = new Set<string>();
       for (const k of prev.selected) {
@@ -1262,6 +1286,7 @@ export function NestedSidebar(
 
   const selectAllVisible = useCallback(() => {
     const keys = visibleRowKeysRef.current;
+    anchorRef.current = keys[0] ?? null;
     setSelection({
       selected: new Set(keys),
       anchor: keys[0] ?? null,
@@ -1270,20 +1295,25 @@ export function NestedSidebar(
   }, []);
 
   const handleRowSelect = useCallback((key: string, modifiers: SelectionModifiers): boolean => {
+    const prev: SelectionState = { ...selectionRef.current, anchor: anchorRef.current };
     const { next, shouldOpen } = applyRowSelectionClick(
-      selectionRef.current,
+      prev,
       key,
       visibleRowKeysRef.current,
       modifiers,
     );
-    selectionRef.current = next;
-    setSelection(next);
+    anchorRef.current = next.anchor;
+    if (shouldCommitSelectionState(prev, next)) {
+      selectionRef.current = next;
+      setSelection(next);
+    }
     return shouldOpen;
   }, []);
 
   const toggleSelectRow = useCallback((key: string, enterMode = false) => {
     setSelection((prev) => {
-      const next = toggleRowSelection(prev, key, enterMode);
+      const next = toggleRowSelection({ ...prev, anchor: anchorRef.current }, key, enterMode);
+      anchorRef.current = next.anchor;
       selectionRef.current = next;
       return next;
     });
@@ -1336,6 +1366,7 @@ export function NestedSidebar(
   const archiveRows = useCallback((keys: readonly string[]) => {
     if (keys.length === 0) return;
     const next: SelectionState = { selected: new Set(keys), anchor: keys[0] ?? null, mode: true };
+    anchorRef.current = next.anchor;
     selectionRef.current = next;
     setSelection(next);
     setGroupArchive(keys);
@@ -1419,7 +1450,34 @@ export function NestedSidebar(
   }, [activeAgentKey, activeWorkspaceKey, hasFocusedSubagentTab]);
   const sharedActiveRow = useRef<ReadonlyMap<string, boolean>>(new Map());
   sharedActiveRow.current = shareUnchanged(sharedActiveRow.current, activeRowMap, (a, b) => a === b);
-  const activeRowStore = useKeyedStore(sharedActiveRow.current);
+  const activeRowStoreRef = useRef<ReturnType<typeof createKeyedStore<boolean>> | null>(null);
+  if (activeRowStoreRef.current === null) {
+    activeRowStoreRef.current = createKeyedStore<boolean>(sharedActiveRow.current, (a, b) => a === b);
+  }
+  const activeRowStore = activeRowStoreRef.current;
+  const workspaceAgentCountRef = useRef(workspaceAgentCount);
+  workspaceAgentCountRef.current = workspaceAgentCount;
+  const rowNavRef = useRef<ReturnType<typeof createRowNavigationController> | null>(null);
+  if (rowNavRef.current === null) {
+    rowNavRef.current = createRowNavigationController({
+      getView,
+      activeRowStore,
+      getWorkspaceAgentCount: (workspaceKey) => workspaceAgentCountRef.current.get(workspaceKey) ?? 0,
+      getHostActiveMap: () => sharedActiveRow.current,
+    });
+  }
+  const rowNav = rowNavRef.current;
+  const reconciledActiveRow = sharedActiveRow.current;
+  useEffect(() => {
+    rowNav.reconcileHostActive(reconciledActiveRow);
+  }, [rowNav, reconciledActiveRow]);
+  useEffect(() => () => rowNav.dispose(), [rowNav]);
+  const openWorkspaceRow = useCallback(
+    (workspace: WorkspaceRef, rootAgent?: AgentRef | null, options?: { readonly allowLightweight?: boolean }) =>
+      rowNav.openWorkspaceRow(workspace, rootAgent, options),
+    [rowNav],
+  );
+  const openAgentRow = useCallback((agent: AgentRef) => rowNav.openAgentRow(agent), [rowNav]);
 
   const activeWorkspaceProjectMap = useMemo(() => {
     const map = new Map<string, boolean>();
@@ -1620,6 +1678,8 @@ export function NestedSidebar(
   const ctx: Ctx = useMemo(
     () => ({
       getView,
+      openWorkspaceRow,
+      openAgentRow,
       hasOpenProviderSubagent,
       ownHost,
       workspaceLayout,
@@ -1698,6 +1758,8 @@ export function NestedSidebar(
     }),
     [
       getView,
+      openWorkspaceRow,
+      openAgentRow,
       hasOpenProviderSubagent,
       ownHost,
       workspaceLayout,
@@ -1876,6 +1938,8 @@ export function NestedSidebar(
       {!reordering ? (
         <PinnedSection
           getView={getView}
+          openWorkspaceRow={openWorkspaceRow}
+          openAgentRow={openAgentRow}
           compact={compact}
           activeRow={activeRowStore}
           pendingPermissions={pendingPermissionsStore}

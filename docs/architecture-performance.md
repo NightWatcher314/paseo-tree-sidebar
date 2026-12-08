@@ -47,12 +47,16 @@ Follow these rules in every client change:
 6. **Cap animations and share native drivers.**
    - `StatusRing` shares one `Animated.Value` and one cached `rotate` interpolation across all running rows — never call `.interpolate()` inside render.
    - `useReveal` enforces `MAX_CONCURRENT_REVEALS` per toggle window so bulk expansions never spawn dozens of concurrent `Animated.timing` loops.
-7. **Disable desktop-only interaction overhead on `compact` (mobile).** When `compact` is true: do not attach `PanResponder`, `useDragSource`, `DragItem` subscriptions/refs, `scrollEventThrottle={16}` `onScroll` handlers (use `onMomentumScrollEnd`/`onScrollEndDrag`), or pointer hover handlers (including in `PinnedRow`).
+7. **Disable desktop-only interaction overhead on `compact` (mobile) and keep clicks zero-overhead.**
+   - When `compact` is true: do not attach `PanResponder`, `useDragSource`, `DragItem` subscriptions/refs, `scrollEventThrottle={16}` `onScroll` handlers (use `onMomentumScrollEnd`/`onScrollEndDrag`), or pointer hover handlers (including in `PinnedRow`).
+   - On desktop, measure sibling drag rects (`measureGroup`) only inside `onPanResponderGrant` once drag crosses threshold — never on pointer-down (`pressed`).
+   - Route row switches through `createRowNavigationController` (`client/row-navigation.ts`): paint the optimistic active row immediately in `activeRowStore`, trigger `view.dismiss()` immediately on compact layouts, yield one animation frame so feedback paints before heavy route/workspace mounts block JS, and use Paseo's lightweight `navigation.openWorkspace` for cross-workspace switches into single-agent workspaces.
+   - Keep Shift+Click `anchor` updates in a ref when outside selection mode (`shouldCommitSelectionState`), and defer full-tree `activePath` derivations with `useDeferredValue` so switching sessions never triggers synchronous full-tree recomputation on the navigation frame.
 
 ## 4. Verification Checklist
 
 Before merging any client change:
 
 - Run `npm run typecheck && npm run typecheck:tests && npm test`.
-- Verify `tests/sidebar-optimizations.test.ts` (Sections 9 and 10) and `tests/running-items.test.ts` pass without loosening invariants.
+- Verify `tests/sidebar-optimizations.test.ts` (Sections 9, 10, and 11) and `tests/running-items.test.ts` pass without loosening invariants.
 - For any new field added to `Ctx`, confirm which tier it belongs to: if it changes per-row or more often than tree topology, it must be a `KeyedStore` or a stable ref-backed callback.

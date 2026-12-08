@@ -515,7 +515,13 @@ function PointedAgentRowBody({
       depth={1}
       active={active}
       label={title}
-      onPress={() => (reference ? ctx.getView().navigation.openAgent(reference) : undefined)}
+      onPress={() =>
+        reference
+          ? ctx.openAgentRow
+            ? ctx.openAgentRow(reference)
+            : ctx.getView().navigation.openAgent(reference)
+          : undefined
+      }
       onLongPress={() => ctx.openContextMenu(title, 16, 16, buildMenuItems(), detailLines)}
       onContextMenu={(x, y) => ctx.openContextMenu(title, x, y, buildMenuItems(), detailLines)}
       card={
