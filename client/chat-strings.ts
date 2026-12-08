@@ -1,5 +1,4 @@
-// Text for the General project, in English and Simplified Chinese. English is the fallback: any
-// other app language shows English, and a key missing in Chinese shows its English text.
+// Text for the General project. English is the fallback for unsupported languages and missing keys.
 import { defineTranslations } from "@getpaseo/plugin/client";
 
 const en = {
@@ -16,9 +15,17 @@ const zhCN = {
   openFailed: "无法打开对话文件夹",
 };
 
+const ko: typeof en = {
+  title: "일반",
+  newChat: "새 대화",
+  empty: "프로젝트 밖에서 자유롭게 대화하십시오",
+  openFailed: "대화 폴더를 열지 못했습니다",
+};
+
 export const chatText = defineTranslations({
   resources: {
     en,
+    ko,
     "zh-CN": zhCN,
     // The base code too, in case the app reports Chinese without its region.
     zh: zhCN,

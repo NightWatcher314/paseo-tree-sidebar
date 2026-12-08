@@ -7,6 +7,16 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-08
+
+### Added
+
+- Korean translations for the sidebar, plugin settings, General chat, and listing description
+  (contributed by @morra1026 in `paseo-tree-sidebar#3`, synced with the `0.14.x` settings and
+  session folding keys).
+- Expanded locale parity and quality tests to cover `ext-strings.ts`, formal Korean sentence
+  endings, and Windows path handling in `tests/client-korean-literals.test.ts`.
+
 ## [0.14.3] - 2026-12-08
 
 ### Improved

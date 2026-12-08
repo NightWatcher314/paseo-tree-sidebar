@@ -1,10 +1,12 @@
 // Locale quality beyond key parity: no value is empty, and nothing is left in English where it
-// should be translated. Key/placeholder parity for the sidebar and chat tables is in
-// i18n-parity.test.ts.
+// should be translated. Key and placeholder parity are covered in i18n-parity.test.ts.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { URL } from "node:url";
 import { sidebarText } from "../client/sidebar-strings.ts";
 import { chatText } from "../client/chat-strings.ts";
+import { extText } from "../client/sidebar/ext-strings.ts";
 
 type Nested = { readonly [key: string]: string | Nested };
 const flat = (o: Nested, prefix = ""): Record<string, string> =>
@@ -14,6 +16,7 @@ const flat = (o: Nested, prefix = ""): Record<string, string> =>
 const tables: Record<string, Record<string, Nested>> = {
   sidebar: sidebarText.resources as unknown as Record<string, Nested>,
   chat: chatText.resources as unknown as Record<string, Nested>,
+  ext: extText.resources as unknown as Record<string, Nested>,
 };
 
 test("no table has an empty or whitespace-only value", () => {
@@ -26,11 +29,26 @@ test("no table has an empty or whitespace-only value", () => {
   assert.deepEqual(problems, []);
 });
 
+test("Korean messages use formal sentence endings", () => {
+  const manifest: { translations: { ko: { description: string } } } =
+    JSON.parse(readFileSync(new URL("../paseo-plugin.json", import.meta.url), "utf8"));
+  const informalEnding = /[어아해세까에예]요(?=[.!?…。！？\r\n]|$)/u;
+  const messages = Object.entries(tables).flatMap(([name, table]) =>
+    Object.entries(flat(table.ko)).map(([key, text]) => [name + ".ko." + key, text]));
+  messages.push(["manifest.translations.ko.description", manifest.translations.ko.description]);
+  const problems = messages.filter(([, text]) => informalEnding.test(text.trim())).map(([key, text]) => key + " = " + text);
+  assert.deepEqual(problems, []);
+});
+
 // Values that stay English in every language: product names, CLI tokens, code-like placeholders.
-const TECHNICAL = /^(?:MCP|URL|Git|npm|Paseo|Claude|Codex|Antigravity|main|latest|npx|my-[\w-]+|@scope\/package|plugins\/[\w-]+|\/[\w/-]+|https?:\/\/\S+|\[[\w|]+\]|-y\n@[\w/-]+)$/;
+const TECHNICAL = /^(?:MCP|URL|Git|npm|Paseo|Tree Sidebar|Claude|Codex|Antigravity|main|latest|npx|my-[\w-]+|@scope\/package|plugins\/[\w-]+|\/[\w/-]+|https?:\/\/\S+|\[[\w|]+\]|-y\n@[\w/-]+)$/;
 
 // Words that are genuinely the same in that language (cognates), per language.
-const SAME_IN: Record<string, readonly string[]> = {};
+const SAME_IN: Record<string, readonly string[]> = {
+  zh: ["Cron {{expr}}"],
+  "zh-CN": ["Cron {{expr}}"],
+  ko: ["Cron {{expr}}"],
+};
 const sameIn = (lang: string) => SAME_IN[lang] ?? SAME_IN[{ zh: "zh-CN" }[lang] ?? ""] ?? [];
 
 test("nothing obviously translatable is left in English", () => {
@@ -41,6 +59,7 @@ test("nothing obviously translatable is left in English", () => {
       if (lang === "en") continue;
       for (const [key, text] of Object.entries(flat(entry))) {
         if (text !== en[key] || TECHNICAL.test(text) || sameIn(lang).includes(text)) continue;
+        if (name === "ext" && key === "previewHost" && text === "LAPTOP") continue;
         // Purely symbolic text (only placeholders, numbers or punctuation) needs no translation.
         if (!/\p{L}/u.test(text.replace(/\{\{[^}]*\}\}/g, ""))) continue;
         problems.push(`${name}/${lang}.${key} = ${JSON.stringify(text)}`);

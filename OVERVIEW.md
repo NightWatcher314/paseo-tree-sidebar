@@ -29,7 +29,7 @@ Requires Paseo 0.16.1 or later. Only the tree needs to be turned on (see above).
 - Worktree badges need `git` on the daemon host and are left out without it.
 - To switch from Atrium, install Tree Sidebar, choose it as the sidebar view, then disable Atrium.
 
-The sidebar is available in English and Simplified Chinese, following the app language; other languages show English.
+The sidebar is available in English, Simplified Chinese, and Korean, following the app language; other languages show English.
 
 ## Data access and limits
 

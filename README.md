@@ -14,7 +14,7 @@ A [Paseo](https://paseo.sh) sidebar for running many coding agents at once. Sub-
 - **Worktree badges** show the branch and worktree folder of each session, one color per worktree.
 - **Pins, drag to reorder, rename, archive, hide projects**, and a General project for chats outside any project.
 
-English and Simplified Chinese. The full description is in [OVERVIEW.md](OVERVIEW.md) ([中文](OVERVIEW.zh-CN.md)).
+English, Simplified Chinese, and Korean. The full description is in [OVERVIEW.md](OVERVIEW.md) ([中文](OVERVIEW.zh-CN.md)).
 
 ## Install
 
