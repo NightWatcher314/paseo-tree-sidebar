@@ -174,7 +174,7 @@ describe("2. node-order group capping and archived-session pruning", () => {
   });
 
   test("pruneNodeOrders RPC removes stale groups and skips disk writes when nothing matched", async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "tree-sidebar-prune-order-")));
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "tree-sidebar-prune-order-")));
     const prevHome = process.env.PASEO_HOME;
     process.env.PASEO_HOME = dir;
     try {
@@ -556,9 +556,10 @@ describe("7. event-driven worktree refresh (throttle, merge, and server fresh by
     assert.equal(dropped.has(worktreeKey("h1", "/a")), false);
   });
 
-  test("getWorktreeInfo({ fresh: true }) bypasses the 5-second cache right after a branch switch", async () => {
+  test("getWorktreeInfo({ fresh: true }) bypasses the 5-second cache right after a branch switch", async (t) => {
+    t.mock.method(performance, "now", () => 0);
     clearWorktreeCache();
-    const repo = realpathSync(mkdtempSync(join(tmpdir(), "tree-sidebar-fresh-wt-")));
+    const repo = realpathSync.native(mkdtempSync(join(tmpdir(), "tree-sidebar-fresh-wt-")));
     mkdirSync(repo, { recursive: true });
     try {
       const git = (...args: string[]) =>

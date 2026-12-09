@@ -11,7 +11,8 @@ export type { WorktreeInfo } from "../../shared/project-rpc.ts";
 
 const CACHE_TTL_MS = 5_000;
 const MAX_CACHE_ENTRIES = 512;
-const GIT_TIMEOUT_MS = 2_000;
+// Git for Windows can spend several seconds starting under concurrent lookups.
+const GIT_TIMEOUT_MS = process.platform === "win32" ? 20_000 : 2_000;
 const WORKTREE_PREFIX = "worktree ";
 const BRANCH_PREFIX = "branch refs/heads/";
 const HEAD_PREFIX = "HEAD ";

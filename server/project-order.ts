@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { adoptLegacyFile, dataFile, legacyDataFiles } from "./core/data-dir.ts";
+import { replaceStateFile } from "./core/replace-state-file.ts";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { capNodeOrders, getProjectOrder, pruneNodeOrders, setNodeOrder, setProjectOrder } from "../shared/project-order";
 import { hiddenProjectKey, hiddenProjectSchema, type HiddenProject } from "../shared/project-rpc";
@@ -56,7 +57,7 @@ async function write(stored: Stored) {
   // Written whole, then renamed over, so a crash never leaves half a file.
   const tmp = `${FILE}.${process.pid}.${++writes}.tmp`;
   await writeFile(tmp, JSON.stringify(stored, null, 2));
-  await rename(tmp, FILE);
+  await replaceStateFile(tmp, FILE);
 }
 
 // Changes run one at a time: each reads the file, changes one part, and writes it back.

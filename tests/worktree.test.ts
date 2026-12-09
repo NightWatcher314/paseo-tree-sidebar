@@ -52,11 +52,11 @@ let detachedTree: string;
 
 before(() => {
   root = mkdtempSync(join(tmpdir(), "tree-sidebar-worktree-"));
-  realRoot = realpathSync(root);
+  realRoot = realpathSync.native(root);
   main = join(root, "main repo");
   initRepo(main);
   mkdirSync(join(main, "src", "deep"), { recursive: true });
-  realMain = realpathSync(main);
+  realMain = realpathSync.native(main);
   featureA = join(root, "feature-a");
   featureB = join(root, "feature b");
   detachedTree = join(root, "detached");
@@ -106,8 +106,8 @@ describe("getWorktreeInfo", () => {
     assert.equal(infoB.isMain, false);
     assert.equal(infoA.branch, "feature/a");
     assert.equal(infoB.branch, "feature/b");
-    assert.equal(infoA.worktreePath, realpathSync(featureA));
-    assert.equal(infoB.worktreePath, realpathSync(featureB));
+    assert.equal(infoA.worktreePath, realpathSync.native(featureA));
+    assert.equal(infoB.worktreePath, realpathSync.native(featureB));
     assert.equal(infoA.mainWorktreePath, realMain);
     assert.equal(infoB.mainWorktreePath, realMain);
     assert.equal(infoA.detached, false);
@@ -142,7 +142,7 @@ describe("getWorktreeInfo", () => {
     assert.equal(info.branch, "main");
     assert.equal(info.isMain, true);
     assert.equal(info.detached, false);
-    assert.equal(info.worktreePath, realpathSync(repo));
+    assert.equal(info.worktreePath, realpathSync.native(repo));
   });
 
   test("non-git folder, missing path, relative path, and empty string are kind none", async () => {
@@ -165,7 +165,8 @@ describe("getWorktreeInfo cache", () => {
   });
   beforeEach(() => git(repo, "checkout", "-q", "main"));
 
-  test("a cached result is returned until the cache is cleared", async () => {
+  test("a cached result is returned until the cache is cleared", async (t) => {
+    t.mock.method(performance, "now", () => 0);
     const first = asGit(await getWorktreeInfo(repo));
     assert.equal(first.branch, "main");
     git(repo, "checkout", "-q", "other");

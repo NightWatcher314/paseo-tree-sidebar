@@ -45,7 +45,7 @@ test("runtime files import only Paseo host modules, relative paths and Node buil
       if (specifier) {
         const name = ts.isStringLiteralLike(specifier) ? specifier.text : undefined;
         // local-daemon.ts loads Paseo's own client from the host installation by resolved path.
-        const hostLoader = !name && relative(root, file) === "server/core/local-daemon.ts";
+        const hostLoader = !name && relative(root, file).replaceAll("\\", "/") === "server/core/local-daemon.ts";
         if (!hostLoader && (!name || (!hostModules.has(name) && !/^(?:\.{1,2}\/|node:)/.test(name)))) {
           const { line } = source.getLineAndCharacterOfPosition(specifier.getStart(source));
           violations.push(`${relative(root, file)}:${line + 1} ${name ?? specifier.getText(source)}`);

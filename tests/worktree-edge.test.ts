@@ -2,21 +2,16 @@ import "./helpers/isolated-home.ts";
 // Adversarial cases for getWorktreeInfo: default branch detection, odd paths, prunable and locked
 // worktrees, inherited GIT_* variables, submodules, path aliases, the LRU bound, and the TTL.
 //
-// A wrapper `git` on PATH logs every call the module makes (and the GIT_DIR it saw), so tests can
-// count Git subprocesses instead of guessing from object identity. Fixtures use the real binary.
+// Record every Git invocation and its environment while using the real binary for repository fixtures.
 import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
-  chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,18 +21,17 @@ import { clearWorktreeCache, getWorktreeInfo, type WorktreeInfo } from "../serve
 import { registerProject } from "../server/project.ts";
 import { projectWorktrees, projectWorktreesInputSchema, projectWorktreesOutputSchema } from "../shared/project-rpc.ts";
 
-const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+import { mockGit } from "./helpers/mock-git.ts";
 const savedEnv = { ...process.env };
 // Fixture Git: real binary, no user/system config, and none of the variables tests plant.
 const fixtureEnv: NodeJS.ProcessEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
 );
 fixtureEnv.GIT_CONFIG_NOSYSTEM = "1";
-fixtureEnv.GIT_CONFIG_GLOBAL = "/dev/null";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync(
-    realGit,
+    "git",
     [
       "-c", "user.name=Atrium Test",
       "-c", "user.email=test@example.invalid",
@@ -64,10 +58,9 @@ function asGit(info: WorktreeInfo): Extract<WorktreeInfo, { kind: "git" }> {
 }
 
 let root: string;
-let fakeBin: string;
-let logFile: string;
-let sleepFile: string;
-let failFile: string;
+let restoreGit: () => void;
+let hangOn: string | null;
+let failGit: boolean;
 
 interface GitCall {
   args: string;
@@ -76,53 +69,32 @@ interface GitCall {
   indexFile: string;
 }
 
-function calls(): GitCall[] {
-  if (!existsSync(logFile)) return [];
-  return readFileSync(logFile, "utf8").split("\n").filter(Boolean).map((line) => {
-    const [args, gitDir, workTree, indexFile] = line.split("\t");
-    return { args, gitDir, workTree, indexFile };
-  });
-}
-function resetCalls(): void {
-  writeFileSync(logFile, "");
-}
+const observed: GitCall[] = [];
+const calls = () => observed;
+const resetCalls = () => { observed.length = 0; };
 
 before(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "tree-sidebar-worktree-edge-")));
-  fakeBin = join(root, "bin");
-  mkdirSync(fakeBin);
-  logFile = join(root, "git-calls.log");
-  sleepFile = join(root, "git-sleep");
-  failFile = join(root, "git-fail");
-  // TREE_SIDEBAR_* names survive the module's GIT_* scrubbing. The sleep file holds a pattern: calls whose
-  // arguments contain it hang until the module's timeout kills them. While the fail file exists,
-  // every call answers "not a git repository" without starting the real Git (cheap bulk lookups).
-  writeFileSync(
-    join(fakeBin, "git"),
-    [
-      "#!/bin/sh",
-      'printf "%s\\t%s\\t%s\\t%s\\n" "$*" "${GIT_DIR-<unset>}" "${GIT_WORK_TREE-<unset>}" "${GIT_INDEX_FILE-<unset>}" >> "$TREE_SIDEBAR_FAKE_LOG"',
-      'if [ -f "$TREE_SIDEBAR_FAKE_FAIL" ]; then echo "fatal: not a git repository" >&2; exit 128; fi',
-      'if [ -f "$TREE_SIDEBAR_FAKE_SLEEP" ]; then',
-      '  case "$*" in *"$(cat "$TREE_SIDEBAR_FAKE_SLEEP")"*) sleep 30 ;; esac',
-      "fi",
-      'exec "$TREE_SIDEBAR_REAL_GIT" "$@"',
-      "",
-    ].join("\n"),
-  );
-  chmodSync(join(fakeBin, "git"), 0o755);
-  process.env.PATH = `${fakeBin}:${process.env.PATH ?? ""}`;
-  process.env.TREE_SIDEBAR_FAKE_LOG = logFile;
-  process.env.TREE_SIDEBAR_FAKE_SLEEP = sleepFile;
-  process.env.TREE_SIDEBAR_FAKE_FAIL = failFile;
-  process.env.TREE_SIDEBAR_REAL_GIT = realGit;
-  // The module's Git calls use the user's config otherwise; keep them hermetic.
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "tree-sidebar-worktree-edge-")));
+  fixtureEnv.GIT_CONFIG_GLOBAL = join(root, "gitconfig");
+  writeFileSync(fixtureEnv.GIT_CONFIG_GLOBAL, "");
   process.env.GIT_CONFIG_NOSYSTEM = "1";
-  process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+  process.env.GIT_CONFIG_GLOBAL = fixtureEnv.GIT_CONFIG_GLOBAL;
+  restoreGit = mockGit((args, env) => {
+    const command = args.join(" ");
+    observed.push({
+      args: command,
+      gitDir: env.GIT_DIR ?? "<unset>",
+      workTree: env.GIT_WORK_TREE ?? "<unset>",
+      indexFile: env.GIT_INDEX_FILE ?? "<unset>",
+    });
+    if (failGit) return { code: 128, stderr: "fatal: not a git repository\n" };
+    if (hangOn && command.includes(hangOn)) return "hang";
+  });
 });
 
 after(() => {
   clearWorktreeCache();
+  restoreGit();
   for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
   Object.assign(process.env, savedEnv);
   rmSync(root, { recursive: true, force: true });
@@ -131,8 +103,8 @@ after(() => {
 beforeEach(() => {
   clearWorktreeCache();
   resetCalls();
-  rmSync(sleepFile, { force: true });
-  rmSync(failFile, { force: true });
+  hangOn = null;
+  failGit = false;
 });
 
 describe("defaultBranch", () => {
@@ -224,32 +196,33 @@ describe("paths", () => {
     initRepo(main);
   });
 
-  test("Korean names, inner spaces, and a trailing space survive NUL parsing", async () => {
-    const linked = join(root, "작업 트리 ");
+  test("Korean names and spaces survive NUL parsing", async () => {
+    const trailingSpace = process.platform === "win32" ? "" : " ";
+    const linked = join(root, "작업 트리" + trailingSpace);
     git(main, "worktree", "add", "-q", "-b", "기능/한글 브랜치".replace(" ", "-"), linked);
     const info = asGit(await getWorktreeInfo(linked));
-    assert.equal(info.worktreePath, realpathSync(linked));
-    assert.ok(info.worktreePath.endsWith(" "), "the trailing space is kept");
-    assert.equal(info.mainWorktreePath, realpathSync(main));
+    assert.equal(info.worktreePath, realpathSync.native(linked));
+    if (trailingSpace) assert.ok(info.worktreePath.endsWith(" "), "the trailing space is kept");
+    assert.equal(info.mainWorktreePath, realpathSync.native(main));
     assert.equal(info.isMain, false);
     assert.equal(info.branch, "기능/한글-브랜치");
     assert.equal(asGit(await getWorktreeInfo(main)).isMain, true);
   });
 
-  test("a directory name containing a newline still resolves", async () => {
+  test("a directory name containing a newline still resolves", { skip: process.platform === "win32" && "Windows filenames cannot contain newlines" }, async () => {
     const linked = join(root, "line\nbreak");
     git(main, "worktree", "add", "-q", "-b", "newline", linked);
     const info = asGit(await getWorktreeInfo(linked));
-    assert.equal(info.worktreePath, realpathSync(linked));
+    assert.equal(info.worktreePath, realpathSync.native(linked));
     assert.equal(info.isMain, false);
     assert.equal(info.branch, "newline");
   });
 
-  test("a directory name ending in a newline keeps it", async () => {
+  test("a directory name ending in a newline keeps it", { skip: process.platform === "win32" && "Windows filenames cannot contain newlines" }, async () => {
     const linked = join(root, "ends-in-newline\n");
     git(main, "worktree", "add", "-q", "-b", "trailing-newline", linked);
     const info = asGit(await getWorktreeInfo(linked));
-    assert.equal(info.worktreePath, realpathSync(linked));
+    assert.equal(info.worktreePath, realpathSync.native(linked));
     assert.equal(info.isMain, false);
   });
 
@@ -299,7 +272,7 @@ describe("prunable and locked worktrees", () => {
     const info = asGit(await getWorktreeInfo(alive));
     assert.equal(info.isMain, false);
     assert.equal(info.branch, "alive");
-    assert.equal(info.mainWorktreePath, realpathSync(main));
+    assert.equal(info.mainWorktreePath, realpathSync.native(main));
   });
 
   test("a locked worktree (reason with a newline) resolves normally", async () => {
@@ -342,7 +315,7 @@ describe("inherited Git environment", () => {
       process.env.GIT_CEILING_DIRECTORIES = root;
       const info = asGit(await getWorktreeInfo(repo));
       assert.equal(info.branch, "env-branch");
-      assert.equal(info.worktreePath, realpathSync(repo));
+      assert.equal(info.worktreePath, realpathSync.native(repo));
     } finally {
       restore();
     }
@@ -365,7 +338,7 @@ describe("inherited Git environment", () => {
       process.env.GIT_COMMON_DIR = join(other, ".git");
       const info = asGit(await getWorktreeInfo(repo));
       assert.equal(info.branch, "main");
-      assert.equal(info.worktreePath, realpathSync(repo));
+      assert.equal(info.worktreePath, realpathSync.native(repo));
       assert.equal(info.defaultBranch, "main");
     } finally {
       restore();
@@ -385,14 +358,14 @@ describe("submodules and separate Git directories", () => {
     mkdirSync(join(sub, "nested"));
 
     const info = asGit(await getWorktreeInfo(join(sub, "nested")));
-    assert.equal(info.worktreePath, realpathSync(sub));
-    assert.equal(info.mainWorktreePath, realpathSync(sub));
+    assert.equal(info.worktreePath, realpathSync.native(sub));
+    assert.equal(info.mainWorktreePath, realpathSync.native(sub));
     assert.equal(info.isMain, true);
     assert.equal(info.branch, "main");
     assert.equal(info.defaultBranch, "main"); // the submodule's origin/HEAD
 
     const superInfo = asGit(await getWorktreeInfo(superRepo));
-    assert.equal(superInfo.worktreePath, realpathSync(superRepo));
+    assert.equal(superInfo.worktreePath, realpathSync.native(superRepo));
   });
 
   test("main checkout of a --separate-git-dir repository", async () => {
@@ -403,8 +376,8 @@ describe("submodules and separate Git directories", () => {
     git(work, "commit", "-q", "-m", "i");
     const info = asGit(await getWorktreeInfo(work));
     assert.equal(info.isMain, true);
-    assert.equal(info.worktreePath, realpathSync(work));
-    assert.equal(info.mainWorktreePath, realpathSync(work));
+    assert.equal(info.worktreePath, realpathSync.native(work));
+    assert.equal(info.mainWorktreePath, realpathSync.native(work));
   });
 
   // Git lists a --separate-git-dir repository's Git directory, not its checkout, as the primary
@@ -420,10 +393,10 @@ describe("submodules and separate Git directories", () => {
     const linked = join(root, "sep2-linked");
     git(work, "worktree", "add", "-q", "-b", "lw", linked);
     const info = asGit(await getWorktreeInfo(linked));
-    assert.equal(info.worktreePath, realpathSync(linked));
+    assert.equal(info.worktreePath, realpathSync.native(linked));
     assert.equal(info.isMain, false);
     assert.equal(info.branch, "lw");
-    assert.equal(info.mainWorktreePath, realpathSync(gitDir));
+    assert.equal(info.mainWorktreePath, realpathSync.native(gitDir));
   });
 });
 
@@ -434,7 +407,7 @@ describe("aliases share one lookup", () => {
     repo = join(root, "alias-repo");
     initRepo(repo);
     link = join(root, "alias-link");
-    symlinkSync(repo, link);
+    symlinkSync(repo, link, process.platform === "win32" ? "junction" : "dir");
   });
 
   test("a symlink and the real path started together run Git for one lookup only", async () => {
@@ -444,7 +417,7 @@ describe("aliases share one lookup", () => {
     assert.equal(viaLink, viaReal);
     assert.equal(viaLink, viaDot);
     const info = asGit(await viaLink);
-    assert.equal(info.worktreePath, realpathSync(repo));
+    assert.equal(info.worktreePath, realpathSync.native(repo));
     const single = calls().length;
     // rev-parse, worktree list, symbolic-ref origin/HEAD, for-each-ref.
     assert.equal(single, 4, calls().map((c) => c.args).join("\n"));
@@ -476,7 +449,7 @@ describe("aliases share one lookup", () => {
     const output = projectWorktreesOutputSchema.parse(await handler(projectWorktreesInputSchema.parse({ cwds })));
     assert.deepEqual(Object.keys(output.worktrees).sort(), [...cwds].sort());
     for (const alias of [link, `${repo}/`, `${repo}/.`]) assert.deepEqual(output.worktrees[alias], output.worktrees[repo]);
-    assert.equal(asGit(output.worktrees[repo]).worktreePath, realpathSync(repo));
+    assert.equal(asGit(output.worktrees[repo]).worktreePath, realpathSync.native(repo));
     assert.ok(Object.hasOwn(output.worktrees, "__proto__"));
     assert.deepEqual(output.worktrees["__proto__"], { kind: "none" });
     assert.deepEqual(output.worktrees.constructor, { kind: "none" });
@@ -502,11 +475,11 @@ describe("aliases share one lookup", () => {
     assert.equal(calls().length, 0, "sibling worktrees were warmed from the main repo lookup");
     assert.equal(infoA.isMain, false);
     assert.equal(infoA.branch, "feat/a");
-    assert.equal(infoA.mainWorktreePath, realpathSync(wtMain));
+    assert.equal(infoA.mainWorktreePath, realpathSync.native(wtMain));
     assert.equal(infoA.defaultBranch, "main");
     assert.equal(infoB.isMain, false);
     assert.equal(infoB.branch, "feat/b");
-    assert.equal(infoB.mainWorktreePath, realpathSync(wtMain));
+    assert.equal(infoB.mainWorktreePath, realpathSync.native(wtMain));
   });
 });
 
@@ -517,7 +490,7 @@ describe("cache bounds and expiry", () => {
     const dirs = Array.from({ length: 513 }, (_, i) => join(root, "lru", String(i)));
     for (const dir of dirs) mkdirSync(dir, { recursive: true });
     // Only the cache bookkeeping is under test: let the fake git fail fast instead of running Git.
-    writeFileSync(failFile, "");
+    failGit = true;
     const lookupAll = async (list: string[]) => {
       for (let i = 0; i < list.length; i += 32) await Promise.all(list.slice(i, i + 32).map((d) => getWorktreeInfo(d)));
     };
@@ -560,12 +533,13 @@ describe("cache bounds and expiry", () => {
     initRepo(repo);
     let now = 2_000_000;
     t.mock.method(performance, "now", () => now);
-    writeFileSync(sleepFile, "rev-parse --show-toplevel");
+    hangOn = "rev-parse --show-toplevel";
     const started = Date.now();
     assert.deepEqual(await getWorktreeInfo(repo), { kind: "none" });
     const waited = Date.now() - started;
-    assert.ok(waited >= 1_900 && waited < 6_000, `timed out after ${waited} ms`);
-    unlinkSync(sleepFile);
+    const timeout = process.platform === "win32" ? 20_000 : 2_000;
+    assert.ok(waited >= timeout - 100 && waited < timeout + 4_000, `timed out after ${waited} ms`);
+    hangOn = null;
 
     resetCalls();
     now += 4_000;
@@ -580,11 +554,11 @@ describe("cache bounds and expiry", () => {
     initRepo(repo);
     let now = 3_000_000;
     t.mock.method(performance, "now", () => now);
-    writeFileSync(sleepFile, "symbolic-ref");
+    hangOn = "symbolic-ref";
     const info = asGit(await getWorktreeInfo(repo));
     assert.equal(info.branch, "main");
     assert.equal(info.defaultBranch, null);
-    unlinkSync(sleepFile);
+    hangOn = null;
     now += 5_001;
     assert.equal(asGit(await getWorktreeInfo(repo)).defaultBranch, "main");
   });
