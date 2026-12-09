@@ -7,6 +7,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Hermes agent rows now show the Hermes mark (from Paseo's bundled `hermes-provider` icon) instead of
+  the generic bot.
+
 ## [0.15.0] - 2026-12-08
 
 ### Added
