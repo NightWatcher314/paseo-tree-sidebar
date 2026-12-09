@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import childProcess, { ChildProcess } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { PassThrough } from "node:stream";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,7 +50,7 @@ test("run: a timeout kills the child and reports timedOut", async () => {
   assert.equal(failure(r), "timed out");
 });
 
-test("run: the timeout also stops grandchildren that hold the pipes", async () => {
+test("run: the timeout also stops grandchildren that hold the pipes", { skip: process.platform === "win32" && "requires POSIX process groups" }, async () => {
   const started = Date.now();
   const r = await run("sh", ["-c", "sleep 30 & wait"], { timeoutMs: 300 });
   assert.equal(r.timedOut, true);
@@ -146,19 +149,44 @@ test("run: env overrides apply, undefined removes a variable, NO_COLOR is set", 
   }
 });
 
-test("run: a child killed by a signal has no exit code and counts as a failure", async () => {
+test("run: a child killed by a signal counts as a failure", async () => {
   const r = await js('process.kill(process.pid, "SIGKILL")');
-  assert.equal(r.code, null);
+  assert.equal(r.code, process.platform === "win32" ? 1 : null);
   assert.equal(r.timedOut, false);
   assert.ok(failure(r));
 });
 
 test("run: a background grandchild holding the pipes does not hang the result", async () => {
   const started = Date.now();
-  const r = await run("sh", ["-c", "sleep 4 & echo hi"], { timeoutMs: 20000 });
+  // Node instead of `sh -c "sleep & echo"` so it also runs on Windows, where starting Node under load can take seconds.
+  const grandchild = 'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], { stdio: "inherit", detached: true }).unref()';
+  const r = await run(node, ["-e", `${grandchild}; console.log("hi")`], { timeoutMs: 20000 });
   assert.equal(r.code, 0);
   assert.equal(r.stdout, "hi\n");
-  assert.ok(Date.now() - started < 4000, "settles after the exit drain window, not when the grandchild ends");
+  assert.ok(Date.now() - started < 10000, "settles after the exit drain window, not when the grandchild ends");
+});
+
+test("run: does not time out after the child exits while its pipes drain", async (t) => {
+  const child = new ChildProcess();
+  const stdout = new PassThrough();
+  child.stdout = stdout;
+  t.mock.method(childProcess, "spawn", () => child);
+  syncBuiltinESMExports();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const pending = run(node, ["--version"], { timeoutMs: 100 });
+    stdout.write("hi\n");
+    child.emit("exit", 0, null);
+    t.mock.timers.tick(1500);
+    const result = await pending;
+    assert.equal(result.code, 0);
+    assert.equal(result.stdout, "hi\n");
+    assert.equal(result.timedOut, false);
+    assert.ok(stdout.destroyed);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });
 
 test("run: concurrent runs do not mix their output", async () => {

@@ -1,22 +1,20 @@
-// Git before 2.36 has no `worktree list -z`. A shim in front of the real Git answers that option
-// the way old Git does (unknown switch, exit 129) so the newline fallback is exercised.
+// Git before 2.36 has no worktree list -z. Simulate its exit code and exercise the real newline listing.
 import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearWorktreeCache, getWorktreeInfo, type WorktreeInfo } from "../server/core/worktree.ts";
 
-const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+import { mockGit } from "./helpers/mock-git.ts";
 const savedEnv = { ...process.env };
 const fixtureEnv: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
 fixtureEnv.GIT_CONFIG_NOSYSTEM = "1";
-fixtureEnv.GIT_CONFIG_GLOBAL = "/dev/null";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync(
-    realGit,
+    "git",
     ["-c", "user.name=Atrium Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args],
     { cwd, env: fixtureEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
   ).trim();
@@ -28,49 +26,29 @@ function asGit(info: WorktreeInfo): GitInfo {
 }
 
 let root: string;
-let logFile: string;
-let modeFile: string;
+let unsupportedExit: number;
 let main: string;
 let linked: string;
 let detached: string;
 let prunable: string;
 
-const calls = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n").filter(Boolean) : []);
-const listCalls = () => calls().filter((c) => c.includes("worktree list"));
-// The shim logs `$*`, which starts with `-C <cwd>`: the temp directory's random name can contain "-z"
-// (e.g. tree-sidebar-old-git-zQ1234), so look at the last argument, never anywhere in the line.
+let restoreGit: () => void;
+const observed: string[] = [];
+const listCalls = () => observed.filter((call) => call.includes("worktree list"));
 const triedZ = (call: string) => call.endsWith(" --porcelain -z");
 
 before(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "tree-sidebar-old-git-")));
-  const bin = join(root, "bin");
-  mkdirSync(bin);
-  logFile = join(root, "calls.log");
-  modeFile = join(root, "mode");
-  // mode file absent or "old": -z is an unknown switch, exit 129. "other": same message, exit 1.
-  writeFileSync(
-    join(bin, "git"),
-    [
-      "#!/bin/sh",
-      'echo "$*" >> "$TREE_SIDEBAR_SHIM_LOG"',
-      'for a in "$@"; do',
-      '  if [ "$a" = "-z" ]; then',
-      "    echo \"error: unknown switch \\`z'\" >&2",
-      '    if [ "$(cat "$TREE_SIDEBAR_SHIM_MODE" 2>/dev/null)" = "other" ]; then exit 1; fi',
-      "    exit 129",
-      "  fi",
-      "done",
-      'exec "$TREE_SIDEBAR_REAL_GIT" "$@"',
-      "",
-    ].join("\n"),
-  );
-  chmodSync(join(bin, "git"), 0o755);
-  process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
-  process.env.TREE_SIDEBAR_SHIM_LOG = logFile;
-  process.env.TREE_SIDEBAR_SHIM_MODE = modeFile;
-  process.env.TREE_SIDEBAR_REAL_GIT = realGit;
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "tree-sidebar-old-git-")));
+  fixtureEnv.GIT_CONFIG_GLOBAL = join(root, "gitconfig");
+  writeFileSync(fixtureEnv.GIT_CONFIG_GLOBAL, "");
   process.env.GIT_CONFIG_NOSYSTEM = "1";
-  process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+  process.env.GIT_CONFIG_GLOBAL = fixtureEnv.GIT_CONFIG_GLOBAL;
+  restoreGit = mockGit((args) => {
+    observed.push(args.join(" "));
+    if (args.includes("worktree") && args.includes("list") && args.at(-1) === "-z") {
+      return { code: unsupportedExit, stderr: "error: unknown switch z\n" };
+    }
+  });
 
   main = join(root, "메인 저장소 repo");
   mkdirSync(main);
@@ -89,6 +67,7 @@ before(() => {
 
 after(() => {
   clearWorktreeCache();
+  restoreGit();
   for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
   Object.assign(process.env, savedEnv);
   rmSync(root, { recursive: true, force: true });
@@ -96,8 +75,8 @@ after(() => {
 
 beforeEach(() => {
   clearWorktreeCache();
-  writeFileSync(logFile, "");
-  rmSync(modeFile, { force: true });
+  observed.length = 0;
+  unsupportedExit = 129;
 });
 
 describe("git without worktree list -z", () => {
@@ -106,8 +85,8 @@ describe("git without worktree list -z", () => {
     assert.equal(info.isMain, true);
     assert.equal(info.branch, "main");
     assert.equal(info.detached, false);
-    assert.equal(info.worktreePath, realpathSync(main));
-    assert.equal(info.mainWorktreePath, realpathSync(main));
+    assert.equal(info.worktreePath, realpathSync.native(main));
+    assert.equal(info.mainWorktreePath, realpathSync.native(main));
     assert.equal(listCalls().filter(triedZ).length, 1, "tried -z once");
     assert.equal(listCalls().filter((c) => !triedZ(c)).length, 1, "then the plain porcelain listing once");
   });
@@ -117,8 +96,8 @@ describe("git without worktree list -z", () => {
     assert.equal(info.isMain, false);
     assert.equal(info.branch, "feat/x");
     assert.equal(info.detached, false);
-    assert.equal(info.worktreePath, realpathSync(linked));
-    assert.equal(info.mainWorktreePath, realpathSync(main));
+    assert.equal(info.worktreePath, realpathSync.native(linked));
+    assert.equal(info.mainWorktreePath, realpathSync.native(main));
   });
 
   test("a detached worktree has no branch and detached true", async () => {
@@ -140,7 +119,7 @@ describe("git without worktree list -z", () => {
   });
 
   test("control: -z failing with exit 1 is not retried without it, and the result is none", async () => {
-    writeFileSync(modeFile, "other");
+    unsupportedExit = 1;
     assert.deepEqual(await getWorktreeInfo(main), { kind: "none" });
     assert.equal(listCalls().length, 1, `worktree list ran again: ${JSON.stringify(listCalls())}`);
     assert.ok(triedZ(listCalls()[0]));

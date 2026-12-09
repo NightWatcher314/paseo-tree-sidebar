@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { inspectBackgroundWork } from "../shared/agent-rpc.ts";
 import {
@@ -86,7 +86,7 @@ describe("server Claude task .output resolution, safety boundaries, and incremen
   });
 
   test("resolveClaudeTaskOutputFile locates session task .output and blocks symlinks escaping claude-<uid>", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "tree-sidebar-bg-log-")));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "tree-sidebar-bg-log-")));
     try {
       const uid = typeof process.getuid === "function" ? process.getuid() : null;
       const claudeDir = join(root, uid !== null ? `claude-${uid}` : "claude");
@@ -99,10 +99,6 @@ describe("server Claude task .output resolution, safety boundaries, and incremen
       const outputFile = join(tasksDir, "task_ok.output");
       writeFileSync(outputFile, "hello world\n");
 
-      const outsideSecret = join(root, "outside.txt");
-      writeFileSync(outsideSecret, "secret\n");
-      symlinkSync(outsideSecret, join(tasksDir, "task_escape.output"));
-
       const found = await resolveClaudeTaskOutputFile({
         cwd,
         sessionIds: ["sess_01"],
@@ -113,9 +109,16 @@ describe("server Claude task .output resolution, safety boundaries, and incremen
       assert.ok(found);
       assert.equal(found.filePath, outputFile);
 
+      const outside = join(root, "outside");
+      mkdirSync(outside);
+      writeFileSync(join(outside, "task_escape.output"), "secret\n");
+      const linkedTasks = join(claudeDir, slug, "sess_escape", "tasks");
+      mkdirSync(dirname(linkedTasks), { recursive: true });
+      symlinkSync(outside, linkedTasks, process.platform === "win32" ? "junction" : "dir");
+
       const escaped = await resolveClaudeTaskOutputFile({
         cwd,
-        sessionIds: ["sess_01"],
+        sessionIds: ["sess_escape"],
         itemId: "task_escape",
         tmpDirs: [root],
         uid,
@@ -127,7 +130,7 @@ describe("server Claude task .output resolution, safety boundaries, and incremen
   });
 
   test("readOutputFileSlice reads incremental offsets, avoids split multi-byte UTF-8, and handles truncation", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "tree-sidebar-slice-")));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "tree-sidebar-slice-")));
     try {
       const file = join(root, "job.output");
       writeFileSync(file, "step 1\n");
@@ -183,7 +186,7 @@ describe("server Claude task .output resolution, safety boundaries, and incremen
 
 describe("agent.background-work.inspect RPC handler", () => {
   test("serves Claude .output slices with path caching, inspects heartbeats on ownHost, and refuses other hosts", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "tree-sidebar-inspect-rpc-")));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "tree-sidebar-inspect-rpc-")));
     const uid = typeof process.getuid === "function" ? process.getuid() : null;
     const claudeDir = join(root, uid !== null ? `claude-${uid}` : "claude");
     const cwd = "/workspace/demo";

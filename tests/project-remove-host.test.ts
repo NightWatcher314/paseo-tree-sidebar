@@ -1,4 +1,6 @@
 import "./helpers/isolated-home.ts";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 // Removing a project in Tree Sidebar only hides it in the sidebar. The hidden list is a preference of the
 // daemon serving this plugin, keyed by the project's own host id, which may be any host. No Paseo
 // project, workspace, session or file is touched, no host is looked up and no CLI is run.
@@ -156,6 +158,29 @@ describe("project hide / unhide / remove", () => {
     assert.deepEqual([stored.order, stored.hiddenProjects], [["b", "a"], [{ hostId: "srv_a", projectId: "p1" }]]);
     await unhide({ projectId: "p1", hostId: "srv_a" }, A);
     assert.deepEqual(onDisk().order, ["b", "a"]);
+  });
+
+  test("a transient Windows sharing error preserves the existing order and retries the replacement", { skip: process.platform !== "win32" && "Windows file sharing" }, async (t) => {
+    await call(setProjectOrder, setProjectOrder.input.parse({ order: ["saved"] }));
+    const renameFile = fsPromises.rename;
+    let attempts = 0;
+    t.mock.method(fsPromises, "rename", async (source: string, target: string) => {
+      if (++attempts === 1) {
+        assert.deepEqual(onDisk().order, ["saved"]);
+        throw Object.assign(new Error("fixture sharing violation"), { code: "EPERM" });
+      }
+      await renameFile(source, target);
+    });
+    syncBuiltinESMExports();
+    try {
+      await hide({ projectId: "hidden", hostId: "srv_a" }, A);
+      assert.equal(attempts, 2);
+      assert.deepEqual(onDisk().order, ["saved"]);
+      assert.deepEqual(onDisk().hiddenProjects, [{ hostId: "srv_a", projectId: "hidden" }]);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
   });
 
   test("simultaneous hides and order edits do not overwrite each other", async () => {

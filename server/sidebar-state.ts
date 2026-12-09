@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { adoptLegacyFile, dataFile, legacyDataFiles } from "./core/data-dir.ts";
+import { replaceStateFile } from "./core/replace-state-file.ts";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { agentPinnedAt, AGENT_PINNED_AT, LEGACY_AGENT_PINNED_AT } from "../shared/agent-rpc";
 import { ownHostId } from "./core/host-id.ts";
@@ -52,7 +53,7 @@ export function createSidebarStateStore(
     await mkdir(dirname(filePath), { recursive: true });
     const tmp = `${filePath}.${process.pid}.${++writes}.tmp`;
     await writeFile(tmp, JSON.stringify(normalized, null, 2));
-    await rename(tmp, filePath);
+    await replaceStateFile(tmp, filePath);
     return normalized;
   }
 

@@ -7,6 +7,17 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: Git lookups no longer open a console window (`windowsHide`), and a Git process that has
+  already exited is no longer reported as timed out while its pipes drain.
+- Windows: worktree lookups allow 20s instead of 2s, because Git for Windows startup can take
+  several seconds when many lookups run at once; other platforms keep 2s.
+- Windows: saving sidebar state and project order retries a briefly locked file (`EPERM`, `EACCES`,
+  `EBUSY`) instead of failing, and removes the temporary file when the save still fails.
+- The test suite runs on Windows (native paths, junctions instead of file symlinks, Git fixtures
+  without `sh`).
+
 ## [0.17.0] - 2026-12-09
 
 ### Added
