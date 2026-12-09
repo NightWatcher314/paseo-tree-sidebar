@@ -9,6 +9,8 @@ import { inspectBackgroundWork } from "../shared/agent-rpc.ts";
 import {
   EMPTY_LOG_BUFFER,
   appendLogChunk,
+  backgroundWorkPanelIdentity,
+  backgroundWorkPanelParams,
   cleanTerminalOutput,
   formatCadenceInterval,
 } from "../shared/background-work-log.ts";
@@ -53,6 +55,22 @@ describe("shared background-work-log helpers", () => {
     assert.equal(formatCadenceInterval(300_000), "5m");
     assert.equal(formatCadenceInterval(5_400_000), "1h 30m");
     assert.equal(formatCadenceInterval(90_000_000), "1d 1h");
+  });
+
+  test("backgroundWorkPanelParams validates empty and keyed params and rejects non-string itemId", () => {
+    assert.deepEqual(backgroundWorkPanelParams.parse({}), {});
+    assert.deepEqual(backgroundWorkPanelParams.parse({ itemId: "bg_shell_1" }), { itemId: "bg_shell_1" });
+    assert.deepEqual(backgroundWorkPanelParams.parse({ itemId: undefined }), { itemId: undefined });
+    assert.equal(backgroundWorkPanelParams.safeParse({ itemId: 123 }).success, false);
+    assert.equal(backgroundWorkPanelParams.safeParse({ itemId: null }).success, false);
+  });
+
+  test("backgroundWorkPanelIdentity keys tabs per itemId and coalesces per agent without itemId", () => {
+    assert.equal(backgroundWorkPanelIdentity({ agentId: "ag_1", itemId: "bg_1" }), "ag_1:bg_1");
+    assert.equal(backgroundWorkPanelIdentity({ agentId: "ag_1", itemId: "  bg_2  " }), "ag_1:bg_2");
+    assert.equal(backgroundWorkPanelIdentity({ agentId: "ag_1" }), "ag_1");
+    assert.equal(backgroundWorkPanelIdentity({ agentId: "ag_1", itemId: "" }), "ag_1");
+    assert.equal(backgroundWorkPanelIdentity({ agentId: "ag_1", itemId: "   " }), "ag_1");
   });
 });
 
@@ -388,6 +406,453 @@ describe("workspace-layout background-work focus tracking, openPanel fallback, a
     });
     assert.equal(legacyOpened, true);
     assert.deepEqual(plain(events), ["openPanel:background-work:ws_1:ag_1", "dismiss"]);
+  });
+
+  test("openBackgroundWorkTab passes itemId to workspaceLayout.open and falls back to { agentId } when an older host rejects extra params", async () => {
+    const { react } = createReact();
+    const sharedBgLog = await import("../shared/background-work-log.ts");
+    const bgStore = loadClient<Record<string, unknown>>("client/background-work-store.ts", [], { react });
+    const wl = loadClient<{
+      openBackgroundWorkTab(input: Record<string, unknown>): boolean;
+    }>("client/workspace-layout.ts", [], {
+      react,
+      modules: {
+        "../shared/background-work-log": sharedBgLog,
+        "./background-work-store": bgStore,
+      },
+    });
+
+    const parentRef = { kind: "agent", key: '["srv_a","ag_1"]', hostId: "srv_a", id: "ag_1" };
+    const wsRef = { kind: "workspace", key: '["srv_a","ws_1"]', hostId: "srv_a", id: "ws_1" };
+    const item = {
+      id: "bg_shell_2",
+      kind: "shell",
+      description: "Run linter",
+      command: "npm run lint",
+      startedAt: "2026-04-17T10:05:00.000Z",
+      canStop: true,
+    };
+
+    // Paseo 0.20+: sends both agentId and itemId.
+    const calls020: Array<Record<string, unknown>> = [];
+    const opened020 = wl.openBackgroundWorkTab({
+      parent: parentRef,
+      item,
+      ownHost: "srv_a",
+      workspaceRef: wsRef,
+      activeWorkspaceKey: wsRef.key,
+      workspaceLayout: () => ({
+        open(target: { panelId: string; params?: Record<string, string> }) {
+          calls020.push(plain(target));
+          return { tabId: "tab_bg_2", paneId: "pane_1" };
+        },
+      }),
+      navigation: { openWorkspace: () => {}, openAgent: () => {}, openTerminal: () => {}, openProject: () => {} },
+      dismiss: () => {},
+    });
+    assert.equal(opened020, true);
+    assert.deepEqual(calls020, [
+      { panelId: "background-work", params: { agentId: "ag_1", itemId: "bg_shell_2" } },
+    ]);
+
+    // Older Paseo 0.19 host throwing on unknown `itemId` param: retries with `{ agentId }` without falling back to openPanel.
+    const calls019: Array<Record<string, unknown>> = [];
+    let openPanelCalls = 0;
+    let workspaceSwitchCalls = 0;
+    const opened019 = wl.openBackgroundWorkTab({
+      parent: parentRef,
+      item,
+      ownHost: "srv_a",
+      workspaceRef: wsRef,
+      activeWorkspaceKey: '["srv_a","ws_other"]',
+      workspaceLayout: () => ({
+        open(target: { panelId: string; params?: Record<string, string> }) {
+          calls019.push(plain(target));
+          if (target.params && "itemId" in target.params) {
+            throw new Error("Unexpected param: itemId");
+          }
+          return { tabId: "tab_bg_legacy", paneId: "pane_1" };
+        },
+      }),
+      openPanel: () => {
+        openPanelCalls++;
+      },
+      navigation: {
+        openWorkspace: () => {
+          workspaceSwitchCalls++;
+        },
+        openAgent: () => {},
+        openTerminal: () => {},
+        openProject: () => {},
+      },
+      dismiss: () => {},
+    });
+    assert.equal(opened019, true);
+    assert.equal(openPanelCalls, 0);
+    assert.equal(workspaceSwitchCalls, 1);
+    assert.deepEqual(calls019, [
+      { panelId: "background-work", params: { agentId: "ag_1", itemId: "bg_shell_2" } },
+      { panelId: "background-work", params: { agentId: "ag_1" } },
+    ]);
+  });
+
+  test("readFocusedRunningTabKey prefers tab.params.itemId over store lookup when multiple tabs exist for one agent", async () => {
+    const { react } = createReact();
+    const sharedBgLog = await import("../shared/background-work-log.ts");
+    const bgStoreMod = loadClient<{
+      backgroundWorkStore: {
+        selectItem(h: string, a: string, item: unknown, tabId?: string): number;
+        bindTabItem(h: string, tabId: string, a: string, itemId: string): void;
+      };
+    }>("client/background-work-store.ts", [], { react });
+    const wl = loadClient<{
+      readFocusedRunningTabKey(
+        state: unknown,
+        hostId: string,
+        resolveBackgroundItemId?: (h: string, a: string, t: string) => string | null,
+      ): string | null;
+      backgroundWorkTabKey(h: string, p: string, i: string): string;
+    }>("client/workspace-layout.ts", [], {
+      react,
+      modules: {
+        "../shared/background-work-log": sharedBgLog,
+        "./background-work-store": bgStoreMod,
+      },
+    });
+
+    // Store believes tab_1/ag_1 points at bg_other, while the tab's own params carry bg_1 and bg_2.
+    bgStoreMod.backgroundWorkStore.selectItem(
+      "srv_a",
+      "ag_1",
+      { id: "bg_other", kind: "shell", description: "Other", startedAt: "2026-04-17T10:00:00.000Z" },
+      "tab_1",
+    );
+
+    const tabs = [
+      { id: "tab_1", paneId: "pane_1", panelId: "tree-sidebar/background-work", params: { agentId: "ag_1", itemId: " bg_1 " } },
+      { id: "tab_2", paneId: "pane_2", panelId: "tree-sidebar/background-work", params: { agentId: "ag_1", itemId: "bg_2" } },
+      { id: "tab_3", paneId: "pane_1", panelId: "tree-sidebar/background-work", params: { agentId: "ag_1", itemId: "   " } },
+    ];
+
+    let resolverCalls = 0;
+    const resolver = (_h: string, _a: string, _t: string) => {
+      resolverCalls++;
+      return "bg_fallback";
+    };
+
+    assert.equal(
+      wl.readFocusedRunningTabKey({ focusedTabId: "tab_1", tabs }, "srv_a", resolver),
+      wl.backgroundWorkTabKey("srv_a", "ag_1", "bg_1"),
+    );
+    assert.equal(
+      wl.readFocusedRunningTabKey({ focusedTabId: "tab_2", tabs }, "srv_a", resolver),
+      wl.backgroundWorkTabKey("srv_a", "ag_1", "bg_2"),
+    );
+    assert.equal(resolverCalls, 0, "store resolver is bypassed when tab.params.itemId is non-empty");
+
+    // Whitespace-only or missing itemId falls back to the store lookup (Paseo <= 0.19 behavior).
+    assert.equal(
+      wl.readFocusedRunningTabKey({ focusedTabId: "tab_3", tabs }, "srv_a", resolver),
+      wl.backgroundWorkTabKey("srv_a", "ag_1", "bg_fallback"),
+    );
+    assert.equal(resolverCalls, 1);
+  });
+
+  test("formatBackgroundWorkTabTitle formats, normalizes whitespace, truncates cleanly, and resets to null", async () => {
+    const { react } = createReact();
+    const sharedRunning = await import("../shared/running-items.ts");
+    const sharedBgLog = await import("../shared/background-work-log.ts");
+    const look = loadClient<Record<string, unknown>>("client/look.ts", [], { react });
+    const bgStoreMod = loadClient<Record<string, unknown>>("client/background-work-store.ts", [], { react });
+    const panelMod = loadClient<{
+      formatBackgroundWorkTabTitle(item: Record<string, unknown> | null, fallbackLabel?: string): string | null;
+    }>("client/background-work-panel.tsx", [], {
+      react,
+      modules: {
+        "@getpaseo/plugin/client": stubModule(),
+        "@getpaseo/plugin/client/ui": stubModule(),
+        "../shared/background-work-log": sharedBgLog,
+        "../shared/running-items": sharedRunning,
+        "./background-work-store": bgStoreMod,
+        "./look": look,
+        "./running-items": stubModule(),
+      },
+    });
+
+    assert.equal(panelMod.formatBackgroundWorkTabTitle(null, "Shell"), null);
+    assert.equal(
+      panelMod.formatBackgroundWorkTabTitle({
+        id: "bg_1",
+        kind: "shell",
+        description: "  Run   integration\n\tsuite  ",
+        command: "npm test",
+        startedAt: "2026-04-17T10:00:00.000Z",
+      }),
+      "Run integration suite",
+    );
+    assert.equal(
+      panelMod.formatBackgroundWorkTabTitle({
+        id: "bg_2",
+        kind: "shell",
+        description: "   ",
+        command: "  npm   run\nbuild:prod  ",
+        startedAt: "2026-04-17T10:00:00.000Z",
+      }),
+      "npm run build:prod",
+    );
+    assert.equal(
+      panelMod.formatBackgroundWorkTabTitle(
+        {
+          id: "bg_3",
+          kind: "heartbeat",
+          description: null,
+          command: "",
+          startedAt: "2026-04-17T10:00:00.000Z",
+        },
+        "  Heartbeat  ",
+      ),
+      "Heartbeat",
+    );
+    assert.equal(
+      panelMod.formatBackgroundWorkTabTitle({
+        id: "bg_4",
+        kind: "shell",
+        description: null,
+        startedAt: "2026-04-17T10:00:00.000Z",
+      }),
+      null,
+    );
+
+    const longTitle = panelMod.formatBackgroundWorkTabTitle({
+      id: "bg_5",
+      kind: "shell",
+      description: "Run the entire end-to-end verification test suite across all workspaces",
+      startedAt: "2026-04-17T10:00:00.000Z",
+    });
+    assert.ok(longTitle !== null);
+    assert.ok(longTitle.endsWith("…"));
+    assert.ok(Array.from(longTitle).length <= 40);
+    assert.equal(longTitle.endsWith(" …"), false, "no trailing whitespace before ellipsis");
+  });
+
+  test("BackgroundWorkPanel keyed tab ignores externalSelection hijacks, resyncs on revision, and updates tab.setTitle", async () => {
+    const base = createReact();
+    let effectSlot = 0;
+    const prevDeps: Array<readonly unknown[] | undefined> = [];
+    const cleanups: Array<(() => void) | undefined> = [];
+    const pendingEffects: Array<{ slot: number; fn: () => void | (() => void) }> = [];
+    const reactWithEffects = {
+      ...base.react,
+      useEffect(fn: () => void | (() => void), deps?: readonly unknown[]) {
+        const slot = effectSlot++;
+        const prev = prevDeps[slot];
+        const changed =
+          !deps ||
+          !prev ||
+          deps.length !== prev.length ||
+          deps.some((v, i) => !Object.is(v, prev[i]));
+        if (changed) {
+          prevDeps[slot] = deps;
+          pendingEffects.push({ slot, fn });
+        }
+      },
+    };
+    const flushEffects = () => {
+      while (pendingEffects.length > 0) {
+        const next = pendingEffects.shift()!;
+        cleanups[next.slot]?.();
+        const cleanup = next.fn();
+        cleanups[next.slot] = typeof cleanup === "function" ? cleanup : undefined;
+      }
+    };
+    const cleanupAllEffects = () => {
+      for (let i = 0; i < cleanups.length; i++) {
+        cleanups[i]?.();
+        cleanups[i] = undefined;
+      }
+      prevDeps.length = 0;
+      pendingEffects.length = 0;
+    };
+    const stubTimers = {
+      setInterval: () => 0,
+      clearInterval: () => {},
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+    };
+
+    const sharedRunning = await import("../shared/running-items.ts");
+    const sharedBgLog = await import("../shared/background-work-log.ts");
+    const look = loadClient<Record<string, unknown>>("client/look.ts", [], { react: reactWithEffects });
+    const bgStoreMod = loadClient<{
+      backgroundWorkStore: {
+        rememberLiveItems(h: string, a: string, items: unknown[], now?: number): void;
+        selectItem(h: string, a: string, item: unknown, tabId?: string): number;
+      };
+      parsePersistedBackgroundWorkTabState: unknown;
+      useAgentBackgroundHistory: unknown;
+      useSelectedAgentBackgroundWork: unknown;
+    }>("client/background-work-store.ts", [], { react: reactWithEffects });
+
+    let liveList = [
+      {
+        id: "bg_1",
+        kind: "shell",
+        description: "Build web bundle",
+        command: "npm run build",
+        startedAt: "2026-04-17T10:00:00.000Z",
+        canStop: true,
+      },
+      {
+        id: "bg_2",
+        kind: "monitor",
+        description: "Watch CI status",
+        command: "gh run watch",
+        startedAt: "2026-04-17T10:01:00.000Z",
+        canStop: true,
+      },
+    ];
+    bgStoreMod.backgroundWorkStore.rememberLiveItems("srv_a", "ag_1", liveList, Date.parse("2026-04-17T10:02:00.000Z"));
+    bgStoreMod.backgroundWorkStore.selectItem("srv_a", "ag_1", liveList[1]!, "tab_2");
+
+    const panelMod = loadClient<{
+      BackgroundWorkPanel: (props: Record<string, unknown>) => unknown;
+    }>("client/background-work-panel.tsx", [], {
+      react: reactWithEffects,
+      globals: stubTimers,
+      modules: {
+        "@getpaseo/plugin/client": stubModule({
+          useTranslation: () => ({ t: (k: string) => k }),
+          useAgent: () => ({
+            ref: { kind: "agent", key: '["srv_a","ag_1"]', hostId: "srv_a", id: "ag_1" },
+            provider: "claude",
+            backgroundWork: { count: liveList.length },
+          }),
+          useRpc: () => async () => ({ done: true, provider: "claude", source: "none", log: null, heartbeat: null }),
+        }),
+        "@getpaseo/plugin/client/ui": stubModule({
+          Icon: "Icon",
+          ScrollView: "ScrollView",
+          copyText: async () => {},
+          useToast: () => ({ show: () => {}, error: () => {} }),
+        }),
+        "../shared/background-work-log": sharedBgLog,
+        "../shared/running-items": sharedRunning,
+        "./background-work-store": bgStoreMod,
+        "./look": look,
+        "./running-items": {
+          useBackgroundWorkWithStatus: () => ({ items: liveList, ready: true }),
+          stopBackgroundWork: async () => {},
+        },
+      },
+    });
+
+    const titles: Array<string | null> = [];
+    const setTitle = (next: string | null) => {
+      titles.push(next);
+    };
+    const setState = () => {};
+    const panelProps = {
+      context: "agent",
+      workspaceId: "ws_1",
+      agentId: "ag_1",
+      params: { agentId: "ag_1", itemId: "bg_1" },
+      revision: 0,
+      tab: { id: "tab_1", state: undefined as unknown, setState, setTitle, setModified: () => {} },
+      host: { id: "srv_a", label: "Local" },
+      layout: { compact: false, platform: "web" },
+      theme: {
+        colors: {
+          surface0: "#111111",
+          surface1: "#1a1a1a",
+          surface2: "#262626",
+          foreground: "#f0f0f0",
+          foregroundMuted: "#888888",
+          border: "#333333",
+          accent: "#3b82f6",
+          accentForeground: "#ffffff",
+        },
+      },
+      navigation: { openAgent: () => {}, openWorkspace: () => {} },
+    };
+
+    try {
+      const mounted = base.mount((p: Record<string, unknown>) => {
+        effectSlot = 0;
+        return panelMod.BackgroundWorkPanel(p);
+      }, panelProps);
+      flushEffects();
+      assert.deepEqual(titles, ["Build web bundle"]);
+
+      // Clicking bg_2 in the sidebar updates externalSelection, but keyed tab_1 stays on bg_1.
+      bgStoreMod.backgroundWorkStore.selectItem("srv_a", "ag_1", liveList[1]!, "tab_2");
+      mounted.update({ ...panelProps, tab: { ...panelProps.tab, state: { itemId: "bg_1" } } });
+      flushEffects();
+      assert.deepEqual(titles, ["Build web bundle"], "tab.state identity change and externalSelection do not hijack or re-run setTitle");
+
+      // Clicking the bg_2 pill inside tab_1 switches locally and updates tab title.
+      const tabs = findAll(mounted.tree(), (el) => el.props?.accessibilityRole === "tab");
+      assert.equal(tabs.length, 2);
+      tabs[1]!.props.onPress();
+      flushEffects();
+      assert.deepEqual(titles, ["Build web bundle", "Watch CI status"]);
+
+      // Re-opening bg_1 via workspaceLayout bumps revision -> resyncs tab_1 back to paramItemId ("bg_1").
+      mounted.update({ ...panelProps, revision: 1 });
+      flushEffects();
+      assert.deepEqual(titles, ["Build web bundle", "Watch CI status", "Build web bundle"]);
+
+      // Empty state resets tab title to null.
+      cleanupAllEffects();
+      liveList = [];
+      const emptyStore = loadClient<{
+        backgroundWorkStore: Record<string, unknown>;
+      }>("client/background-work-store.ts", [], { react: reactWithEffects });
+      const emptyPanelMod = loadClient<{
+        BackgroundWorkPanel: (props: Record<string, unknown>) => unknown;
+      }>("client/background-work-panel.tsx", [], {
+        react: reactWithEffects,
+        globals: stubTimers,
+        modules: {
+          "@getpaseo/plugin/client": stubModule({
+            useTranslation: () => ({ t: (k: string) => k }),
+            useAgent: () => ({
+              ref: { kind: "agent", key: '["srv_a","ag_empty"]', hostId: "srv_a", id: "ag_empty" },
+              provider: "claude",
+              backgroundWork: { count: 0 },
+            }),
+            useRpc: () => async () => ({ done: true, provider: "claude", source: "none", log: null, heartbeat: null }),
+          }),
+          "@getpaseo/plugin/client/ui": stubModule({
+            Icon: "Icon",
+            ScrollView: "ScrollView",
+            copyText: async () => {},
+            useToast: () => ({ show: () => {}, error: () => {} }),
+          }),
+          "../shared/background-work-log": sharedBgLog,
+          "../shared/running-items": sharedRunning,
+          "./background-work-store": emptyStore,
+          "./look": look,
+          "./running-items": {
+            useBackgroundWorkWithStatus: () => ({ items: [], ready: true }),
+            stopBackgroundWork: async () => {},
+          },
+        },
+      });
+      const emptyTitles: Array<string | null> = [];
+      base.mount((p: Record<string, unknown>) => {
+        effectSlot = 0;
+        return emptyPanelMod.BackgroundWorkPanel(p);
+      }, {
+        ...panelProps,
+        agentId: "ag_empty",
+        params: { agentId: "ag_empty" },
+        tab: { id: "tab_empty", state: undefined as unknown, setState: () => {}, setTitle: (v: string | null) => emptyTitles.push(v), setModified: () => {} },
+      });
+      flushEffects();
+      assert.deepEqual(emptyTitles, [null]);
+    } finally {
+      cleanupAllEffects();
+    }
   });
 
   test("BackgroundWorkPanel renders multi-task pills, command block, finished retention, and stop/copy controls", async () => {

@@ -10,6 +10,7 @@ import {
   extractWorkspaceLayout,
 } from "./client/workspace-layout";
 import { registerWorktreeBadge } from "./client/worktree-badge-item";
+import { backgroundWorkPanelIdentity, backgroundWorkPanelParams } from "./shared/background-work-log";
 
 export default function contribute(client: PluginClientContext) {
   const workspaceLayout = extractWorkspaceLayout(client);
@@ -42,6 +43,9 @@ export default function contribute(client: PluginClientContext) {
     id: "background-work",
     title: sidebarText.message("backgroundWorkPanelTitle"),
     icon: "Terminal",
+    params: backgroundWorkPanelParams,
+    identity: backgroundWorkPanelIdentity,
+    minWidth: 320,
     Component: BackgroundWorkPanel,
   });
   // Paseo's own sidebar rows get the worktree badge too; a toggle in its Show menu.

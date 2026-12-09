@@ -1,5 +1,26 @@
+import { z } from "zod";
+
 export const BACKGROUND_WORK_PANEL_ID = "background-work";
 export const QUALIFIED_BACKGROUND_WORK_PANEL_ID = "tree-sidebar/background-work";
+
+export const backgroundWorkPanelParams = z.object({
+  itemId: z.string().optional(),
+});
+
+export type BackgroundWorkPanelParams = z.infer<typeof backgroundWorkPanelParams>;
+
+/**
+ * Tab-coalescing identity for `tree-sidebar/background-work` on Paseo 0.20+.
+ * Distinct background items under the same agent open in separate tabs, while
+ * parameterless opens (and Paseo <= 0.19 fallbacks) coalesce per agent.
+ */
+export function backgroundWorkPanelIdentity(params: {
+  readonly agentId: string;
+  readonly itemId?: string;
+}): string {
+  const itemId = params.itemId?.trim();
+  return itemId ? `${params.agentId}:${itemId}` : params.agentId;
+}
 
 export const DEFAULT_LOG_SLICE_BYTES = 131_072;
 export const MAX_LOG_SLICE_BYTES = 524_288;

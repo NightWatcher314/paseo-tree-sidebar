@@ -424,7 +424,7 @@ function WorkspaceRowBody({
       card={() => (
         <>
           <CardTitle
-            mark={rootAgent && root?.provider ? <ProviderMark provider={root.provider} p={p} /> : <Glyph name="FolderGit2" ctx={ctx} />}
+            mark={rootAgent && root?.provider ? <ProviderMark provider={root.provider} hostId={rootAgent.hostId} p={p} /> : <Glyph name="FolderGit2" ctx={ctx} />}
             title={label}
             p={p}
           />
@@ -527,7 +527,7 @@ function WorkspaceRowBody({
             {badgeMode !== "hidden" && !active && worktree && badge?.tone === "linked" ? <WorktreeBar info={worktree} lane={lane} p={p} /> : null}
             {/* The harness's logo always: the capsule folds and opens the row. */}
             {rootAgent && root?.provider ? (
-                  <ProviderMark provider={root.provider} p={ctx.p} />
+                  <ProviderMark provider={root.provider} hostId={rootAgent.hostId} p={ctx.p} />
                 ) : (
                   <Glyph name="FolderGit2" ctx={ctx} />
                 )}
@@ -875,7 +875,7 @@ function AgentRowBody({
       }
       card={() => (
         <>
-          <CardTitle mark={<ProviderMark provider={agent.provider} p={p} />} title={agent.label} p={p} />
+          <CardTitle mark={<ProviderMark provider={agent.provider} hostId={reference.hostId} p={p} />} title={agent.label} p={p} />
           {detailLines}
         </>
       )}
@@ -952,7 +952,7 @@ function AgentRowBody({
         return (
           <>
             {badgeMode !== "hidden" && !active && worktree && badge?.tone === "linked" ? <WorktreeBar info={worktree} lane={lane} p={p} /> : null}
-            <ProviderMark provider={agent.provider} p={ctx.p} />
+            <ProviderMark provider={agent.provider} hostId={reference.hostId} p={ctx.p} />
             <View style={{ flex: 1, minWidth: 0, gap: g.lineGap }}>
               {body}
               <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} />

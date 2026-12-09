@@ -17,7 +17,7 @@ export interface WorkspaceLayoutTab {
   readonly id: string;
   readonly paneId: string | null;
   readonly panelId: string;
-  readonly params: Readonly<Record<string, string | number>>;
+  readonly params: Readonly<Record<string, string | number | undefined>>;
 }
 
 export interface WorkspaceLayoutState {
@@ -27,7 +27,7 @@ export interface WorkspaceLayoutState {
 
 export interface WorkspaceLayoutHandle {
   open(
-    target: { readonly panelId: string; readonly params?: Readonly<Record<string, string | number>> },
+    target: { readonly panelId: string; readonly params?: Readonly<Record<string, string | number | undefined>> },
     options?: { readonly placement?: WorkspaceTabPlacement; readonly intent?: "reveal" | "background" | "new" },
   ): { readonly tabId: string; readonly paneId: string | null };
   get(): WorkspaceLayoutState;
@@ -131,7 +131,10 @@ export function readFocusedRunningTabKey(
   if (tab.panelId === QUALIFIED_BACKGROUND_WORK_PANEL_ID || tab.panelId === BACKGROUND_WORK_PANEL_ID) {
     const agentId = tab.params?.agentId;
     if (typeof agentId !== "string" || !agentId) return null;
-    const itemId = resolveBackgroundItemId(hostId, agentId, tab.id) ?? "";
+    const rawParamItemId = tab.params?.itemId;
+    const paramItemId =
+      typeof rawParamItemId === "string" && rawParamItemId.trim() ? rawParamItemId.trim() : null;
+    const itemId = paramItemId ?? resolveBackgroundItemId(hostId, agentId, tab.id) ?? "";
     return JSON.stringify(["bg", hostId, agentId, itemId]);
   }
   return null;
@@ -342,13 +345,27 @@ export function openBackgroundWorkTab(input: {
       if (switchingWorkspace) {
         navigation.openWorkspace(workspaceRef);
       }
-      const opened = workspaceLayout(workspaceRef.id).open(
-        {
-          panelId: BACKGROUND_WORK_PANEL_ID,
-          params: { agentId: parent.id },
-        },
-        placement ? { placement } : undefined,
-      );
+      const layout = workspaceLayout(workspaceRef.id);
+      const openOpts = placement ? { placement } : undefined;
+      let opened: { readonly tabId: string; readonly paneId: string | null };
+      try {
+        opened = layout.open(
+          {
+            panelId: BACKGROUND_WORK_PANEL_ID,
+            params: { agentId: parent.id, itemId: item.id },
+          },
+          openOpts,
+        );
+      } catch {
+        // Older Paseo 0.19 hosts without panel `params` schema may reject extra keys; retry with `{ agentId }`.
+        opened = layout.open(
+          {
+            panelId: BACKGROUND_WORK_PANEL_ID,
+            params: { agentId: parent.id },
+          },
+          openOpts,
+        );
+      }
       if (opened?.tabId) {
         backgroundWorkStore.bindTabItem(parent.hostId, opened.tabId, parent.id, item.id);
       }

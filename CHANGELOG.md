@@ -7,10 +7,26 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-09
+
 ### Added
 
-- Hermes agent rows now show the Hermes mark (from Paseo's bundled `hermes-provider` icon) instead of
-  the generic bot.
+- Built-in provider marks for Hermes (contributed by @patagate86 in `paseo-tree-sidebar#5`) and
+  other common Paseo native, bundled-plugin, and ACP providers (OpenCode, Pi, Oh My Pi, GitHub
+  Copilot, Kiro, MiniMax, fx, Goose, Hoplite, Muse, Gemini, Cursor, Cline, Kimi, Qwen, GLM/Z.ai,
+  Grok, Amp, Kilo, Auggie, Devin, Factory Droid, Mistral Vibe, Junie, Trae, Codebuddy, and Qoder),
+  with compound-prefix alias matching (such as `github-copilot-cli` and `hermes-local`).
+- Automatic fallback to Paseo 0.20's native `ProviderIcon` (with `hostId`) for any additional ACP
+  catalog or third-party plugin provider not in the built-in table, retaining the generic `Bot`
+  fallback on older hosts.
+
+### Improved
+
+- Adopted Paseo 0.20 background-work panel `params` (`itemId`), per-item tab `identity`, `minWidth`
+  (320px), and dynamic tab titles via `tab.setTitle`, with backward-compatible retry/fallback on
+  older Paseo 0.16–0.19 hosts.
+- Polished 6 Korean strings in `client/sidebar/ext-strings.ts` for terminology and descriptive-hint
+  consistency (contributed by @morra1026 in `paseo-tree-sidebar#7`).
 
 ## [0.15.0] - 2026-12-08
 

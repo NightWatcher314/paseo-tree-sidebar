@@ -528,7 +528,7 @@ function PointedAgentRowBody({
         agent
           ? () => (
               <>
-                <CardTitle mark={<ProviderMark provider={agent.provider} p={p} />} title={title} p={p} />
+                <CardTitle mark={<ProviderMark provider={agent.provider} hostId={reference?.hostId} p={p} />} title={title} p={p} />
                 {detailLines}
               </>
             )
@@ -538,7 +538,7 @@ function PointedAgentRowBody({
     >
       {(hovered) => (
         <>
-          {agent ? <ProviderMark provider={agent.provider} p={p} /> : null}
+          {agent ? <ProviderMark provider={agent.provider} hostId={reference?.hostId} p={p} /> : null}
           <Text numberOfLines={1} style={titleStyle(ctx, hovered, active)}>
             {title}
           </Text>

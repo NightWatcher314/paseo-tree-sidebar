@@ -21,6 +21,7 @@ import {
   EMPTY_LOG_BUFFER,
   appendLogChunk,
   formatCadenceInterval,
+  type BackgroundWorkPanelParams,
   type LogBufferState,
 } from "../shared/background-work-log";
 import {
@@ -45,6 +46,7 @@ const FILE_POLL_MS = 1000;
 const PENDING_FILE_POLL_MS = 1500;
 const HEARTBEAT_POLL_MS = 5000;
 const FINAL_FLUSH_DELAY_MS = 250;
+const MAX_TAB_TITLE_LENGTH = 40;
 
 function kindLabel(kind: string, t: (key: string) => string): string {
   if (kind === "shell") return t("runningKindShell");
@@ -55,6 +57,19 @@ function kindLabel(kind: string, t: (key: string) => string): string {
 
 function itemTitle(item: BackgroundWorkItem, t: (key: string) => string): string {
   return item.description?.trim() || item.command?.trim() || kindLabel(item.kind, t);
+}
+
+export function formatBackgroundWorkTabTitle(
+  item: BackgroundWorkItem | null,
+  fallbackLabel?: string,
+): string | null {
+  if (!item) return null;
+  const raw = item.description?.trim() || item.command?.trim() || fallbackLabel?.trim() || "";
+  const normalized = raw.replace(/\s+/g, " ").trim();
+  if (!normalized) return null;
+  const chars = Array.from(normalized);
+  if (chars.length <= MAX_TAB_TITLE_LENGTH) return normalized;
+  return `${chars.slice(0, MAX_TAB_TITLE_LENGTH - 1).join("").trimEnd()}…`;
 }
 
 function formatClockTime(iso: string | null): string | null {
@@ -222,9 +237,11 @@ export function resolveActiveBackgroundEntry(input: {
   return { entries, active };
 }
 
-export function BackgroundWorkPanel(props: PluginAgentPanelProps) {
+export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkPanelParams>) {
   const { params, revision, tab, theme, host, navigation } = props;
   const agentId = params.agentId;
+  const paramItemId =
+    typeof params.itemId === "string" && params.itemId.trim() ? params.itemId.trim() : null;
   const hostId = host.id;
   const p = useMemo(() => palette(theme.colors), [theme.colors]);
   const { t } = useTranslation(extText);
@@ -263,18 +280,28 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps) {
   const history = useAgentBackgroundHistory(hostId, agentId);
   const externalSelection = useSelectedAgentBackgroundWork(hostId, agentId);
 
-  const [localItemId, setLocalItemId] = useState<string | null>(() => {
-    const ext = backgroundWorkStore.getSelectedForAgent(hostId, agentId);
-    return ext?.itemId ?? persisted?.itemId ?? null;
-  });
+  const [localItemId, setLocalItemId] = useState<string | null>(
+    () =>
+      paramItemId ??
+      persisted?.itemId ??
+      backgroundWorkStore.getSelectedForAgent(hostId, agentId)?.itemId ??
+      null,
+  );
   const handledSeqRef = useRef<number>(externalSelection?.seq ?? 0);
 
   useEffect(() => {
+    if (paramItemId) {
+      setLocalItemId(paramItemId);
+    }
+  }, [paramItemId, revision]);
+
+  useEffect(() => {
+    if (paramItemId) return;
     if (externalSelection && externalSelection.seq !== handledSeqRef.current) {
       handledSeqRef.current = externalSelection.seq;
       setLocalItemId(externalSelection.itemId);
     }
-  }, [externalSelection, revision]);
+  }, [paramItemId, externalSelection, revision]);
 
   const { entries, active } = useMemo(
     () =>
@@ -291,7 +318,22 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps) {
   const activeItemId = activeItem?.id ?? null;
   const isLive = active?.live ?? false;
   const finishedAt = active?.finishedAt ?? null;
-  const tabId = (tab as { readonly id?: string }).id ?? null;
+  const tabId = typeof tab.id === "string" && tab.id ? tab.id : null;
+  const { setState, setTitle } = tab;
+  const activeKindLabel = activeItem ? kindLabel(activeItem.kind, tStr) : undefined;
+  const tabTitle = useMemo(
+    () => formatBackgroundWorkTabTitle(activeItem, activeKindLabel),
+    [activeItem, activeKindLabel],
+  );
+
+  useEffect(() => {
+    if (typeof setTitle !== "function") return;
+    try {
+      setTitle(tabTitle);
+    } catch {
+      // Older or read-only tab handles ignore title updates.
+    }
+  }, [setTitle, tabTitle]);
 
   useEffect(() => {
     if (tabId && activeItemId) {
@@ -316,12 +358,13 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps) {
     const serialized = JSON.stringify(payload);
     if (serialized === lastSavedStateRef.current) return;
     lastSavedStateRef.current = serialized;
+    if (typeof setState !== "function") return;
     try {
-      tab.setState(payload);
+      setState(payload);
     } catch {
       // Older or read-only tab handles ignore persistence errors.
     }
-  }, [activeItem, tab]);
+  }, [activeItem, setState]);
 
   const [logBuffer, setLogBuffer] = useState<LogBufferState>(EMPTY_LOG_BUFFER);
   const [totalBytes, setTotalBytes] = useState(0);

@@ -3,7 +3,7 @@ import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { useTranslation } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
 import type { WorktreeInfo } from "../shared/project-rpc";
 import { ROW, TITLE_LINE, worktreeColor, type Bucket, type Palette, type WorktreeBadgeSpec } from "./look";
 import { providerMark } from "./provider-icons";
@@ -176,8 +176,8 @@ export function workspaceIndicator(indicator: Bucket | null | undefined, rootBuc
   return indicator ?? null;
 }
 
-/** The provider's own mark, as on Paseo's agent tabs; a generic bot for unknown providers. */
-export function ProviderMark({ provider, p }: { provider: string; p: Palette }) {
+/** The provider's own mark, as on Paseo's agent tabs; Paseo 0.20+ host icon or generic bot as fallback. */
+export function ProviderMark({ provider, hostId, p }: { provider: string; hostId?: string; p: Palette }) {
   const mark = providerMark(provider);
   return (
     <View
@@ -187,6 +187,8 @@ export function ProviderMark({ provider, p }: { provider: string; p: Palette }) 
     >
       {mark ? (
         <Icon icon={{ svg: mark.svg }} size={15} color={mark.color ?? p.muted} />
+      ) : ProviderIcon ? (
+        <ProviderIcon provider={provider} hostId={hostId} size={15} color={p.muted} />
       ) : (
         <Icon name="Bot" size={14} color={p.muted} />
       )}

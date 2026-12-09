@@ -10,7 +10,7 @@ type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const APP_ID_RULE = /^[a-z][a-z0-9-]*$/;
 const message = { message: (key: string) => key };
 
-interface Contribution { method: string; field: "id" | "name"; value: unknown }
+interface Contribution { method: string; field: "id" | "name"; value: unknown; spec: Any }
 
 /** A client that records every add* contribution and refuses, like the app, an id breaking the rule. */
 function fakeClient(options: { refuse?: (method: string) => boolean } = {}) {
@@ -24,7 +24,7 @@ function fakeClient(options: { refuse?: (method: string) => boolean } = {}) {
         const field = method === "addSlashCommand" ? "name" : "id";
         const value = spec?.[field];
         if (typeof value !== "string" || !APP_ID_RULE.test(value)) throw new Error(`Invalid plugin contribution ${field}: ${JSON.stringify(value)}`);
-        contributions.push({ method, field, value });
+        contributions.push({ method, field, value, spec });
         return () => { removed.push(`${method}:${value}`); };
       };
     },
@@ -32,7 +32,7 @@ function fakeClient(options: { refuse?: (method: string) => boolean } = {}) {
   return { client, contributions, removed };
 }
 
-function loadEntry(warnings: unknown[][] = []) {
+function loadEntry(warnings: unknown[][] = [], extraModules: Record<string, unknown> = {}) {
   const { react } = createReact();
   const globals = { console: { warn: (...args: unknown[]) => warnings.push(args), error() {}, log() {} } };
   const badge = loadClient<Any>("client/worktree-badge-item.tsx", [], { react, globals, modules: { "./sidebar-strings": { sidebarText: message } } });
@@ -43,6 +43,7 @@ function loadEntry(warnings: unknown[][] = []) {
       "./client/sidebar-strings": { sidebarText: message },
       "./client/sidebar/settings-screen": { SidebarSettingsScreen: () => null },
       "./client/worktree-badge-item": badge,
+      ...extraModules,
     },
   });
   return entry.default as (client: unknown) => () => void;
@@ -99,6 +100,20 @@ describe("contributed ids follow the app's rule (R-1)", () => {
     loadEntry()(client);
     const audited = new Set(["addSidebarView", "addSettingsScreen", "addAgentPanel", "addScreen", "addSidebarHeaderItem", "addSlashCommand", "addWorkspaceRowBadgeItem", "addCommandCenterItem"]);
     for (const { method } of contributions) assert.ok(audited.has(method), `${method} is new: check its id rule`);
+  });
+
+  test("background-work agent panel registers Paseo 0.20 params schema, identity, and minWidth", async () => {
+    const sharedBgLog = await import("../shared/background-work-log.ts");
+    const { client, contributions } = fakeClient();
+    loadEntry([], { "./shared/background-work-log": sharedBgLog })(client);
+    const panel = contributions.find((c) => c.method === "addAgentPanel" && c.value === "background-work");
+    assert.ok(panel);
+    assert.equal(panel.spec.minWidth, 320);
+    assert.equal(panel.spec.params, sharedBgLog.backgroundWorkPanelParams);
+    assert.equal(panel.spec.identity, sharedBgLog.backgroundWorkPanelIdentity);
+    assert.deepEqual(panel.spec.params.parse({}), {});
+    assert.equal(panel.spec.identity({ agentId: "ag_1", itemId: "bg_1" }), "ag_1:bg_1");
+    assert.equal(panel.spec.identity({ agentId: "ag_1" }), "ag_1");
   });
 });
 

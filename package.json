@@ -1,6 +1,6 @@
 {
   "name": "tree-sidebar",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "private": true,
   "description": "Paseo plugin: an agent tree sidebar where sub-agents nest under the agent that started them, across git worktrees and projects, with worktree badges and pins.",
   "license": "MIT",
@@ -32,7 +32,7 @@
     "typecheck:tests": "tsc -p tsconfig.tests.json --noEmit"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.16.1",
+    "@getpaseo/plugin": "0.20.2",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^24.19.2",
     "@types/react": "~19.2.0",
