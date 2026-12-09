@@ -7,6 +7,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-10
+
 ### Fixed
 
 - Windows: Git lookups no longer open a console window (`windowsHide`), and a Git process that has
