@@ -17,6 +17,7 @@ import { shortCount } from "../../shared/sidebar-logic";
 import { chatText } from "../chat-strings";
 import { sidebarText } from "../sidebar-strings";
 import { extText } from "./ext-strings";
+import { searchBarVisualStyle } from "./sidebar-header";
 
 interface Capsule {
   readonly busy?: number;
@@ -200,6 +201,9 @@ export function LivePreview({
       )}
       {open ? (
         <>
+          {settings.showSearchBar ? (
+            <SearchBarPreview settings={settings} g={g} p={p} placeholder={t("searchPlaceholder")} />
+          ) : null}
           {pinned.length > 0 ? (
             <View style={{ paddingBottom: 6, marginBottom: Math.max(4, g.projectBlockGap - 2), borderBottomWidth: 1, borderBottomColor: p.guide }}>
               {pinned.map((row) => (
@@ -210,7 +214,7 @@ export function LivePreview({
           {settings.showHostHeaders ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 8, marginBottom: 4 }}>
               <Icon name="Server" size={12} color={p.muted} />
-              <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600", letterSpacing: 0.4 }}>{t("previewHost")}</Text>
+              <Text style={{ color: p.muted, fontSize: g.subFontSize ?? 11, fontWeight: "600", letterSpacing: 0.4 }}>{t("previewHost")}</Text>
             </View>
           ) : null}
           <ProjectHeader label={t("previewProject")} g={g} p={p} />
@@ -254,6 +258,48 @@ function ProjectHeader({ label, g, p }: { label: string; g: SidebarGeometry; p: 
   );
 }
 
+function SearchBarPreview({
+  settings,
+  g,
+  p,
+  placeholder,
+}: {
+  settings: SidebarSettings;
+  g: SidebarGeometry;
+  p: Palette;
+  placeholder: string;
+}) {
+  const visual = searchBarVisualStyle({
+    shape: settings.searchBarShape,
+    surface: settings.searchBarSurface,
+    p,
+  });
+  return (
+    <View
+      style={[
+        {
+          height: Math.max(30, Math.min(34, g.rowMinHeight)),
+          marginBottom: 8,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+        },
+        visual.capsule,
+      ]}
+    >
+      <Icon name="Search" size={13} color={p.muted} />
+      <Text numberOfLines={1} style={{ flex: 1, fontSize: g.titleFontSize - 0.5, color: p.muted, opacity: 0.65 }}>
+        {placeholder}
+      </Text>
+      <View style={{ width: 1, height: 12, backgroundColor: p.guide }} />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 }}>
+        <Icon name="ListFilter" size={13} color={p.muted} />
+        <Icon name="ArrowUpDown" size={13} color={p.muted} />
+      </View>
+    </View>
+  );
+}
+
 function PreviewRowView({
   row,
   settings,
@@ -272,6 +318,8 @@ function PreviewRowView({
   const showBorder = active && sel.borderColor !== "transparent";
   // Pinned rows sit one step left, as in the tree: no project rail above them.
   const left = guides ? g.slotX(row.depth) : g.slotX(row.depth) - g.indentStep;
+  const subFont = g.subFontSize ?? 11;
+  const subHeight = g.subLine ?? SUB_LINE;
   const title = (
     <Text
       numberOfLines={1}
@@ -285,20 +333,20 @@ function PreviewRowView({
       }}
     >
       {row.label}
-      {row.detail ? <Text style={{ fontSize: 11 }}> · {row.detail}</Text> : null}
+      {row.detail ? <Text style={{ fontSize: subFont }}> · {row.detail}</Text> : null}
     </Text>
   );
   const chip = row.chip ? (
-    <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11 }}>
+    <Text numberOfLines={1} style={{ color: p.muted, fontSize: subFont }}>
       {row.chip}
     </Text>
   ) : null;
   const layout = row.provider === undefined ? "single" : settings.rowLayout;
-  const badge = row.badge && settings.worktreeBadgeMode !== "hidden" ? <WorktreeBadge mode={settings.worktreeBadgeMode} p={p} /> : null;
+  const badge = row.badge && settings.worktreeBadgeMode !== "hidden" ? <WorktreeBadge mode={settings.worktreeBadgeMode} fontSize={subFont} p={p} /> : null;
   const diff = row.diff ? (
     <Text
       numberOfLines={1}
-      style={{ flexShrink: 0, fontSize: 11, lineHeight: layout === "two-line" ? SUB_LINE : g.titleLine, fontVariant: ["tabular-nums"] }}
+      style={{ flexShrink: 0, fontSize: subFont, lineHeight: layout === "two-line" ? subHeight : g.titleLine, fontVariant: ["tabular-nums"] }}
     >
       <Text style={{ color: p.success }}>+{layout === "two-line" ? shortCount(row.diff.additions) : row.diff.additions}</Text>
       <Text style={{ color: p.danger }}> -{layout === "two-line" ? shortCount(row.diff.deletions) : row.diff.deletions}</Text>
@@ -313,7 +361,7 @@ function PreviewRowView({
     ) : null;
   const marks = (
     <>
-      {row.capsule ? <PreviewCapsule capsule={row.capsule} p={p} /> : null}
+      {row.capsule ? <PreviewCapsule capsule={row.capsule} fontSize={subFont} p={p} /> : null}
       {row.status ? <StatusMark bucket={row.status} p={p} /> : null}
     </>
   );
@@ -323,7 +371,7 @@ function PreviewRowView({
     row.badge && settings.worktreeBadgeMode === "full" ? (
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Icon name="FolderGit2" size={11} color={p.worktrees[0]} />
-        <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11.5, lineHeight: SUB_LINE }}>
+        <Text numberOfLines={1} style={{ color: p.muted, fontSize: subFont + 0.5, lineHeight: subHeight }}>
           feat/ui
         </Text>
       </View>
@@ -367,7 +415,7 @@ function PreviewRowView({
         <>
           {title}
           {row.badges?.map((b) => (
-            <Text key={b.text} style={{ fontSize: 11, color: b.color, fontVariant: ["tabular-nums"] }}>
+            <Text key={b.text} style={{ fontSize: subFont, color: b.color, fontVariant: ["tabular-nums"] }}>
               {b.text}
             </Text>
           ))}
@@ -403,6 +451,7 @@ function PreviewRowView({
           </View>
           {chip || diff || branchText ? (
             <SubLine
+              height={subHeight}
               left={
                 <>
                   {chip}
@@ -418,12 +467,12 @@ function PreviewRowView({
   );
 }
 
-function WorktreeBadge({ mode, p }: { mode: SidebarSettings["worktreeBadgeMode"]; p: Palette }): ReactNode {
+function WorktreeBadge({ mode, fontSize, p }: { mode: SidebarSettings["worktreeBadgeMode"]; fontSize: number; p: Palette }): ReactNode {
   if (mode === "hidden") return null;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
       <Icon name="FolderGit2" size={12} color={p.worktrees[0]} />
-      {mode === "full" ? <Text style={{ color: p.worktrees[0], fontSize: 11 }}>feat/ui</Text> : null}
+      {mode === "full" ? <Text style={{ color: p.worktrees[0], fontSize }}>feat/ui</Text> : null}
     </View>
   );
 }
@@ -445,13 +494,13 @@ function HoverButtons({ settings, g, p }: { settings: SidebarSettings; g: Sideba
 }
 
 /** The tree's capsule (see `RowCapsule`), without its press. */
-function PreviewCapsule({ capsule, p }: { capsule: Capsule; p: Palette }) {
+function PreviewCapsule({ capsule, fontSize, p }: { capsule: Capsule; fontSize: number; p: Palette }) {
   const needs = capsule.needs ?? 0;
   const busy = capsule.busy ?? 0;
   const tone = !capsule.open && needs > 0;
   const muted = tone ? p.warning : p.muted;
   const lead = needs > 0 ? { n: needs, color: p.warning } : busy > 0 ? { n: busy, color: p.running } : null;
-  const num = { fontSize: 11, lineHeight: 14, fontVariant: ["tabular-nums" as const] };
+  const num = { fontSize, lineHeight: fontSize + 3, fontVariant: ["tabular-nums" as const] };
   return (
     <View
       style={{

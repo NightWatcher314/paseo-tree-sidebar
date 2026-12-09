@@ -404,7 +404,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
             >
               {label}
               {failed ? <Text> · {t("runningFailed")}</Text> : null}
-              {detail ? <Text style={{ fontSize: 11, fontWeight: "400", color: failed ? p.danger : p.muted }}> · {detail}</Text> : null}
+              {detail ? <Text style={{ fontSize: g.subFontSize ?? 11, fontWeight: "400", color: failed ? p.danger : p.muted }}> · {detail}</Text> : null}
             </Text>
             <View style={{ flex: 1 }} />
             {hovered && (stoppable || failed || canOpenBeside) ? (
@@ -477,7 +477,7 @@ export function RunningMoreRow({ hidden, depth, onPress, ctx }: { hidden: number
           <View style={{ width: 16, height: ctx.g.titleLine, alignItems: "center", justifyContent: "center" }}>
             <Icon name="Ellipsis" size={13} color={ctx.p.muted} />
           </View>
-          <Text numberOfLines={1} style={{ flex: 1, color: ctx.p.muted, fontSize: 11, lineHeight: ctx.g.titleLine }}>
+          <Text numberOfLines={1} style={{ flex: 1, color: ctx.p.muted, fontSize: ctx.g.subFontSize ?? 11, lineHeight: ctx.g.titleLine }}>
             {label}
           </Text>
         </>

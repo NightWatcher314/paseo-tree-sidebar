@@ -85,6 +85,7 @@ const en = {
   unhide: "Show again",
   unhideFailed: "Couldn't show the project again",
   hiddenMissing: "Not on this host now ({{id}})",
+  focusSearchAction: "Focus sidebar search",
 };
 
 const zhCN = {
@@ -171,6 +172,7 @@ const zhCN = {
   unhide: "重新显示",
   unhideFailed: "无法重新显示项目",
   hiddenMissing: "当前不在此主机上（{{id}}）",
+  focusSearchAction: "聚焦侧边栏搜索",
 };
 
 const ko: typeof en = {
@@ -257,6 +259,7 @@ const ko: typeof en = {
   unhide: "다시 표시",
   unhideFailed: "프로젝트를 다시 표시하지 못했습니다",
   hiddenMissing: "현재 이 호스트에 없음 ({{id}})",
+  focusSearchAction: "사이드바 검색 포커스",
 };
 
 export const sidebarText = defineTranslations({

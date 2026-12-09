@@ -159,6 +159,198 @@ export function sortTreeNodesByMode(
   return scored.map((s) => s.node);
 }
 
+/** Max sort score across a project block's top-level session trees; 0 for an empty project. */
+export function projectBlockScore(
+  roots: readonly TreeNode[],
+  mode: Exclude<SidebarSortMode, "manual">,
+  nodeMeta: ReadonlyMap<string, NodeMeta>,
+): number {
+  let best = 0;
+  for (const root of roots) {
+    const score = subtreeScore(root, mode, nodeMeta);
+    if (score > best) best = score;
+  }
+  return best;
+}
+
+/** Orders project blocks by their most recent prompt/activity, preserving input order on ties and empty blocks. */
+export function sortProjectBlocksByMode<T extends ProjectTree>(
+  blocks: readonly T[],
+  mode: SidebarSortMode,
+  nodeMeta: ReadonlyMap<string, NodeMeta>,
+): T[] {
+  if (mode === "manual") return [...blocks];
+  const scored = blocks.map((block, index) => ({
+    block,
+    score: projectBlockScore(block.roots, mode, nodeMeta),
+    index,
+  }));
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.index - b.index));
+  return scored.map((entry) => entry.block);
+}
+
+export const FILTER_STATUS_BUCKETS = ["running", "needs_input", "attention", "failed"] as const;
+export type FilterStatusBucket = (typeof FILTER_STATUS_BUCKETS)[number];
+
+export interface SidebarFilter {
+  readonly query: string;
+  readonly statuses: readonly FilterStatusBucket[];
+  readonly providers: readonly string[];
+  readonly hostId: string | null;
+}
+
+export const EMPTY_SIDEBAR_FILTER: SidebarFilter = {
+  query: "",
+  statuses: [],
+  providers: [],
+  hostId: null,
+};
+
+export function isSidebarFilterActive(filter: SidebarFilter): boolean {
+  return (
+    filter.query.trim().length > 0 ||
+    filter.statuses.length > 0 ||
+    filter.providers.length > 0 ||
+    filter.hostId !== null
+  );
+}
+
+/** Counts active structured filter criteria (excluding free-text query). */
+export function activeSidebarFilterCount(filter: SidebarFilter): number {
+  return filter.statuses.length + filter.providers.length + (filter.hostId !== null ? 1 : 0);
+}
+
+export interface SearchRowMeta {
+  readonly title: string;
+  readonly branch: string | null;
+  readonly provider: string | null;
+}
+
+export interface SearchProjectMeta {
+  readonly name: string;
+  readonly rootPath: string;
+  readonly hostId: string;
+}
+
+export interface FilteredTreeResult<T extends ProjectTree> {
+  readonly blocks: readonly T[];
+  readonly matchedNodeKeys: ReadonlySet<string>;
+  readonly matchedCount: number;
+}
+
+function matchesStatusFilter(
+  status: AgentStatusEntry | undefined,
+  statuses: ReadonlySet<FilterStatusBucket>,
+): boolean {
+  if (!status) return false;
+  if (statuses.has("running") && (status.bucket === "running" || status.activeTurn)) return true;
+  if (statuses.has("needs_input") && (status.bucket === "needs_input" || status.pendingPermission)) return true;
+  if (statuses.has("attention") && status.bucket === "attention") return true;
+  if (statuses.has("failed") && status.bucket === "failed") return true;
+  return false;
+}
+
+function matchesTokens(haystack: string, tokens: readonly string[]): boolean {
+  if (tokens.length === 0) return true;
+  const lower = haystack.toLowerCase();
+  return tokens.every((token) => lower.includes(token));
+}
+
+/**
+ * Filters project blocks by text query, status buckets, provider IDs, and host ID.
+ * Keeps ancestor rows along any matched child's path and promotes matched idle rows into `roots`
+ * so filtered results are never hidden behind collapsed inactive groups.
+ */
+export function filterProjectBlocks<T extends ProjectTree>(
+  blocks: readonly T[],
+  filter: SidebarFilter,
+  options: {
+    readonly projectMeta: ReadonlyMap<string, SearchProjectMeta>;
+    readonly rowMeta: ReadonlyMap<string, SearchRowMeta>;
+    readonly agentStatus: ReadonlyMap<string, AgentStatusEntry>;
+  },
+): FilteredTreeResult<T> {
+  const tokens = filter.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const statusSet = new Set(filter.statuses);
+  const providerSet = new Set(filter.providers.map((p) => p.toLowerCase()));
+  const hasRowCriteria = statusSet.size > 0 || providerSet.size > 0;
+  const matchedNodeKeys = new Set<string>();
+  const out: T[] = [];
+
+  for (const block of blocks) {
+    const pMeta = options.projectMeta.get(block.projectKey);
+    if (filter.hostId !== null && pMeta?.hostId !== filter.hostId) continue;
+    const projectHaystack = pMeta ? `${pMeta.name} ${pMeta.rootPath}` : "";
+
+    const matchesNode = (node: TreeNode): boolean => {
+      const ownAgentKey = node.kind === "agent" ? node.key : node.agentKey;
+      if (statusSet.size > 0) {
+        const status = ownAgentKey ? options.agentStatus.get(ownAgentKey) : undefined;
+        if (!matchesStatusFilter(status, statusSet)) return false;
+      }
+      const rMeta = options.rowMeta.get(node.key);
+      if (providerSet.size > 0) {
+        const provider = rMeta?.provider?.toLowerCase() ?? "";
+        if (!provider || !providerSet.has(provider)) return false;
+      }
+      if (tokens.length > 0) {
+        const haystack = [
+          rMeta?.title ?? "",
+          rMeta?.branch ?? "",
+          rMeta?.provider ?? "",
+          projectHaystack,
+        ].join(" ");
+        if (!matchesTokens(haystack, tokens)) return false;
+      }
+      return true;
+    };
+
+    const filterNodes = (nodes: readonly TreeNode[]): TreeNode[] => {
+      const kept: TreeNode[] = [];
+      for (const node of nodes) {
+        const keptChildren = node.children.length > 0 ? filterNodes(node.children) : [];
+        const selfMatch = matchesNode(node);
+        if (selfMatch) matchedNodeKeys.add(node.key);
+        if (selfMatch || keptChildren.length > 0) {
+          kept.push(
+            keptChildren.length === node.children.length && keptChildren.every((c, i) => c === node.children[i])
+              ? node
+              : { ...node, children: keptChildren },
+          );
+        }
+      }
+      return kept;
+    };
+
+    const keptRoots = filterNodes(block.roots);
+    const keptIdle = block.idle && block.idle.length > 0 ? filterNodes(block.idle) : [];
+    const combinedRoots = keptIdle.length > 0 ? [...keptRoots, ...keptIdle] : keptRoots;
+
+    if (combinedRoots.length > 0) {
+      out.push({
+        ...block,
+        roots: combinedRoots,
+        pointers: undefined,
+        idle: undefined,
+      });
+    } else if (!hasRowCriteria && tokens.length > 0 && matchesTokens(projectHaystack, tokens)) {
+      // Allow finding an empty project directly by its name/path when no session-only filter is active.
+      out.push({
+        ...block,
+        roots: [],
+        pointers: undefined,
+        idle: undefined,
+      });
+    }
+  }
+
+  return {
+    blocks: out,
+    matchedNodeKeys,
+    matchedCount: matchedNodeKeys.size,
+  };
+}
+
 /**
  * The newest activity day among a row's agent and every agent below it; Infinity when one of them
  * has no known day (not yet loaded, or outside the dated set), so such a row never counts as older.

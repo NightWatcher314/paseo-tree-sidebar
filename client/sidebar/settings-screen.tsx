@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, Text, View, type ViewStyle } from "react-native";
 import { useTranslation, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import * as PaseoUi from "@getpaseo/plugin/client/ui";
 import {
   Icon,
   Modal,
@@ -8,7 +9,6 @@ import {
   SettingsCard,
   SettingsRow,
   SettingsSection,
-  SettingsSelect,
   SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
 import {
@@ -18,14 +18,17 @@ import {
   countCustomizedSettings,
   effectiveOlderScope,
   type DensityPreset,
+  type FontScale,
   type HoverAction,
   type OlderSessionsScope,
   type RowLayout,
+  type SearchBarShape,
+  type SearchBarSurface,
   type SelectionStyle,
   type SidebarSortMode,
   type WorktreeBadgeMode,
 } from "../../shared/sidebar-settings";
-import { palette, type Palette } from "../look";
+import { palette, selectionColors, type Palette } from "../look";
 import { useOwnHost } from "../own-host";
 import { useRetitleAvailable } from "../retitle";
 import { HOVER_ICON } from "../tree/row";
@@ -33,7 +36,116 @@ import { extText } from "./ext-strings";
 import { LivePreview } from "./live-preview";
 import { useSidebarSettingsValues } from "./use-sidebar-prefs";
 
+const HostShortcut = (PaseoUi as { Shortcut?: typeof PaseoUi.Shortcut }).Shortcut;
+
 const STEPPER_DEBOUNCE_MS = 250;
+
+function SelectionSwatch({ style: kind, p }: { style: SelectionStyle; p: Palette }) {
+  const sel = selectionColors(p, kind);
+  return (
+    <View
+      style={{
+        width: 14,
+        height: 14,
+        borderRadius: 4,
+        overflow: "hidden",
+        backgroundColor: sel.backgroundColor,
+        borderWidth: 1,
+        borderColor: sel.borderColor !== "transparent" ? sel.borderColor : p.guide,
+      }}
+    >
+      {sel.barColor ? (
+        <View
+          style={{
+            position: "absolute",
+            left: 1.5,
+            top: 2,
+            bottom: 2,
+            width: 2.5,
+            borderRadius: 1.5,
+            backgroundColor: sel.barColor,
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function SegmentedControl<Value extends string>({
+  value,
+  options,
+  disabled,
+  onValueChange,
+  p,
+}: {
+  value: Value;
+  options: readonly { readonly value: Value; readonly label: string; readonly leading?: ReactNode }[];
+  disabled?: boolean;
+  onValueChange(next: Value): void;
+  p: Palette;
+}) {
+  return (
+    <View
+      accessibilityRole="radiogroup"
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        justifyContent: "flex-end",
+        gap: 2,
+        padding: 2,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: p.guide,
+        backgroundColor: p.hover,
+        opacity: disabled ? 0.5 : 1,
+      }}
+    >
+      {options.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <Pressable
+            key={opt.value}
+            accessibilityRole="radio"
+            accessibilityLabel={opt.label}
+            accessibilityState={{ checked: active, disabled: Boolean(disabled) }}
+            disabled={disabled}
+            onPress={() => {
+              if (!active) onValueChange(opt.value);
+            }}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 5,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: 6,
+              borderWidth: 1,
+              borderColor: active ? p.accentBorder : "transparent",
+              backgroundColor: active
+                ? p.accentTint
+                : !disabled && pressed
+                  ? p.pressed
+                  : "transparent",
+            })}
+          >
+            {opt.leading}
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: 12.5,
+                fontWeight: active ? "600" : "400",
+                color: active ? p.foreground : p.muted,
+              }}
+            >
+              {opt.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
 
 function Stepper({
   value,
@@ -367,54 +479,86 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
           <View style={{ flex: wide ? 1 : undefined, minWidth: 0, gap: 16 }}>
             <SettingsSection title={t("settingsSectionAppearance")}>
               <SettingsCard>
-                <SettingsSelect<DensityPreset>
-                  label={t("densityPreset")}
-                  hint={t("densityPresetHint")}
-                  value={settings.densityPreset}
-                  disabled={disabled}
-                  options={[
-                    { value: "compact", label: t("densityCompact") },
-                    { value: "standard", label: t("densityStandard") },
-                    { value: "relaxed", label: t("densityRelaxed") },
-                  ]}
-                  onValueChange={(value) => { void patch("densityPreset", value); }}
-                />
-                <SettingsSelect<RowLayout>
-                  label={t("rowLayout")}
-                  hint={t("rowLayoutHint")}
-                  value={settings.rowLayout}
-                  disabled={disabled}
-                  options={[
-                    { value: "quiet", label: t("rowLayoutQuiet") },
-                    { value: "single", label: t("rowLayoutSingle") },
-                    { value: "two-line", label: t("rowLayoutTwoLine") },
-                  ]}
-                  onValueChange={(value) => { void patch("rowLayout", value); }}
-                />
-                <SettingsSelect<WorktreeBadgeMode>
+                <SettingsRow label={t("densityPreset")} hint={t("densityPresetHint")}>
+                  <SegmentedControl<DensityPreset>
+                    value={settings.densityPreset}
+                    disabled={disabled}
+                    options={[
+                      { value: "compact", label: t("densityCompact") },
+                      { value: "standard", label: t("densityStandard") },
+                      { value: "relaxed", label: t("densityRelaxed") },
+                    ]}
+                    onValueChange={(value) => { void patch("densityPreset", value); }}
+                    p={p}
+                  />
+                </SettingsRow>
+                <SettingsRow label={t("fontScale")} hint={t("fontScaleHint")}>
+                  <SegmentedControl<FontScale>
+                    value={settings.fontScale}
+                    disabled={disabled}
+                    options={[
+                      { value: "small", label: t("fontScaleSmall") },
+                      { value: "standard", label: t("fontScaleStandard") },
+                      { value: "large", label: t("fontScaleLarge") },
+                    ]}
+                    onValueChange={(value) => { void patch("fontScale", value); }}
+                    p={p}
+                  />
+                </SettingsRow>
+                <SettingsRow label={t("rowLayout")} hint={t("rowLayoutHint")}>
+                  <SegmentedControl<RowLayout>
+                    value={settings.rowLayout}
+                    disabled={disabled}
+                    options={[
+                      { value: "quiet", label: t("rowLayoutQuiet") },
+                      { value: "single", label: t("rowLayoutSingle") },
+                      { value: "two-line", label: t("rowLayoutTwoLine") },
+                    ]}
+                    onValueChange={(value) => { void patch("rowLayout", value); }}
+                    p={p}
+                  />
+                </SettingsRow>
+                <SettingsRow
                   label={t("worktreeBadgeMode")}
                   hint={quietLayout ? t("worktreeBadgeModeQuietHint") : t("worktreeBadgeModeHint")}
-                  value={settings.worktreeBadgeMode}
-                  disabled={disabled || quietLayout}
-                  options={[
-                    { value: "full", label: t("worktreeFull") },
-                    { value: "icon", label: t("worktreeIcon") },
-                    { value: "hidden", label: t("worktreeHidden") },
-                  ]}
-                  onValueChange={(value) => { void patch("worktreeBadgeMode", value); }}
-                />
-                <SettingsSelect<SelectionStyle>
-                  label={t("selectionStyle")}
-                  hint={t("selectionStyleHint")}
-                  value={settings.selectionStyle}
-                  disabled={disabled}
-                  options={[
-                    { value: "accent-bar", label: t("selectionAccentBar") },
-                    { value: "accent-fill", label: t("selectionAccentFill") },
-                    { value: "neutral", label: t("selectionNeutral") },
-                  ]}
-                  onValueChange={(value) => { void patch("selectionStyle", value); }}
-                />
+                >
+                  <SegmentedControl<WorktreeBadgeMode>
+                    value={settings.worktreeBadgeMode}
+                    disabled={disabled || quietLayout}
+                    options={[
+                      { value: "full", label: t("worktreeFull") },
+                      { value: "icon", label: t("worktreeIcon") },
+                      { value: "hidden", label: t("worktreeHidden") },
+                    ]}
+                    onValueChange={(value) => { void patch("worktreeBadgeMode", value); }}
+                    p={p}
+                  />
+                </SettingsRow>
+                <SettingsRow label={t("selectionStyle")} hint={t("selectionStyleHint")}>
+                  <SegmentedControl<SelectionStyle>
+                    value={settings.selectionStyle}
+                    disabled={disabled}
+                    options={[
+                      {
+                        value: "accent-bar",
+                        label: t("selectionAccentBar"),
+                        leading: <SelectionSwatch style="accent-bar" p={p} />,
+                      },
+                      {
+                        value: "accent-fill",
+                        label: t("selectionAccentFill"),
+                        leading: <SelectionSwatch style="accent-fill" p={p} />,
+                      },
+                      {
+                        value: "neutral",
+                        label: t("selectionNeutral"),
+                        leading: <SelectionSwatch style="neutral" p={p} />,
+                      },
+                    ]}
+                    onValueChange={(value) => { void patch("selectionStyle", value); }}
+                    p={p}
+                  />
+                </SettingsRow>
                 <SettingsSwitch
                   label={t("boldActiveTitle")}
                   hint={t("boldActiveTitleHint")}
@@ -422,6 +566,49 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                   disabled={disabled}
                   onValueChange={(v) => { void patch("boldActiveTitle", v); }}
                 />
+              </SettingsCard>
+            </SettingsSection>
+
+            <SettingsSection
+              title={t("settingsSectionSearchBar")}
+              trailing={HostShortcut ? <HostShortcut action="focus-search" /> : undefined}
+            >
+              <SettingsCard>
+                <SettingsSwitch
+                  label={t("showSearchBar")}
+                  hint={t("showSearchBarHint")}
+                  value={settings.showSearchBar}
+                  disabled={disabled}
+                  onValueChange={(v) => { void patch("showSearchBar", v); }}
+                />
+                {settings.showSearchBar ? (
+                  <>
+                    <SettingsRow label={t("searchBarShape")} hint={t("searchBarShapeHint")}>
+                      <SegmentedControl<SearchBarShape>
+                        value={settings.searchBarShape}
+                        disabled={disabled}
+                        options={[
+                          { value: "rounded", label: t("searchBarShapeRounded") },
+                          { value: "pill", label: t("searchBarShapePill") },
+                        ]}
+                        onValueChange={(value) => { void patch("searchBarShape", value); }}
+                        p={p}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label={t("searchBarSurface")} hint={t("searchBarSurfaceHint")}>
+                      <SegmentedControl<SearchBarSurface>
+                        value={settings.searchBarSurface}
+                        disabled={disabled}
+                        options={[
+                          { value: "normal", label: t("searchBarSurfaceNormal") },
+                          { value: "glass", label: t("searchBarSurfaceGlass") },
+                        ]}
+                        onValueChange={(value) => { void patch("searchBarSurface", value); }}
+                        p={p}
+                      />
+                    </SettingsRow>
+                  </>
+                ) : null}
               </SettingsCard>
             </SettingsSection>
 
@@ -462,18 +649,32 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
 
             <SettingsSection title={t("settingsSectionFolding")}>
               <SettingsCard>
-                <SettingsSelect<SidebarSortMode>
-                  label={t("sortMode")}
-                  hint={t("sortModeHint")}
-                  value={settings.sortMode}
-                  disabled={disabled}
-                  options={[
-                    { value: "last_prompt", label: t("sortLastPrompt") },
-                    { value: "last_activity", label: t("sortLastActivity") },
-                    { value: "manual", label: t("sortManual") },
-                  ]}
-                  onValueChange={(value) => { void patch("sortMode", value); }}
-                />
+                <SettingsRow label={t("projectSortMode")} hint={t("projectSortModeHint")}>
+                  <SegmentedControl<SidebarSortMode>
+                    value={settings.projectSortMode}
+                    disabled={disabled}
+                    options={[
+                      { value: "manual", label: t("sortShortManual") },
+                      { value: "last_prompt", label: t("sortShortLastPrompt") },
+                      { value: "last_activity", label: t("sortShortLastActivity") },
+                    ]}
+                    onValueChange={(value) => { void patch("projectSortMode", value); }}
+                    p={p}
+                  />
+                </SettingsRow>
+                <SettingsRow label={t("sortMode")} hint={t("sortModeHint")}>
+                  <SegmentedControl<SidebarSortMode>
+                    value={settings.sortMode}
+                    disabled={disabled}
+                    options={[
+                      { value: "last_prompt", label: t("sortShortLastPrompt") },
+                      { value: "last_activity", label: t("sortShortLastActivity") },
+                      { value: "manual", label: t("sortShortManual") },
+                    ]}
+                    onValueChange={(value) => { void patch("sortMode", value); }}
+                    p={p}
+                  />
+                </SettingsRow>
                 <SettingsSwitch
                   label={t("defaultCollapseSubagents")}
                   hint={t("defaultCollapseSubagentsHint")}
@@ -502,18 +703,19 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                     p={p}
                   />
                 </SettingsRow>
-                <SettingsSelect<OlderSessionsScope>
-                  label={t("olderSessions")}
-                  hint={t("olderSessionsHint")}
-                  value={olderScope}
-                  disabled={disabled}
-                  options={[
-                    ...(settings.showGeneral ? [{ value: "general" as const, label: t("olderSessionsGeneral") }] : []),
-                    { value: "all", label: t("olderSessionsAll") },
-                    { value: "off", label: t("olderSessionsOff") },
-                  ]}
-                  onValueChange={(value) => { void patch("olderSessions", value); }}
-                />
+                <SettingsRow label={t("olderSessions")} hint={t("olderSessionsHint")}>
+                  <SegmentedControl<OlderSessionsScope>
+                    value={olderScope}
+                    disabled={disabled}
+                    options={[
+                      ...(settings.showGeneral ? [{ value: "general" as const, label: t("olderSessionsGeneral") }] : []),
+                      { value: "all", label: t("olderSessionsAll") },
+                      { value: "off", label: t("olderSessionsOff") },
+                    ]}
+                    onValueChange={(value) => { void patch("olderSessions", value); }}
+                    p={p}
+                  />
+                </SettingsRow>
                 {olderScope !== "off" ? (
                   <SettingsRow label={t("olderAfterDays")} hint={t("olderAfterDaysHint")}>
                     <PresetStepper
@@ -544,13 +746,16 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                 />
                 {settings.showRunningItems ? (
                   <SettingsRow label={t("maxRunningRows")} hint={t("maxRunningRowsHint")}>
-                    <Stepper
+                    <PresetStepper
                       value={settings.maxRunningRows}
                       {...SIDEBAR_LIMITS.maxRunningRows}
+                      presets={SIDEBAR_STEPPER_PRESETS.maxRunningRows}
+                      formatValue={String}
                       decreaseLabel={decLabel}
                       increaseLabel={incLabel}
                       disabled={disabled}
-                      onChange={(v) => { void patch("maxRunningRows", v, { debounceMs: STEPPER_DEBOUNCE_MS }); }}
+                      onStepChange={(v) => { void patch("maxRunningRows", v, { debounceMs: STEPPER_DEBOUNCE_MS }); }}
+                      onPresetSelect={(v) => { void patch("maxRunningRows", v); }}
                       p={p}
                     />
                   </SettingsRow>

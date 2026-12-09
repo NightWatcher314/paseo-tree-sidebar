@@ -33,16 +33,19 @@ import { palette, selectionColors, withAlpha } from "../client/look.ts";
 test("sidebar settings: spacing comes from the density preset, and geometry clamps depth", () => {
   const defaults = sidebarSettingsSchema.parse({});
   assert.equal(defaults.densityPreset, "compact");
+  assert.equal(defaults.fontScale, "standard");
   assert.equal(defaults.rowLayout, "quiet");
   assert.equal(patchSidebarSetting(defaults, "rowLayout", "single").rowLayout, "single");
   assert.equal(patchSidebarSetting(defaults, "rowLayout", "two-line").rowLayout, "two-line");
   assert.throws(() => sidebarSettingsSchema.parse({ rowLayout: "three-line" }));
   assert.equal(defaults.selectionStyle, "accent-bar");
+  assert.equal(defaults.showSearchBar, true);
   assert.equal(defaults.showHostHeaders, false);
-  // Legacy keys are ignored safely on parse.
-  const parsedLegacy = sidebarSettingsSchema.parse({ showSearchBar: true, showHostHeaders: true });
+  // Unknown legacy keys are ignored safely on parse.
+  const parsedLegacy = sidebarSettingsSchema.parse({ legacyRemovedKey: true, showSearchBar: false, showHostHeaders: true });
+  assert.equal(parsedLegacy.showSearchBar, false);
   assert.equal(parsedLegacy.showHostHeaders, true);
-  assert.equal("showSearchBar" in parsedLegacy, false);
+  assert.equal("legacyRemovedKey" in parsedLegacy, false);
   // Saved before 0.10.0: "custom" with its own spacing values reads as compact, the values dropped.
   const custom = sidebarSettingsSchema.parse({ densityPreset: "custom", indentStep: 18, rowMinHeight: 40 });
   assert.equal(custom.densityPreset, "compact");
@@ -61,6 +64,25 @@ test("sidebar settings: spacing comes from the density preset, and geometry clam
   // Depths beyond maxIndentDepth clamp to maxIndentDepth.
   assert.equal(g.slotX(6), g.slotX(4));
   assert.equal(g.connectorX(7), g.connectorX(4));
+
+  // Independent fontScale (small / standard / large) scales title, secondary text, line height, rowMinHeight, and elbowY together.
+  assert.equal(sidebarSettingsSchema.parse({ fontScale: "larger" }).fontScale, "large");
+
+  const gSmall = computeGeometry({ densityPreset: "compact", fontScale: "small" });
+  assert.equal(gSmall.titleFontSize, 11);
+  assert.equal(gSmall.subFontSize, 10);
+  assert.equal(gSmall.titleLine, 16);
+  assert.equal(gSmall.subLine, 14);
+  assert.equal(gSmall.rowMinHeight, 28);
+  assert.equal(gSmall.elbowY, gSmall.rowPaddingY + gSmall.titleLine / 2);
+
+  const gLarge = computeGeometry({ densityPreset: "standard", fontScale: "large" });
+  assert.equal(gLarge.titleFontSize, 17);
+  assert.equal(gLarge.subFontSize, 13);
+  assert.equal(gLarge.titleLine, 25);
+  assert.equal(gLarge.subLine, 18);
+  assert.equal(gLarge.rowMinHeight, 39);
+  assert.equal(gLarge.elbowY, gLarge.rowPaddingY + gLarge.titleLine / 2);
 });
 
 test("collapse state: project/node defaults, toggling, and file persistence", async () => {

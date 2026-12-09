@@ -12,6 +12,7 @@ A [Paseo](https://paseo.sh) sidebar for running many coding agents at once. Sub-
 - **Mark as read** clears a row, everything below it, or a whole project.
 - **Keep long lists tidy.** Each project and expanded parent caps visible sessions (5 by default) into a batch-expandable "N more" row while keeping active, running, waiting, failed and pinned rows visible. Quiet sessions and empty workspaces fold into an Inactive group per project, which archives as a whole.
 - **Worktree badges** show the branch and worktree folder of each session, one color per worktree.
+- **Search, filter, and sort in place.** Press `Mod+Shift+F` (or use the sidebar header) to search titles, branches, projects and providers, filter by status, provider or host, and sort projects or sessions by activity.
 - **Pins, drag to reorder, rename, archive, hide projects**, and a General project for chats outside any project.
 
 English, Simplified Chinese, and Korean. The full description is in [OVERVIEW.md](OVERVIEW.md) ([中文](OVERVIEW.zh-CN.md)).

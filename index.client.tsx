@@ -50,10 +50,42 @@ export default function contribute(client: PluginClientContext) {
   });
   // Paseo's own sidebar rows get the worktree badge too; a toggle in its Show menu.
   const removeWorktreeBadge = registerWorktreeBadge(client);
+  // Global action + default shortcut to jump straight into sidebar search (Paseo 0.20+; optional on older hosts).
+  const actionCleanups: Array<() => void> = [];
+  if (typeof client.addAction === "function") {
+    try {
+      const cleanup = client.addAction({
+        id: "focus-search",
+        title: sidebarText.message("focusSearchAction"),
+        icon: "Search",
+        context: "global",
+      });
+      actionCleanups.push(() => { void cleanup(); });
+      if (typeof client.addKeybinding === "function") {
+        const kbCleanup = client.addKeybinding({
+          id: "focus-search",
+          action: "focus-search",
+          combo: "Mod+Shift+F",
+        });
+        actionCleanups.push(() => { void kbCleanup(); });
+      }
+      if (typeof client.addCommandCenterItem === "function") {
+        const ccCleanup = client.addCommandCenterItem({
+          id: "focus-search",
+          action: "focus-search",
+          keywords: ["search", "filter", "sidebar", "find"],
+        });
+        actionCleanups.push(() => { void ccCleanup(); });
+      }
+    } catch {
+      // Optional on hosts that do not support plugin actions.
+    }
+  }
   return () => {
     void removeSidebar();
     void removeSettings();
     void removeBackgroundWorkPanel();
     removeWorktreeBadge();
+    for (const cleanup of actionCleanups) cleanup();
   };
 }

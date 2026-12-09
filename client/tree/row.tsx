@@ -9,7 +9,12 @@ import { type TreeNode } from "../../shared/tree";
 import { HOVER_ACTIONS, type HoverAction } from "../../shared/sidebar-settings";
 import { type NodeDescendantSummary } from "../../shared/sidebar-perf";
 import { selectionColors } from "../look";
-import { useKeyed } from "../keyed-store";
+import { type KeyedStore, useKeyed } from "../keyed-store";
+
+const NOOP_FLAG_STORE: KeyedStore<boolean> = {
+  get: () => undefined,
+  subscribe: () => () => {},
+};
 import { ContextMenuArea, type ContextMenuItem } from "../sidebar/context-menu";
 import { extText } from "../sidebar/ext-strings";
 import { type SelectionModifiers } from "../../shared/sidebar-selection";
@@ -33,7 +38,7 @@ export function ForeignProjectChip({ projectKey, ctx }: { projectKey: string; ct
   const reference = ctx.projectRefs.get(projectKey);
   if (!reference) return null;
   return (
-    <Text numberOfLines={1} style={{ fontSize: 11, color: ctx.p.muted, flexShrink: 1 }}>
+    <Text numberOfLines={1} style={{ fontSize: ctx.g.subFontSize ?? 11, color: ctx.p.muted, flexShrink: 1 }}>
       <ProjectName reference={reference} />
     </Text>
   );
@@ -220,6 +225,9 @@ export function Row({
   const dragSource = useDragSource(target, ctx);
   const flashEntry = useKeyed(ctx.flashing, target?.key ?? "");
   const flashing = target !== null && flashEntry === true;
+  const dimmed =
+    useKeyed(ctx.filterDimmed ?? NOOP_FLAG_STORE, ctx.filtering && !ctx.pinnedScope && target ? target.key : "") ===
+    true;
   const scrollToRow = ctx.scrollToRow;
   useEffect(() => {
     // After the project opened and the row laid out.
@@ -270,6 +278,7 @@ export function Row({
         gap: 7,
         borderWidth: showBorder ? 1 : 0,
         borderColor: selected || flashing ? p.accentBorder : active ? sel.borderColor : "transparent",
+        opacity: dimmed && !hovered && !active && !selected ? 0.58 : 1,
         backgroundColor: selected || flashing
           ? p.accentTint
           : active
@@ -366,7 +375,8 @@ export function RowCapsule({
   const bg = tone === "needs" ? p.warningTint : tone === "failed" ? p.dangerTint : p.hover;
   const muted = tone === "needs" ? p.warning : tone === "failed" ? p.danger : p.muted;
   const lead = needs > 0 ? { n: needs, color: p.warning } : busy > 0 ? { n: busy, color: p.running } : null;
-  const num = { fontSize: 11, lineHeight: 14, fontVariant: ["tabular-nums" as const] };
+  const subSize = ctx.g.subFontSize ?? 11;
+  const num = { fontSize: subSize, lineHeight: subSize + 3, fontVariant: ["tabular-nums" as const] };
   return (
     <Pressable
       accessibilityRole="button"
@@ -530,9 +540,9 @@ export function PinMark({ global, level, ctx }: { global: boolean; level: boolea
  * (project, branch) on the left in quiet text, what it holds (terminals, diff) on the right, under
  * the status mark. The right part is short and never cut; a long branch gives way.
  */
-export function SubLine({ left, right }: { left: ReactNode; right: ReactNode }) {
+export function SubLine({ left, right, height = SUB_LINE }: { left: ReactNode; right: ReactNode; height?: number }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0, height: SUB_LINE }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0, height }}>
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, overflow: "hidden" }}>{left}</View>
       <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>{right}</View>
     </View>

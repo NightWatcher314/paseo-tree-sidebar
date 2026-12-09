@@ -1,25 +1,37 @@
 import { useCallback, useMemo } from "react";
-import { useAgents, useWorkspaces } from "@getpaseo/plugin/client";
-import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import { useAgents, useProjects, useWorkspaces } from "@getpaseo/plugin/client";
+import type { PluginAgentSnapshot, PluginProjectSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import type { SidebarSortMode } from "../../shared/sidebar-settings";
-import { parseTimestampMs, type NodeMeta } from "../../shared/sidebar-logic";
+import {
+  parseTimestampMs,
+  type NodeMeta,
+  type SearchProjectMeta,
+  type SearchRowMeta,
+} from "../../shared/sidebar-logic";
 import { quantizeActivityMs } from "../../shared/sidebar-perf";
+import { workspaceCustomTitle } from "../workspace-naming";
 
 const SEP = "\u001f";
 const NEVER = () => false;
+const ALWAYS = () => true;
 const EMPTY_NODE_META: ReadonlyMap<string, NodeMeta> = new Map();
+const EMPTY_PROJECT_META: ReadonlyMap<string, SearchProjectMeta> = new Map();
+const EMPTY_ROW_META: ReadonlyMap<string, SearchRowMeta> = new Map();
+const EMPTY_PROVIDERS: readonly string[] = [];
 
 export function useSidebarIndex({
   inTree,
   visibleAgent,
   sortMode,
+  projectSortMode = "manual",
 }: {
   inTree: (w: PluginWorkspaceSnapshot) => boolean;
   visibleAgent: (a: PluginAgentSnapshot) => boolean;
   sortMode: SidebarSortMode;
+  projectSortMode?: SidebarSortMode;
 }): ReadonlyMap<string, NodeMeta> {
-  const needTimestamps = sortMode !== "manual";
-  const needActivity = sortMode === "last_activity";
+  const needTimestamps = sortMode !== "manual" || projectSortMode !== "manual";
+  const needActivity = sortMode === "last_activity" || projectSortMode === "last_activity";
 
   const workspaceWhere = useCallback(
     (w: PluginWorkspaceSnapshot) => (needTimestamps ? inTree(w) : false),
@@ -99,4 +111,127 @@ export function useSidebarIndex({
 
     return nodeMeta;
   }, [needTimestamps, needActivity, workspaceGroups, agentGroups]);
+}
+
+export interface SidebarSearchIndex {
+  readonly projectMeta: ReadonlyMap<string, SearchProjectMeta>;
+  readonly rowMeta: ReadonlyMap<string, SearchRowMeta>;
+  readonly availableProviders: readonly string[];
+}
+
+/**
+ * Lazy search & filter metadata index.
+ * When both `active` and `needProviders` are false (the steady state), every collection hook uses
+ * `where: NEVER`, adding zero subscription or re-render cost to the sidebar.
+ */
+export function useSidebarSearchIndex({
+  active,
+  needProviders,
+  inTree,
+  visibleAgent,
+  rowAgentByWorkspace,
+  rowBranches,
+  isChatProject,
+  chatTitle,
+}: {
+  active: boolean;
+  needProviders: boolean;
+  inTree: (w: PluginWorkspaceSnapshot) => boolean;
+  visibleAgent: (a: PluginAgentSnapshot) => boolean;
+  rowAgentByWorkspace: ReadonlyMap<string, string>;
+  rowBranches: ReadonlyMap<string, { readonly label: string }>;
+  isChatProject: (projectKey: string) => boolean;
+  chatTitle: string;
+}): SidebarSearchIndex {
+  const subscribeAgents = active || needProviders;
+
+  const projectGroups = useProjects({
+    where: active ? ALWAYS : NEVER,
+    groupBy: (pr: PluginProjectSnapshot) => [pr.displayName, pr.rootPath].join(SEP),
+  });
+
+  const workspaceGroups = useWorkspaces({
+    where: active ? inTree : NEVER,
+    groupBy: (w) => [workspaceCustomTitle(w) ?? "", w.name, w.branch ?? ""].join(SEP),
+  });
+
+  const agentGroups = useAgents({
+    where: subscribeAgents ? visibleAgent : NEVER,
+    groupBy: active ? (a) => [a.title ?? "", a.provider].join(SEP) : (a) => a.provider,
+  });
+
+  return useMemo((): SidebarSearchIndex => {
+    if (!active && !needProviders) {
+      return {
+        projectMeta: EMPTY_PROJECT_META,
+        rowMeta: EMPTY_ROW_META,
+        availableProviders: EMPTY_PROVIDERS,
+      };
+    }
+
+    const providersSet = new Set<string>();
+    const agentInfo = new Map<string, { title: string; provider: string }>();
+
+    for (const group of agentGroups) {
+      if (active) {
+        const [title = "", provider = ""] = String(group.key).split(SEP);
+        if (provider) providersSet.add(provider);
+        for (const ref of group.items) {
+          agentInfo.set(ref.key, { title, provider });
+        }
+      } else {
+        const provider = String(group.key);
+        if (provider) providersSet.add(provider);
+      }
+    }
+
+    const availableProviders =
+      providersSet.size === 0 ? EMPTY_PROVIDERS : [...providersSet].sort((a, b) => a.localeCompare(b));
+
+    if (!active) {
+      return {
+        projectMeta: EMPTY_PROJECT_META,
+        rowMeta: EMPTY_ROW_META,
+        availableProviders,
+      };
+    }
+
+    const projectMeta = new Map<string, SearchProjectMeta>();
+    for (const group of projectGroups) {
+      const [displayName = "", rootPath = ""] = String(group.key).split(SEP);
+      for (const ref of group.items) {
+        projectMeta.set(ref.key, {
+          name: isChatProject(ref.key) ? chatTitle : displayName,
+          rootPath,
+          hostId: ref.hostId,
+        });
+      }
+    }
+
+    const rowMeta = new Map<string, SearchRowMeta>();
+    for (const [key, info] of agentInfo) {
+      rowMeta.set(key, {
+        title: info.title || info.provider,
+        branch: rowBranches.get(key)?.label ?? null,
+        provider: info.provider || null,
+      });
+    }
+
+    for (const group of workspaceGroups) {
+      const [customTitle = "", name = "", branch = ""] = String(group.key).split(SEP);
+      for (const ref of group.items) {
+        const rootAgentKey = rowAgentByWorkspace.get(ref.key);
+        const rootAgent = rootAgentKey ? agentInfo.get(rootAgentKey) : undefined;
+        const title = customTitle || rootAgent?.title || name || rootAgent?.provider || "";
+        const liveBranch = rowBranches.get(ref.key)?.label ?? (branch || null);
+        rowMeta.set(ref.key, {
+          title,
+          branch: liveBranch,
+          provider: rootAgent?.provider ?? null,
+        });
+      }
+    }
+
+    return { projectMeta, rowMeta, availableProviders };
+  }, [active, needProviders, projectGroups, workspaceGroups, agentGroups, rowAgentByWorkspace, rowBranches, isChatProject, chatTitle]);
 }

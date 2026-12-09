@@ -129,6 +129,21 @@ export function toggleProjectCollapsed(
   return normalizeCollapseState({ ...state, collapsedProjects });
 }
 
+/** Collapses or expands every given project stable key in a single state update. */
+export function setProjectsCollapsed(
+  state: SidebarCollapseState,
+  projectStableKeys: readonly string[],
+  collapsed: boolean,
+): SidebarCollapseState {
+  if (projectStableKeys.length === 0) return state;
+  const target = new Set(projectStableKeys);
+  const kept = state.collapsedProjects.filter((k) => !target.has(k));
+  return normalizeCollapseState({
+    ...state,
+    collapsedProjects: collapsed ? [...kept, ...projectStableKeys] : kept,
+  });
+}
+
 export function setNodeOpenState(
   state: SidebarCollapseState,
   nodeKey: string,

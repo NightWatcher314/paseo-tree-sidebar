@@ -2,10 +2,13 @@ import { z } from "zod";
 import { defineSettings } from "@getpaseo/plugin";
 
 export type DensityPreset = "compact" | "standard" | "relaxed";
+export type FontScale = "small" | "standard" | "large";
 /** "two-line": a row's branch, diff and project details move under its title. */
 export type RowLayout = "quiet" | "single" | "two-line";
 export type WorktreeBadgeMode = "full" | "icon" | "hidden";
 export type SelectionStyle = "accent-bar" | "accent-fill" | "neutral";
+export type SearchBarShape = "pill" | "rounded";
+export type SearchBarSurface = "normal" | "glass";
 export type SidebarSortMode = "last_prompt" | "last_activity" | "manual";
 /** Where quiet top-level sessions fold into an "Older" group: General only, every project, or nowhere. */
 export type OlderSessionsScope = "general" | "all" | "off";
@@ -60,6 +63,12 @@ export const DENSITY_PRESETS: Record<DensityPreset, DensityValues> = {
   },
 };
 
+export const FONT_SCALE_FACTORS: Record<FontScale, number> = {
+  small: 0.85,
+  standard: 1,
+  large: 1.2,
+};
+
 export const SIDEBAR_LIMITS = {
   maxRunningRows: { min: 1, max: 10, step: 1 },
   maxVisibleSessions: { min: 0, max: 20, step: 1 },
@@ -67,6 +76,7 @@ export const SIDEBAR_LIMITS = {
 } as const;
 
 export const SIDEBAR_STEPPER_PRESETS = {
+  maxRunningRows: [2, 4, 6, 8],
   maxVisibleSessions: [0, 3, 5, 8, 10],
   olderAfterDays: [3, 7, 14, 30],
 } as const;
@@ -81,12 +91,19 @@ export const sidebarSettingsSchema = z.object({
   densityPreset: z
     .preprocess((value) => (value === "custom" ? "compact" : value), z.enum(["compact", "standard", "relaxed"]))
     .default("compact"),
+  fontScale: z
+    .preprocess((value) => (value === "larger" ? "large" : value), z.enum(["small", "standard", "large"]))
+    .default("standard"),
   rowLayout: z.enum(["quiet", "single", "two-line"]).default("quiet"),
   worktreeBadgeMode: z.enum(["full", "icon", "hidden"]).default("full"),
   selectionStyle: z.enum(["accent-bar", "accent-fill", "neutral"]).default("accent-bar"),
+  showSearchBar: z.boolean().default(true),
+  searchBarShape: z.enum(["pill", "rounded"]).default("rounded"),
+  searchBarSurface: z.enum(["normal", "glass"]).default("normal"),
   boldActiveTitle: z.boolean().default(true),
   keepActiveVisibleWhenCollapsed: z.boolean().default(true),
   defaultCollapseSubagents: z.boolean().default(true),
+  projectSortMode: z.enum(["manual", "last_prompt", "last_activity"]).default("manual"),
   sortMode: z.enum(["last_prompt", "last_activity", "manual"]).default("last_prompt"),
   showHostHeaders: z.boolean().default(false),
   showPinnedSection: z.boolean().default(true),
@@ -161,6 +178,8 @@ export function countCustomizedSettings(settings: SidebarSettings): number {
 export interface SidebarGeometry {
   readonly titleLine: number;
   readonly titleFontSize: number;
+  readonly subFontSize: number;
+  readonly subLine: number;
   readonly rowMinHeight: number;
   readonly rowPaddingY: number;
   readonly rowGap: number;
@@ -176,9 +195,22 @@ export interface SidebarGeometry {
   slotX(depth: number): number;
 }
 
-export function computeGeometry(settings: Pick<SidebarSettings, "densityPreset">): SidebarGeometry {
+export function computeGeometry(
+  settings: Pick<SidebarSettings, "densityPreset"> & { readonly fontScale?: FontScale },
+): SidebarGeometry {
   const density = DENSITY_PRESETS[settings.densityPreset] ?? DENSITY_PRESETS.compact;
-  const titleLine = Math.max(18, density.titleFontSize + 6);
+  const scale = FONT_SCALE_FACTORS[settings.fontScale ?? "standard"] ?? 1;
+  const titleFontSize = scale === 1 ? density.titleFontSize : Math.max(11, Math.round(density.titleFontSize * scale));
+  const subFontSize = scale === 1 ? 11 : Math.max(10, Math.round(11 * scale));
+  const titleLine =
+    scale === 1
+      ? Math.max(18, titleFontSize + 6)
+      : Math.max(16, Math.round(titleFontSize * 1.45));
+  const subLine = scale === 1 ? 16 : Math.max(14, subFontSize + (scale < 1 ? 4 : 5));
+  const rowMinHeight =
+    scale < 1
+      ? Math.max(28, titleLine + density.rowPaddingY * 2)
+      : Math.max(density.rowMinHeight, titleLine + density.rowPaddingY * 2);
   const lineGap = density.rowPaddingY <= 5 ? 2 : 4;
   const x0 = 16;
   const elbowY = density.rowPaddingY + titleLine / 2;
@@ -195,8 +227,10 @@ export function computeGeometry(settings: Pick<SidebarSettings, "densityPreset">
 
   return {
     titleLine,
-    titleFontSize: density.titleFontSize,
-    rowMinHeight: density.rowMinHeight,
+    titleFontSize,
+    subFontSize,
+    subLine,
+    rowMinHeight,
     rowPaddingY: density.rowPaddingY,
     rowGap: density.rowGap,
     lineGap,

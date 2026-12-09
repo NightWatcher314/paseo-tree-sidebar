@@ -210,7 +210,12 @@ export interface Ctx {
     details?: ReactNode,
     showDetailsOnWeb?: boolean,
   ): void;
+  canDragProjects?: boolean;
   canDragSessions: boolean;
+  /** True while the sidebar search/filter bar is narrowing the visible tree. */
+  filtering?: boolean;
+  /** True for ancestor-only rows kept visible as path context while filtering (dimmed slightly). */
+  filterDimmed?: KeyedStore<boolean>;
   /** True while project headers show up/down buttons instead of their rows. */
   reordering: boolean;
   startReorder(): void;

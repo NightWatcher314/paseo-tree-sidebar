@@ -53,7 +53,7 @@ export const HostHeader = memo(function HostHeader({ hostId, first, ctx }: { hos
       }}
     >
       <Icon name="Server" size={12} color={p.muted} />
-      <Text numberOfLines={1} selectable={false} style={{ flex: 1, color: p.muted, fontSize: 11, fontWeight: "600", letterSpacing: 0.4 }}>
+      <Text numberOfLines={1} selectable={false} style={{ flex: 1, color: p.muted, fontSize: g.subFontSize ?? 11, fontWeight: "600", letterSpacing: 0.4 }}>
         {label}
       </Text>
     </View>
@@ -629,27 +629,31 @@ export const ProjectRow = memo(function ProjectRow({
         copyText(project.rootPath).then(() => toast.show(te("copiedPath"))).catch(() => toast.error(te("copyFailed")));
       },
     },
-    {
-      id: "move-up",
-      label: t("moveUp"),
-      icon: "ArrowUp",
-      separatorBefore: true,
-      disabled: index === 0,
-      onPress: () => ctx.moveProject(reference.key, -1),
-    },
-    {
-      id: "move-down",
-      label: t("moveDown"),
-      icon: "ArrowDown",
-      disabled: index >= last,
-      onPress: () => ctx.moveProject(reference.key, 1),
-    },
-    {
-      id: "reorder",
-      label: t("reorder"),
-      icon: "ArrowUpDown",
-      onPress: ctx.startReorder,
-    },
+    ...(ctx.canDragProjects !== false
+      ? [
+          {
+            id: "move-up",
+            label: t("moveUp"),
+            icon: "ArrowUp",
+            separatorBefore: true,
+            disabled: index === 0,
+            onPress: () => ctx.moveProject(reference.key, -1),
+          },
+          {
+            id: "move-down",
+            label: t("moveDown"),
+            icon: "ArrowDown",
+            disabled: index >= last,
+            onPress: () => ctx.moveProject(reference.key, 1),
+          },
+          {
+            id: "reorder",
+            label: t("reorder"),
+            icon: "ArrowUpDown",
+            onPress: ctx.startReorder,
+          },
+        ]
+      : []),
     {
       id: "hide",
       label: t("hide"),

@@ -415,7 +415,7 @@ function PinnedRowBody({
               </Text>
             </View>
             {ws.projectName && layout === "single" ? (
-              <Text numberOfLines={1} style={{ maxWidth: 84, color: p.muted, fontSize: 11, opacity: 0.78 }}>
+              <Text numberOfLines={1} style={{ maxWidth: 84, color: p.muted, fontSize: g.subFontSize ?? 11, opacity: 0.78 }}>
                 {ws.projectName}
               </Text>
             ) : null}
@@ -423,7 +423,7 @@ function PinnedRowBody({
             <StatusMark bucket={bucket} p={p} />
           </View>
           {ws.projectName && layout === "two-line" ? (
-            <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11, lineHeight: SUB_LINE, opacity: 0.78 }}>
+            <Text numberOfLines={1} style={{ color: p.muted, fontSize: g.subFontSize ?? 11, lineHeight: g.subLine ?? SUB_LINE, opacity: 0.78 }}>
               {ws.projectName}
             </Text>
           ) : null}

@@ -75,7 +75,9 @@ describe("contributed ids follow the app's rule (R-1)", () => {
     assert.deepEqual(idsOf("addSidebarHeaderItem"), []);
     assert.deepEqual(idsOf("addSlashCommand"), []);
     assert.deepEqual(idsOf("addWorkspaceRowBadgeItem"), ["worktree"]);
-    assert.deepEqual(idsOf("addCommandCenterItem"), []);
+    assert.deepEqual(idsOf("addAction"), ["focus-search"]);
+    assert.deepEqual(idsOf("addKeybinding"), ["focus-search"]);
+    assert.deepEqual(idsOf("addCommandCenterItem"), ["focus-search"]);
   });
 
   test("ids are unique within each kind of contribution", () => {
@@ -98,7 +100,18 @@ describe("contributed ids follow the app's rule (R-1)", () => {
   test("no contribution method outside the ones audited here slips in unchecked", () => {
     const { client, contributions } = fakeClient();
     loadEntry()(client);
-    const audited = new Set(["addSidebarView", "addSettingsScreen", "addAgentPanel", "addScreen", "addSidebarHeaderItem", "addSlashCommand", "addWorkspaceRowBadgeItem", "addCommandCenterItem"]);
+    const audited = new Set([
+      "addSidebarView",
+      "addSettingsScreen",
+      "addAgentPanel",
+      "addScreen",
+      "addSidebarHeaderItem",
+      "addSlashCommand",
+      "addWorkspaceRowBadgeItem",
+      "addCommandCenterItem",
+      "addAction",
+      "addKeybinding",
+    ]);
     for (const { method } of contributions) assert.ok(audited.has(method), `${method} is new: check its id rule`);
   });
 
@@ -124,11 +137,23 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     let cleanup: () => void = () => undefined;
     assert.doesNotThrow(() => { cleanup = loadEntry(warnings)(client); });
     const kinds = new Set(contributions.map((c) => c.method));
-    for (const kept of ["addSidebarView", "addSettingsScreen", "addAgentPanel"]) assert.ok(kinds.has(kept), kept);
+    for (const kept of ["addSidebarView", "addSettingsScreen", "addAgentPanel", "addAction", "addKeybinding", "addCommandCenterItem"]) {
+      assert.ok(kinds.has(kept), kept);
+    }
     assert.equal(kinds.has("addWorkspaceRowBadgeItem"), false);
-    assert.equal(contributions.length, 3, "the sidebar view, settings screen and background-work panel are all there");
+    assert.equal(contributions.length, 6, "all other registrations remain intact when worktree badge is refused");
     assert.ok(warnings.some((w) => String(w[0]).includes("worktree badge")), "logged, not thrown");
     assert.doesNotThrow(() => cleanup());
+  });
+
+  test("when the host refuses addAction (older host), core registrations still succeed", () => {
+    const { client, contributions } = fakeClient({ refuse: (method) => method === "addAction" });
+    assert.doesNotThrow(() => loadEntry()(client));
+    const kinds = new Set(contributions.map((c) => c.method));
+    for (const kept of ["addSidebarView", "addSettingsScreen", "addAgentPanel", "addWorkspaceRowBadgeItem"]) {
+      assert.ok(kinds.has(kept), kept);
+    }
+    assert.equal(kinds.has("addAction"), false);
   });
 
   test("an invalid badge id alone would be refused by the host, and is swallowed the same way", () => {

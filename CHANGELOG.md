@@ -7,6 +7,46 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-09
+
+### Added
+
+- Inline sidebar search, filter, and sort bar at the top of the tree:
+  - Keyword search across session titles, workspace names, project names/paths, git branches, and
+    provider identifiers, keeping ancestor chains visible while dimming non-matching ancestor rows
+    (`filterDimmed`) and temporarily expanding matching folded branches without mutating saved
+    collapse state.
+  - Multi-select status filters (running, waiting for input, unread, failed), provider filters, and
+    multi-host filters, with a compact active filter strip, match count, and one-click clear.
+  - Project sorting (`projectSortMode`: `manual`, `last_prompt`, `last_activity`) alongside session
+    sorting, plus quick "Collapse all / Expand all projects" and "Reorder projects" actions in the
+    sort popover (native sheet on mobile).
+  - Global `focus-search` Paseo Action (`Mod+Shift+F`, also available in the Command Center) that
+    focuses the search input.
+- Dedicated **Search Bar** settings section: show/hide toggle (`showSearchBar`), rounded vs. pill
+  shape (`searchBarShape`), standard vs. Liquid Glass surface (`searchBarSurface`), and a live
+  shortcut badge, all reflected in `LivePreview`.
+- Independent **Text Size** (`fontScale`: Small `0.85x`, Standard `1.0x`, Large `1.2x`) setting
+  scaling titles, metadata, row heights, and preview proportionally across the tree.
+
+### Improved
+
+- Modernized the plugin settings screen by replacing dropdowns with `SegmentedControl` (including
+  theme swatch previews for `selectionStyle`), adding `[2, 4, 6, 8]` quick presets for
+  `maxRunningRows`, and tightening hint copy across English, Simplified Chinese, and Korean.
+- Kept search index subscriptions strictly lazy (`where: NEVER` when idle and unfocused), warmed up
+  the index on focus, batched filtered rendering (`FILTER_BATCH_CAP = 25`), and wrapped filter
+  commits in React transitions so normal scrolling incurs zero extra overhead.
+- Unified search-bar appearance across idle, focused, and active states in both light and dark
+  modes, keeping the bar visually integrated with Paseo's sidebar rail.
+
+### Fixed
+
+- Decoupled search input state from parent `startTransition` filter commits (`clearToken` +
+  functional `onCommitQuery`) to eliminate dropped or rolled-back characters during rapid typing.
+- Added a 240 ms trailing idle debounce, Web IME composition guards (`onCompositionStart` /
+  `onCompositionEnd`), immediate `Enter` submit, and `Esc` clear-and-blur handling.
+
 ## [0.16.0] - 2026-12-09
 
 ### Added

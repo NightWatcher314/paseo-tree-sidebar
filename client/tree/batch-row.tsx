@@ -53,17 +53,17 @@ export function SessionBatchRow({
             {label}
           </Text>
           {hasHidden && hiddenStatus.waitingCount > 0 ? (
-            <Text style={{ fontSize: 11, color: p.warning, fontVariant: ["tabular-nums"] }}>
+            <Text style={{ fontSize: g.subFontSize ?? 11, color: p.warning, fontVariant: ["tabular-nums"] }}>
               {t("sessionsHiddenWaiting", { n: hiddenStatus.waitingCount })}
             </Text>
           ) : null}
           {hasHidden && hiddenStatus.failedCount > 0 ? (
-            <Text style={{ fontSize: 11, color: p.danger, fontVariant: ["tabular-nums"] }}>
+            <Text style={{ fontSize: g.subFontSize ?? 11, color: p.danger, fontVariant: ["tabular-nums"] }}>
               {t("sessionsHiddenFailed", { n: hiddenStatus.failedCount })}
             </Text>
           ) : null}
           {hasHidden && hiddenStatus.unreadCount > 0 ? (
-            <Text style={{ fontSize: 11, color: p.accent, fontVariant: ["tabular-nums"] }}>
+            <Text style={{ fontSize: g.subFontSize ?? 11, color: p.accent, fontVariant: ["tabular-nums"] }}>
               {t("sessionsHiddenUnread", { n: hiddenStatus.unreadCount })}
             </Text>
           ) : null}
@@ -83,7 +83,7 @@ export function SessionBatchRow({
                 backgroundColor: pressed ? p.pressed : p.hover,
               })}
             >
-              <Text style={{ fontSize: 11, color: p.muted }}>{t("sessionsShowLess")}</Text>
+              <Text style={{ fontSize: g.subFontSize ?? 11, color: p.muted }}>{t("sessionsShowLess")}</Text>
             </Pressable>
           ) : null}
         </>

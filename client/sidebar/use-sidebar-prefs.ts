@@ -15,6 +15,7 @@ import {
   isNodeExplicitlyOpen,
   isProjectExplicitlyOpen,
   setNodeOpenState,
+  setProjectsCollapsed as setProjectsCollapsedIn,
   setSidebarState,
   toggleNodeOpenState,
   toggleProjectCollapsed,
@@ -230,6 +231,7 @@ export interface SidebarCollapseController {
   isProjectOpen(projectStableKey: string): boolean;
   isNodeOpen(nodeKey: string, hasChildren: boolean): boolean;
   toggleProject(projectStableKey: string): void;
+  setProjectsCollapsed(projectStableKeys: readonly string[], collapsed: boolean): void;
   toggleNode(nodeKey: string, hasChildren: boolean): void;
   setNodeOpen(nodeKey: string, open: boolean): void;
   isGroupOpen(key: string): boolean;
@@ -287,6 +289,14 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
     [commit],
   );
 
+  const setProjectsCollapsed = useCallback(
+    (projectStableKeys: readonly string[], collapsed: boolean) => {
+      markToggle();
+      commit((prev) => setProjectsCollapsedIn(prev, projectStableKeys, collapsed));
+    },
+    [commit],
+  );
+
   const toggleNode = useCallback(
     (nodeKey: string, hasChildren: boolean) => {
       markToggle();
@@ -315,7 +325,7 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
   );
 
   return useMemo(
-    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, toggleLevelPin, setTopPinned }),
-    [current, isProjectOpen, isNodeOpen, toggleProject, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, toggleLevelPin, setTopPinned],
+    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, toggleLevelPin, setTopPinned }),
+    [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, toggleLevelPin, setTopPinned],
   );
 }

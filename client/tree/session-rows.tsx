@@ -65,7 +65,7 @@ export function TerminalChips({ workspaceKey, height, ctx }: { workspaceKey: str
         style={{ flexDirection: "row", alignItems: "center", gap: 2, height: height ?? ctx.g.titleLine }}
       >
         <Icon name={icon} size={11} color={ctx.p.muted} />
-        <Text style={{ fontSize: 11, color: ctx.p.muted, fontVariant: ["tabular-nums"] }}>{refs.length}</Text>
+        <Text style={{ fontSize: ctx.g.subFontSize ?? 11, color: ctx.p.muted, fontVariant: ["tabular-nums"] }}>{refs.length}</Text>
       </Pressable>
     ) : null;
   return (
@@ -468,7 +468,7 @@ function WorkspaceRowBody({
             <View style={{ flexShrink: 0 }}>
               <Icon name="GitBranch" size={12} color={p.muted} />
             </View>
-            <Text numberOfLines={1} style={{ flexShrink: 1, color: p.muted, fontSize: 11 }}>
+            <Text numberOfLines={1} style={{ flexShrink: 1, color: p.muted, fontSize: g.subFontSize ?? 11 }}>
               {branch}
             </Text>
           </View>
@@ -495,15 +495,17 @@ function WorkspaceRowBody({
           // line, only when the row has something for it.
           const project = pinnedProject(node, depth, ctx);
           const branchText = worktree && badge && showFullBadge ? <WorktreeBranchText info={worktree} spec={badge} p={p} /> : null;
+          const subHeight = g.subLine ?? SUB_LINE;
           const sub =
             layout === "two-line" && (project || branchText || branchLine || hasDiff || hasTerminals) ? (
               <SubLine
+                height={subHeight}
                 left={<>{project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null}{branchText}{branchLine}</>}
                 right={
                   <>
-                    <TerminalChips workspaceKey={node.key} height={SUB_LINE} ctx={ctx} />
+                    <TerminalChips workspaceKey={node.key} height={subHeight} ctx={ctx} />
                     {ws.additions !== null && ws.deletions !== null ? (
-                      <DiffCount additions={ws.additions} deletions={ws.deletions} short lineHeight={SUB_LINE} ctx={ctx} />
+                      <DiffCount additions={ws.additions} deletions={ws.deletions} short lineHeight={subHeight} ctx={ctx} />
                     ) : null}
                   </>
                 }
@@ -925,14 +927,16 @@ function AgentRowBody({
         } else {
           const project = pinnedProject(node, depth, ctx);
           const branchText = worktree && badge && showFullBadge ? <WorktreeBranchText info={worktree} spec={badge} p={p} /> : null;
+          const subHeight = g.subLine ?? SUB_LINE;
           const sub =
             layout === "two-line" && (project || branchText || foreign || ownDiff || hasTerminals) ? (
               <SubLine
+                height={subHeight}
                 left={<>{project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null}{foreign}{branchText}</>}
                 right={
                   <>
-                    {ownWorkspace ? <TerminalChips workspaceKey={ownWorkspace} height={SUB_LINE} ctx={ctx} /> : null}
-                    {ownDiff ? <DiffCount additions={ownDiff.additions} deletions={ownDiff.deletions} short lineHeight={SUB_LINE} ctx={ctx} /> : null}
+                    {ownWorkspace ? <TerminalChips workspaceKey={ownWorkspace} height={subHeight} ctx={ctx} /> : null}
+                    {ownDiff ? <DiffCount additions={ownDiff.additions} deletions={ownDiff.deletions} short lineHeight={subHeight} ctx={ctx} /> : null}
                   </>
                 }
               />
@@ -989,7 +993,7 @@ export function BranchesBelow({ branches, open, ctx }: { branches: readonly Bran
       <View style={{ flexShrink: 0 }}>
         <Icon name="CornerDownRight" size={12} color={p.muted} />
       </View>
-      <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: 12, color: p.muted }}>
+      <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: (ctx.g.subFontSize ?? 11) + 1, color: p.muted }}>
         {shown.map((b, i) => {
           const color = b.worktreePath ? worktreeColor(p, b.worktreePath) : p.muted;
           return (
@@ -1022,7 +1026,7 @@ export function DiffCount({
 }) {
   const n = short ? shortCount : String;
   return (
-    <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: 11, lineHeight: lineHeight ?? ctx.g.titleLine, fontVariant: ["tabular-nums"] }}>
+    <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: ctx.g.subFontSize ?? 11, lineHeight: lineHeight ?? ctx.g.titleLine, fontVariant: ["tabular-nums"] }}>
       <Text style={{ color: ctx.p.success }}>+{n(additions)}</Text>
       <Text style={{ color: ctx.p.danger }}> -{n(deletions)}</Text>
     </Text>

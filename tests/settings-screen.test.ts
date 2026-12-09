@@ -279,10 +279,17 @@ describe("SidebarSettingsScreen", () => {
           SettingsCard: "SettingsCard",
           SettingsRow: "SettingsRow",
           SettingsSection: "SettingsSection",
-          SettingsSelect: "SettingsSelect",
           SettingsSwitch: "SettingsSwitch",
+          Shortcut: "Shortcut",
         },
-        "../look": { palette: () => paletteStub },
+        "../look": {
+          palette: () => paletteStub,
+          selectionColors: (_p: Any, style: string) => ({
+            barColor: style === "accent-bar" ? "#09f" : null,
+            borderColor: style === "accent-fill" ? "#046" : "transparent",
+            backgroundColor: style === "neutral" ? "#222" : "#012",
+          }),
+        },
         "../own-host": { useOwnHost: () => "host-1" },
         "../retitle": { useRetitleAvailable: () => () => opts.retitleReady ?? false },
         "../tree/row": {
@@ -333,6 +340,7 @@ describe("SidebarSettingsScreen", () => {
     const sections = findAll(mounted.tree(), (el) => el.type === "SettingsSection").map((el) => el.props.title);
     assert.deepEqual(sections, [
       "settingsSectionAppearance",
+      "settingsSectionSearchBar",
       "settingsSectionSections",
       "settingsSectionFolding",
       "settingsSectionRunning",
@@ -340,12 +348,17 @@ describe("SidebarSettingsScreen", () => {
       "settingsSectionReset",
     ]);
 
-    // Default quiet layout disables worktreeBadgeMode with explanatory hint.
-    const wtQuiet = findAll(mounted.tree(), (el) => el.type === "SettingsSelect" && el.props.label === "worktreeBadgeMode")[0];
-    assert.equal(wtQuiet.props.disabled, true);
-    assert.equal(wtQuiet.props.hint, "worktreeBadgeModeQuietHint");
+    // Default quiet layout disables worktreeBadgeMode segmented control with explanatory hint.
+    const wtQuietRow = findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "worktreeBadgeMode")[0];
+    assert.equal(wtQuietRow.props.hint, "worktreeBadgeModeQuietHint");
+    const wtQuietExpanded = expand(wtQuietRow);
+    const wtQuietRadios = findAll(wtQuietExpanded, (el) => el.type === "Pressable" && el.props.accessibilityRole === "radio");
+    assert.equal(wtQuietRadios.length, 3);
+    assert.equal(wtQuietRadios.every((el) => el.props.disabled === true), true);
 
-    // Dependent children visible by default.
+    // Dependent children visible by default (including search bar shape & surface).
+    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "searchBarShape").length, 1);
+    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "searchBarSurface").length, 1);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsSwitch" && el.props.label === "pinnedLeaveProject").length, 1);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "maxRunningRows").length, 1);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "olderAfterDays").length, 1);
@@ -354,16 +367,61 @@ describe("SidebarSettingsScreen", () => {
     setSettings({
       ...DEFAULT_SIDEBAR_SETTINGS,
       rowLayout: "two-line",
+      showSearchBar: false,
       showPinnedSection: false,
       showRunningItems: false,
       olderSessions: "off",
     });
-    const wtTwoLine = findAll(mounted.tree(), (el) => el.type === "SettingsSelect" && el.props.label === "worktreeBadgeMode")[0];
-    assert.equal(wtTwoLine.props.disabled, false);
-    assert.equal(wtTwoLine.props.hint, "worktreeBadgeModeHint");
+    const wtTwoLineRow = findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "worktreeBadgeMode")[0];
+    assert.equal(wtTwoLineRow.props.hint, "worktreeBadgeModeHint");
+    const wtTwoLineRadios = findAll(expand(wtTwoLineRow), (el) => el.type === "Pressable" && el.props.accessibilityRole === "radio");
+    assert.equal(wtTwoLineRadios.every((el) => el.props.disabled === false), true);
+    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "searchBarShape").length, 0);
+    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "searchBarSurface").length, 0);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsSwitch" && el.props.label === "pinnedLeaveProject").length, 0);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "maxRunningRows").length, 0);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "olderAfterDays").length, 0);
+  });
+
+  test("SegmentedControl updates setting immediately on click, renders zero dropdowns, shows shortcut badge, and supports maxRunningRows presets", () => {
+    const { mounted, patches } = setupScreen(DEFAULT_SIDEBAR_SETTINGS);
+    const tree = mounted.tree();
+    assert.equal(findAll(tree, (el) => el.type === "SettingsSelect").length, 0, "no dropdowns remain on settings screen");
+
+    const searchSection = findAll(tree, (el) => el.type === "SettingsSection" && el.props.title === "settingsSectionSearchBar")[0];
+    assert.equal(searchSection.props.trailing?.type, "Shortcut");
+    assert.equal(searchSection.props.trailing?.props?.action, "focus-search");
+
+    const expanded = expand(tree);
+    const glassRadio = findAll(
+      expanded,
+      (el) => el.type === "Pressable" && el.props.accessibilityRole === "radio" && el.props.accessibilityLabel === "searchBarSurfaceGlass",
+    )[0];
+    assert.ok(glassRadio);
+    glassRadio.props.onPress();
+    assert.deepEqual(plain(patches[0]), { key: "searchBarSurface", value: "glass" });
+
+    const neutralSelection = findAll(
+      expanded,
+      (el) => el.type === "Pressable" && el.props.accessibilityRole === "radio" && el.props.accessibilityLabel === "selectionNeutral",
+    )[0];
+    assert.ok(neutralSelection);
+    neutralSelection.props.onPress();
+    assert.deepEqual(plain(patches[1]), { key: "selectionStyle", value: "neutral" });
+
+    const maxRunningRow = expand(findAll(tree, (el) => el.type === "SettingsRow" && el.props.label === "maxRunningRows")[0]);
+    const preset6 = findAll(maxRunningRow, (el) => el.type === "Pressable" && el.props.accessibilityLabel === "6")[0];
+    assert.ok(preset6);
+    preset6.props.onPress();
+    assert.deepEqual(plain(patches[2]), { key: "maxRunningRows", value: 6 });
+
+    const smallFont = findAll(
+      expanded,
+      (el) => el.type === "Pressable" && el.props.accessibilityRole === "radio" && el.props.accessibilityLabel === "fontScaleSmall",
+    )[0];
+    assert.ok(smallFont);
+    smallFont.props.onPress();
+    assert.deepEqual(plain(patches[3]), { key: "fontScale", value: "small" });
   });
 
   test("renders compact hover action chips, presets vs debounced stepper, reset modal confirmation, and responsive preview", () => {
@@ -480,6 +538,13 @@ describe("LivePreview parity and collapsible narrow mode", () => {
         },
         "@getpaseo/plugin/client/ui": { Icon: "Icon" },
         "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark" },
+        "./sidebar-header": {
+          searchBarVisualStyle: ({ shape }: { shape: string }) => ({
+            capsule: { borderRadius: shape === "pill" ? 999 : 8 },
+            buttonRadius: shape === "pill" ? 999 : 6,
+            chipRadius: shape === "pill" ? 999 : 6,
+          }),
+        },
         "../tree/row": {
           HOVER_ICON: {
             "level-pin": "Pin",
@@ -540,5 +605,9 @@ describe("LivePreview parity and collapsible narrow mode", () => {
     assert.ok(!txt2.includes("runningMore"));
     assert.ok(!txt2.includes("sessionsMore"));
     assert.ok(!txt2.includes("olderPreviewDetail"));
+    assert.ok(txt2.includes("searchPlaceholder"));
+
+    const m3 = renderPreview({ ...DEFAULT_SIDEBAR_SETTINGS, showSearchBar: false });
+    assert.ok(!textOf(expand(m3.tree())).includes("searchPlaceholder"));
   });
 });
