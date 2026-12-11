@@ -58,3 +58,13 @@ Tree Sidebar 运行在守护进程所在的主机上，使用你的用户权限�
 - `~/.paseo/tree-sidebar/project-order.json`（或 `$PASEO_HOME` 下的对应位置），保存项目和会话的顺序，以及 `hiddenProjects`（主机和项目 ID 的列表）。如果它尚不存在，会把同一守护进程 home 下旧名字保存的副本（先找 `atrium/`，再找 `nested-agents/`）复制过来一次；旧文件保留不动。
 - `~/.paseo/tree-sidebar/sidebar-state.json`（或 `$PASEO_HOME` 下的对应位置），保存哪些行和项目折叠或展开、在当前层级置顶的行，以及置顶到顶部的行（agent 引用：主机和 agent ID）。0.8.1 及更早版本保存在 agent 元数据中的顶部置顶（`tree-sidebar.pinnedAt` 或 `atrium.pinnedAt`）会一次性迁移到这里，之后从这些 agent 上删除该键。
 - `~/.paseo-chat` 文件夹，用于“通用”聊天（关闭“通用”时不会创建）。
+
+## 更多 Paseo 插件
+
+同作者的其他 Paseo 插件，可与 Tree Sidebar 搭配使用：
+
+- **[Custom Title](https://github.com/NightWatcher314/paseo-custom-title)** — 跨所有工作区（含非 Git 目录）自定义全局标题生成提示词，复用 Paseo 元数据生成模型，与 Tree Sidebar 的 **AI 重新命名**直接联动。
+- **[Reply Quote](https://github.com/NightWatcher314/paseo-reply-quote)** — 在桌面端/Web 端通过划词条、在 iOS/Android 通过引用弹层与对话大纲，引用任意一段 Agent 回复到输入框。
+- **[Live Browser](https://github.com/NightWatcher314/paseo-live-browser)** — 宿主机共享实时 Chromium 浏览器，Agent 自动操作的同时你可以在桌面或手机实时观看并随时接管。
+- **[Usage Bridge](https://github.com/NightWatcher314/paseo-usage-bridge)** — 将任意可执行脚本接入 Paseo 用量面板，统一监控中转站、第三方服务商或自定义 API 的配额、窗口与余额。
+- **[Paseo Loader](https://github.com/NightWatcher314/paseo-loader)** — 将 Paseo 生成回复时的默认点阵替换为旋转符号、轮播状态词与脉冲三点，支持自定义词库与主题配色。
