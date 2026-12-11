@@ -196,6 +196,7 @@ export const SidebarHeader = memo(function SidebarHeader({
   hasProjects = false,
   allProjectsCollapsed = false,
   onToggleAllProjects,
+  onOpenSettings,
   availableProviders,
   hosts,
   compact,
@@ -222,6 +223,7 @@ export const SidebarHeader = memo(function SidebarHeader({
   hasProjects?: boolean;
   allProjectsCollapsed?: boolean;
   onToggleAllProjects?: () => void;
+  onOpenSettings?: () => void;
   availableProviders: readonly string[];
   hosts: readonly SidebarHostOption[];
   compact: boolean;
@@ -668,6 +670,32 @@ export const SidebarHeader = memo(function SidebarHeader({
           />
         ))}
       </View>
+
+      {onOpenSettings ? (
+        <>
+          <View style={{ height: 1, backgroundColor: p.guide }} />
+          <Pressable
+            testID="sidebar-sort-open-settings"
+            accessibilityRole="button"
+            onPress={() => {
+              closePopover();
+              onOpenSettings();
+            }}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              paddingHorizontal: 8,
+              paddingVertical: compact ? 8 : 6,
+              borderRadius: 7,
+              backgroundColor: pressed ? p.pressed : "transparent",
+            })}
+          >
+            <Icon name="SlidersHorizontal" size={12} color={p.muted} />
+            <Text style={{ fontSize: 12, fontWeight: "500", color: p.foreground }}>{t("sortOpenSettings")}</Text>
+          </Pressable>
+        </>
+      ) : null}
     </View>
   );
 

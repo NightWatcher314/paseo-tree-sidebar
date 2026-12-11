@@ -88,6 +88,7 @@ const en = {
   hiddenMissing: "Not on this host now ({{id}})",
   focusSearchAction: "Focus sidebar search",
   toggleSidebarAction: "Toggle Tree Sidebar",
+  openSettingsAction: "Open Tree Sidebar settings",
 };
 
 const zhCN = {
@@ -177,6 +178,7 @@ const zhCN = {
   hiddenMissing: "当前不在此主机上（{{id}}）",
   focusSearchAction: "聚焦侧边栏搜索",
   toggleSidebarAction: "切换 Tree Sidebar",
+  openSettingsAction: "打开 Tree Sidebar 设置",
 };
 
 const ko: typeof en = {
@@ -266,6 +268,7 @@ const ko: typeof en = {
   hiddenMissing: "현재 이 호스트에 없음 ({{id}})",
   focusSearchAction: "사이드바 검색 포커스",
   toggleSidebarAction: "Tree Sidebar 전환",
+  openSettingsAction: "Tree Sidebar 설정 열기",
 };
 
 export const sidebarText = defineTranslations({

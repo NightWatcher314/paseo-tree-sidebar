@@ -103,6 +103,7 @@ import {
   parseFocusedRunningTab,
   useFocusedRunningTabKey,
   useOptionalOpenPanel,
+  useOptionalOpenSettings,
   useOptionalSidebarView,
   useOptionalWorkspaceLayout,
   type OpenPluginPanel,
@@ -201,6 +202,7 @@ export function NestedSidebar(
   const workspaceLayout = useOptionalWorkspaceLayout(view.workspaceLayout);
   const openPanel = useOptionalOpenPanel(view.openPanel);
   const sidebarView = useOptionalSidebarView();
+  const openSettings = useOptionalOpenSettings();
   // The free chat folder is a project like the others, drawn as "General" (see `isChatProject`).
   const { settings, patch: patchSetting } = useSidebarSettingsValues();
   const { t: tc } = useTranslation(chatText);
@@ -2037,6 +2039,14 @@ export function NestedSidebar(
 
   const sidebarViewRef = useRef(sidebarView);
   sidebarViewRef.current = sidebarView;
+  const openSettingsRef = useRef(openSettings);
+  openSettingsRef.current = openSettings;
+  const handleOpenSettings = useCallback(() => {
+    const open = openSettingsRef.current;
+    if (!open) return;
+    if (viewRef.current.layout.compact) viewRef.current.dismiss();
+    open("tree-sidebar-settings");
+  }, []);
   const handleFocusSearch = useCallback(() => {
     if (sidebarViewRef.current && !sidebarViewRef.current.isActive("tree-sidebar")) return;
     setReordering(false);
@@ -2121,6 +2131,7 @@ export function NestedSidebar(
           hasProjects={blocks.length > 0}
           allProjectsCollapsed={allProjectsCollapsed}
           onToggleAllProjects={handleToggleAllProjects}
+          onOpenSettings={openSettings ? handleOpenSettings : undefined}
           availableProviders={searchIndex.availableProviders}
           hosts={headerHosts}
           compact={compact}

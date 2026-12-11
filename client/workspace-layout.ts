@@ -41,9 +41,12 @@ export type OpenPluginPanel = (
   options: { readonly workspaceId: string; readonly agentId?: string },
 ) => void;
 
+export type OpenPluginSettings = (id: string) => void;
+
 export const WorkspaceLayoutContext = createContext<WorkspaceLayoutGetter | undefined>(undefined);
 export const OpenPanelContext = createContext<OpenPluginPanel | undefined>(undefined);
 export const SidebarViewContext = createContext<PluginSidebarViewController | undefined>(undefined);
+export const OpenSettingsContext = createContext<OpenPluginSettings | undefined>(undefined);
 
 export function useOptionalWorkspaceLayout(override?: WorkspaceLayoutGetter): WorkspaceLayoutGetter | undefined {
   const fromContext = useContext(WorkspaceLayoutContext);
@@ -62,12 +65,24 @@ export function useOptionalSidebarView(
   return override ?? fromContext;
 }
 
+export function useOptionalOpenSettings(override?: OpenPluginSettings): OpenPluginSettings | undefined {
+  const fromContext = useContext(OpenSettingsContext);
+  return override ?? fromContext;
+}
+
 export function extractSidebarView(client: unknown): PluginSidebarViewController | undefined {
   const candidate = (client as { sidebarView?: unknown } | null | undefined)?.sidebarView;
   if (!candidate || typeof candidate !== "object") return undefined;
   const ctrl = candidate as Partial<PluginSidebarViewController>;
   if (typeof ctrl.isActive !== "function" || typeof ctrl.toggle !== "function") return undefined;
   return ctrl as PluginSidebarViewController;
+}
+
+export function extractOpenSettings(client: unknown): OpenPluginSettings | undefined {
+  const candidate = client as { openSettings?: unknown } | null | undefined;
+  if (!candidate || typeof candidate.openSettings !== "function") return undefined;
+  const fn = candidate.openSettings as OpenPluginSettings;
+  return (id: string) => fn.call(candidate, id);
 }
 
 export function extractWorkspaceLayout(client: unknown): WorkspaceLayoutGetter | undefined {

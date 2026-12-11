@@ -193,4 +193,24 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     assert.deepEqual(toggled, ["tree-sidebar"]);
     assert.doesNotThrow(() => cleanup());
   });
+
+  test("registers open-settings action and command center item when client.openSettings is provided", () => {
+    const opened: string[] = [];
+    const { client, contributions } = fakeClient();
+    const clientWithOpenSettings = new Proxy(client as Record<string, unknown>, {
+      get(target, prop: string) {
+        if (prop === "openSettings") return (id: string) => { opened.push(id); };
+        return target[prop];
+      },
+    });
+    const layoutMod = loadClient<Any>("client/workspace-layout.ts");
+    const cleanup = loadEntry([], { "./client/workspace-layout": layoutMod })(clientWithOpenSettings);
+    const settingsAction = contributions.find((c) => c.method === "addAction" && c.value === "open-settings");
+    const settingsCc = contributions.find((c) => c.method === "addCommandCenterItem" && c.value === "open-settings");
+    assert.ok(settingsAction, "open-settings action should be registered");
+    assert.ok(settingsCc, "open-settings command center item should be registered");
+    settingsAction.spec.run();
+    assert.deepEqual(opened, ["tree-sidebar-settings"]);
+    assert.doesNotThrow(() => cleanup());
+  });
 });

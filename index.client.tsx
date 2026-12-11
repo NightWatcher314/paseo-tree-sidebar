@@ -5,27 +5,34 @@ import { sidebarText } from "./client/sidebar-strings";
 import { SidebarSettingsScreen } from "./client/sidebar/settings-screen";
 import {
   OpenPanelContext,
+  OpenSettingsContext,
   SidebarViewContext,
   WorkspaceLayoutContext,
   extractOpenPanel,
+  extractOpenSettings,
   extractSidebarView,
   extractWorkspaceLayout,
 } from "./client/workspace-layout";
 import { registerWorktreeBadge } from "./client/worktree-badge-item";
 import { backgroundWorkPanelIdentity, backgroundWorkPanelParams } from "./shared/background-work-log";
 
+const SETTINGS_SCREEN_ID = "tree-sidebar-settings";
+
 export default function contribute(client: PluginClientContext) {
   const workspaceLayout = extractWorkspaceLayout(client);
   const openPanel = extractOpenPanel(client);
   const sidebarView = extractSidebarView(client);
+  const openSettings = extractOpenSettings(client);
   const Sidebar =
-    workspaceLayout || openPanel || sidebarView
+    workspaceLayout || openPanel || sidebarView || openSettings
       ? function TreeSidebarWithLayout(props: PluginSidebarViewProps) {
           return (
             <WorkspaceLayoutContext.Provider value={workspaceLayout}>
               <OpenPanelContext.Provider value={openPanel}>
                 <SidebarViewContext.Provider value={sidebarView}>
-                  <NestedSidebar {...props} />
+                  <OpenSettingsContext.Provider value={openSettings}>
+                    <NestedSidebar {...props} />
+                  </OpenSettingsContext.Provider>
                 </SidebarViewContext.Provider>
               </OpenPanelContext.Provider>
             </WorkspaceLayoutContext.Provider>
@@ -39,7 +46,7 @@ export default function contribute(client: PluginClientContext) {
     Component: Sidebar,
   });
   const removeSettings = client.addSettingsScreen({
-    id: "tree-sidebar-settings",
+    id: SETTINGS_SCREEN_ID,
     title: "Tree Sidebar",
     icon: "SlidersHorizontal",
     Component: SidebarSettingsScreen,
@@ -98,6 +105,24 @@ export default function contribute(client: PluginClientContext) {
             keywords: ["tree", "sidebar", "toggle", "default", "switch"],
           });
           actionCleanups.push(() => { void toggleCcCleanup(); });
+        }
+      }
+      if (openSettings) {
+        const settingsCleanup = client.addAction({
+          id: "open-settings",
+          title: sidebarText.message("openSettingsAction"),
+          icon: "SlidersHorizontal",
+          context: "global",
+          run: () => openSettings(SETTINGS_SCREEN_ID),
+        });
+        actionCleanups.push(() => { void settingsCleanup(); });
+        if (typeof client.addCommandCenterItem === "function") {
+          const settingsCcCleanup = client.addCommandCenterItem({
+            id: "open-settings",
+            action: "open-settings",
+            keywords: ["tree", "sidebar", "settings", "preferences", "options"],
+          });
+          actionCleanups.push(() => { void settingsCcCleanup(); });
         }
       }
     } catch {
