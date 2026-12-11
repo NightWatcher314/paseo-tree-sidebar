@@ -26,6 +26,7 @@ import {
   type SearchBarSurface,
   type SelectionStyle,
   type SidebarSortMode,
+  type TerminalDisplayMode,
   type WorktreeBadgeMode,
 } from "../../shared/sidebar-settings";
 import { palette, selectionColors, type Palette } from "../look";
@@ -760,7 +761,19 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                   disabled={disabled}
                   onValueChange={(v) => { void patch("showRunningItems", v); }}
                 />
-                {settings.showRunningItems ? (
+                <SettingsRow label={t("terminalDisplay")} hint={t("terminalDisplayHint")}>
+                  <SegmentedControl<TerminalDisplayMode>
+                    value={settings.terminalDisplay}
+                    disabled={disabled}
+                    options={[
+                      { value: "rows", label: t("terminalDisplayRows") },
+                      { value: "chip", label: t("terminalDisplayChip") },
+                    ]}
+                    onValueChange={(value) => { void patch("terminalDisplay", value); }}
+                    p={p}
+                  />
+                </SettingsRow>
+                {settings.showRunningItems || settings.terminalDisplay === "rows" ? (
                   <SettingsRow label={t("maxRunningRows")} hint={t("maxRunningRowsHint")}>
                     <PresetStepper
                       value={settings.maxRunningRows}

@@ -42,15 +42,21 @@ interface PreviewRow {
   readonly levelPin?: boolean;
   readonly topPin?: boolean;
   readonly chip?: string;
+  readonly terminalCount?: number;
   readonly detail?: string;
   readonly badges?: readonly { readonly text: string; readonly color: string }[];
   readonly diff?: { readonly additions: number; readonly deletions: number };
 }
 
 const PREVIEW_RUNNING: readonly PreviewRow[] = [
-  { key: "shell", depth: 2, label: "npm test", icon: "SquareTerminal", muted: true, detail: "2m" },
-  { key: "watch", depth: 2, label: "tsc --watch", icon: "SquareTerminal", muted: true, detail: "5m" },
-  { key: "lint", depth: 2, label: "eslint", icon: "SquareTerminal", muted: true, detail: "18s" },
+  { key: "shell", depth: 2, label: "npm test", icon: "SquareTerminal", muted: true, status: "running", detail: "2m" },
+  { key: "watch", depth: 2, label: "tsc --watch", icon: "SquareTerminal", muted: true, status: "running", detail: "5m" },
+  { key: "subagent", depth: 2, label: "Explore codebase", icon: "Bot", muted: true, status: "running", detail: "18s" },
+];
+
+const PREVIEW_TERMINALS: readonly PreviewRow[] = [
+  { key: "ws-script", depth: 1, label: "dev", icon: "Play", muted: true },
+  { key: "ws-term", depth: 1, label: "zsh", icon: "SquareTerminal", muted: true },
 ];
 
 const PREVIEW_TOTAL_SESSIONS = 10;
@@ -98,9 +104,11 @@ export function LivePreview({
       label: t("previewParent"),
       provider: "claude",
       status: "running",
+      terminalCount: settings.terminalDisplay === "chip" ? PREVIEW_TERMINALS.length : undefined,
       diff: { additions: 142, deletions: 38 },
       capsule: { busy: 1, total: settings.showRunningItems ? 2 + PREVIEW_RUNNING.length : 2, open: true },
     },
+    ...(settings.terminalDisplay === "rows" ? PREVIEW_TERMINALS : []),
     { key: "active", depth: 1, label: t("previewActive"), provider: "claude", active: true, badge: true, levelPin: true, status: "done" },
     { key: "deep", depth: 2, label: t("previewDeep"), provider: "codex", status: "running" },
     ...visibleRunning,
@@ -371,6 +379,13 @@ function PreviewRowView({
       <Text style={{ color: p.danger }}> -{layout === "two-line" ? shortCount(row.diff.deletions) : row.diff.deletions}</Text>
     </Text>
   ) : null;
+  const terminalChip =
+    row.terminalCount && row.terminalCount > 0 ? (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, height: layout === "two-line" ? subHeight : g.titleLine }}>
+        <Icon name="SquareTerminal" size={11} color={p.muted} />
+        <Text style={{ fontSize: subFont, color: p.muted, fontVariant: ["tabular-nums"] }}>{row.terminalCount}</Text>
+      </View>
+    ) : null;
   const pins =
     row.topPin || row.levelPin ? (
       <View style={{ flexDirection: "row", gap: 2, transform: [{ translateY: 1 }] }}>
@@ -441,6 +456,7 @@ function PreviewRowView({
           {chip}
           <View style={{ flex: 1 }} />
           {badge}
+          {terminalChip}
           {diff}
           {row.hovered ? (
             <HoverButtons settings={settings} g={g} p={p} />
@@ -468,7 +484,7 @@ function PreviewRowView({
             <View style={{ flex: 1 }} />
             {end}
           </View>
-          {chip || diff || branchText ? (
+          {chip || terminalChip || diff || branchText ? (
             <SubLine
               height={subHeight}
               left={
@@ -477,7 +493,12 @@ function PreviewRowView({
                   {branchText}
                 </>
               }
-              right={diff}
+              right={
+                <>
+                  {terminalChip}
+                  {diff}
+                </>
+              }
             />
           ) : null}
         </View>

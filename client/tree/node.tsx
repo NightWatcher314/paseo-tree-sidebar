@@ -17,6 +17,7 @@ import { DragItem } from "./row";
 import { SessionBatchRow } from "./batch-row";
 import { runningFoldKeys, useRunning, RunningRow, RunningMoreRow } from "./running";
 import { WorkspaceRow, AgentRow } from "./session-rows";
+import { NO_TERMINAL_ITEMS, TerminalMoreRow, TerminalRow } from "./terminal-rows";
 
 /** `place`: the workspace the parent row lives in, so a row names its own only when it differs. */
 export const Node = memo(function Node({
@@ -57,6 +58,34 @@ export const Node = memo(function Node({
   const runningRef = node.kind === "agent" ? ctx.agentRefs.get(node.key) : node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
   const running = useRunning(runningRef ?? null, ctx);
   const [showAllRunning, setShowAllRunning] = useState(false);
+  const [showAllTerminals, setShowAllTerminals] = useState(false);
+  const ownedWorkspaceKey =
+    node.kind === "workspace"
+      ? node.key
+      : node.ownsWorkspace && here !== null && here !== place
+        ? here
+        : null;
+  const terminalRowsEnabled = ctx.settings.terminalDisplay === "rows" && ownedWorkspaceKey !== null;
+  const workspaceTerminals = useKeyed(ctx.workspaceTerminals, terminalRowsEnabled ? ownedWorkspaceKey : "");
+  const terminalItems = useMemo(
+    () =>
+      workspaceTerminals && (workspaceTerminals.scripts.length > 0 || workspaceTerminals.terminals.length > 0)
+        ? [
+            ...workspaceTerminals.scripts.map((ref) => ({ ref, isScript: true })),
+            ...workspaceTerminals.terminals.map((ref) => ({ ref, isScript: false })),
+          ]
+        : NO_TERMINAL_ITEMS,
+    [workspaceTerminals],
+  );
+  const terminalsShown = terminalRowsEnabled && terminalItems.length > 0 && (!hasChildren || open);
+  const terminalCap = ctx.settings.maxRunningRows;
+  const visibleTerminals =
+    !terminalsShown
+      ? NO_TERMINAL_ITEMS
+      : showAllTerminals || terminalItems.length <= terminalCap + 1
+        ? terminalItems
+        : terminalItems.slice(0, terminalCap);
+  const hiddenTerminals = terminalsShown ? Math.max(0, terminalItems.length - visibleTerminals.length) : 0;
   // A row with nested sessions folds its running work with them. A row without folds it on its
   // own: open by default while something works, folded when it only waits (a heartbeat).
   const runningKeys = runningFoldKeys(node.key, ctx.pinnedScope);
@@ -75,8 +104,10 @@ export const Node = memo(function Node({
   const capped = showAllRunning
     ? { visible: running, hidden: 0 }
     : capEntries(running, ctx.settings.maxRunningRows, focusedEntryKey);
+  const hasRowsAfterTerminals = visibleChildren.length > 0 || showChildBatchRow;
+  const hasRowsAfterRunning = visibleTerminals.length > 0 || hasRowsAfterTerminals;
   const runningTrails = runningShown
-    ? entryTrails(capped.visible, capped.hidden > 0 || visibleChildren.length > 0 || showChildBatchRow)
+    ? entryTrails(capped.visible, capped.hidden > 0 || hasRowsAfterRunning)
     : [];
   const runningBadge = useMemo<RunningBadge | null>(
     () =>
@@ -114,8 +145,26 @@ export const Node = memo(function Node({
           ))
         : null}
       {runningShown && capped.hidden > 0 ? (
-        <TrailContext.Provider value={{ continues: childContinues, last: visibleChildren.length === 0 && !showChildBatchRow }}>
+        <TrailContext.Provider value={{ continues: childContinues, last: !hasRowsAfterRunning }}>
           <RunningMoreRow hidden={capped.hidden} depth={depth + 1} onPress={() => setShowAllRunning(true)} ctx={ctx} />
+        </TrailContext.Provider>
+      ) : null}
+      {terminalsShown
+        ? visibleTerminals.map((item, i) => (
+            <TrailContext.Provider
+              key={`term:${item.ref.key}`}
+              value={{
+                continues: childContinues,
+                last: i === visibleTerminals.length - 1 && hiddenTerminals === 0 && !hasRowsAfterTerminals,
+              }}
+            >
+              <TerminalRow item={item} depth={depth + 1} ctx={ctx} />
+            </TrailContext.Provider>
+          ))
+        : null}
+      {terminalsShown && hiddenTerminals > 0 ? (
+        <TrailContext.Provider value={{ continues: childContinues, last: !hasRowsAfterTerminals }}>
+          <TerminalMoreRow hidden={hiddenTerminals} depth={depth + 1} onPress={() => setShowAllTerminals(true)} ctx={ctx} />
         </TrailContext.Provider>
       ) : null}
       {visibleChildren.map((child, i) => (

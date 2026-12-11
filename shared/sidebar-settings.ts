@@ -10,6 +10,7 @@ export type SelectionStyle = "accent-bar" | "accent-fill" | "neutral";
 export type SearchBarShape = "pill" | "rounded";
 export type SearchBarSurface = "normal" | "glass";
 export type SidebarSortMode = "last_prompt" | "last_activity" | "manual";
+export type TerminalDisplayMode = "chip" | "rows";
 /** Where quiet top-level sessions fold into an "Older" group: General only, every project, or nowhere. */
 export type OlderSessionsScope = "general" | "all" | "off";
 
@@ -115,6 +116,7 @@ export const sidebarSettingsSchema = z.object({
   /** A project's top row pinned to the pinned section leaves the project (nested rows stay put). */
   pinnedLeaveProject: z.boolean().default(true).catch(true),
   showRunningItems: z.boolean().default(true).catch(true),
+  terminalDisplay: z.enum(["chip", "rows"]).default("rows").catch("rows"),
   maxRunningRows: z
     .number()
     .int()

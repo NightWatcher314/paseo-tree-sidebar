@@ -261,8 +261,8 @@ export function sameTerminalBucket<T extends { readonly key: string }>(
   return (
     a.terminals.length === b.terminals.length &&
     a.scripts.length === b.scripts.length &&
-    (a.terminals[0]?.key ?? "") === (b.terminals[0]?.key ?? "") &&
-    (a.scripts[0]?.key ?? "") === (b.scripts[0]?.key ?? "")
+    a.terminals.every((t, i) => t.key === b.terminals[i]!.key) &&
+    a.scripts.every((s, i) => s.key === b.scripts[i]!.key)
   );
 }
 

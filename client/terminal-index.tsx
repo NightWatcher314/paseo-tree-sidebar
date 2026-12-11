@@ -15,10 +15,14 @@ export type TerminalIndex = ReadonlyMap<string, WorkspaceTerminals>;
 const SEP = "\u0000";
 const EMPTY_INDEX: TerminalIndex = new Map();
 
-/** What the chips show: per workspace, the counts and the first of each kind. */
+/** Per workspace, the ordered keys of its open terminals and scripts. */
 export function terminalSignature(index: TerminalIndex): string {
   return [...index]
-    .map(([ws, { terminals, scripts }]) => [ws, terminals.length, scripts.length, terminals[0]?.key ?? "", scripts[0]?.key ?? ""].join(SEP))
+    .map(([ws, { terminals, scripts }]) => [
+      ws,
+      terminals.map((t) => t.key).join("\u0001"),
+      scripts.map((s) => s.key).join("\u0001"),
+    ].join(SEP))
     .sort()
     .join("\n");
 }

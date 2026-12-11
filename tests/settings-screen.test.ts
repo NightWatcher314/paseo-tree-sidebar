@@ -370,6 +370,7 @@ describe("SidebarSettingsScreen", () => {
       showSearchBar: false,
       showPinnedSection: false,
       showRunningItems: false,
+      terminalDisplay: "chip",
       olderSessions: "off",
     });
     const wtTwoLineRow = findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "worktreeBadgeMode")[0];
@@ -606,6 +607,15 @@ describe("LivePreview parity and collapsible narrow mode", () => {
     assert.ok(!txt2.includes("sessionsMore"));
     assert.ok(!txt2.includes("olderPreviewDetail"));
     assert.ok(txt2.includes("searchPlaceholder"));
+    assert.ok(txt2.includes("dev"));
+    assert.ok(txt2.includes("zsh"));
+
+    const mTerm = renderPreview({
+      ...DEFAULT_SIDEBAR_SETTINGS,
+      terminalDisplay: "chip",
+    });
+    const txtTerm = textOf(expand(mTerm.tree()));
+    assert.ok(!txtTerm.includes("zsh"));
 
     const m3 = renderPreview({ ...DEFAULT_SIDEBAR_SETTINGS, showSearchBar: false });
     assert.ok(!textOf(expand(m3.tree())).includes("searchPlaceholder"));

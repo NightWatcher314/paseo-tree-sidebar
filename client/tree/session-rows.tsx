@@ -474,6 +474,7 @@ function WorkspaceRowBody({
           </View>
         ) : null;
         const hasDiff = ws.additions !== null && ws.deletions !== null;
+        const showInlineTerminals = hasTerminals && (settings.terminalDisplay !== "rows" || (node.children.length > 0 && !open));
         let body: ReactNode;
         if (layout === "single") {
           body = (
@@ -483,7 +484,7 @@ function WorkspaceRowBody({
                 <PinnedProjectChip node={node} depth={depth} ctx={ctx} />
                 {pins}
                 {iconBadge}
-                <TerminalChips workspaceKey={node.key} ctx={ctx} />
+                {showInlineTerminals ? <TerminalChips workspaceKey={node.key} ctx={ctx} /> : null}
                 {ws.additions !== null && ws.deletions !== null ? <DiffCount additions={ws.additions} deletions={ws.deletions} ctx={ctx} /> : null}
                 {status}
               </View>
@@ -497,13 +498,13 @@ function WorkspaceRowBody({
           const branchText = worktree && badge && showFullBadge ? <WorktreeBranchText info={worktree} spec={badge} p={p} /> : null;
           const subHeight = g.subLine ?? SUB_LINE;
           const sub =
-            layout === "two-line" && (project || branchText || branchLine || hasDiff || hasTerminals) ? (
+            layout === "two-line" && (project || branchText || branchLine || hasDiff || showInlineTerminals) ? (
               <SubLine
                 height={subHeight}
                 left={<>{project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null}{branchText}{branchLine}</>}
                 right={
                   <>
-                    <TerminalChips workspaceKey={node.key} height={subHeight} ctx={ctx} />
+                    {showInlineTerminals ? <TerminalChips workspaceKey={node.key} height={subHeight} ctx={ctx} /> : null}
                     {ws.additions !== null && ws.deletions !== null ? (
                       <DiffCount additions={ws.additions} deletions={ws.deletions} short lineHeight={subHeight} ctx={ctx} />
                     ) : null}
@@ -908,6 +909,7 @@ function AgentRowBody({
         const layout = settings.rowLayout;
         const iconBadge = worktree && badge && showIconBadge ? <WorktreeMark info={worktree} spec={badge} p={p} /> : null;
         const foreign = node.foreignProject ? <ForeignProjectChip projectKey={node.foreignProject} ctx={ctx} /> : null;
+        const showInlineTerminals = hasTerminals && (settings.terminalDisplay !== "rows" || (node.children.length > 0 && !open));
         let body: ReactNode;
         if (layout === "single") {
           body = (
@@ -918,7 +920,7 @@ function AgentRowBody({
                 {pins}
                 {iconBadge}
                 {foreign}
-                {ownWorkspace ? <TerminalChips workspaceKey={ownWorkspace} ctx={ctx} /> : null}
+                {ownWorkspace && showInlineTerminals ? <TerminalChips workspaceKey={ownWorkspace} ctx={ctx} /> : null}
                 {ownDiff ? <DiffCount additions={ownDiff.additions} deletions={ownDiff.deletions} ctx={ctx} /> : null}
                 {status}
               </View>
@@ -930,13 +932,13 @@ function AgentRowBody({
           const branchText = worktree && badge && showFullBadge ? <WorktreeBranchText info={worktree} spec={badge} p={p} /> : null;
           const subHeight = g.subLine ?? SUB_LINE;
           const sub =
-            layout === "two-line" && (project || branchText || foreign || ownDiff || hasTerminals) ? (
+            layout === "two-line" && (project || branchText || foreign || ownDiff || showInlineTerminals) ? (
               <SubLine
                 height={subHeight}
                 left={<>{project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null}{foreign}{branchText}</>}
                 right={
                   <>
-                    {ownWorkspace ? <TerminalChips workspaceKey={ownWorkspace} height={subHeight} ctx={ctx} /> : null}
+                    {ownWorkspace && showInlineTerminals ? <TerminalChips workspaceKey={ownWorkspace} height={subHeight} ctx={ctx} /> : null}
                     {ownDiff ? <DiffCount additions={ownDiff.additions} deletions={ownDiff.deletions} short lineHeight={subHeight} ctx={ctx} /> : null}
                   </>
                 }
