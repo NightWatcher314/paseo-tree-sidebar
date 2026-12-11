@@ -106,4 +106,172 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
     scriptRow.props.onPress();
     assert.deepEqual(opened, [termRef, scriptRef]);
   });
+
+  test("Node folds workspace terminal rows through RowCapsule/runningBadge like sub-agents", async () => {
+    const makeStore = (initial: Map<string, Any> = new Map()) => {
+      let map = initial;
+      return {
+        get: (k: string) => map.get(k),
+        subscribe: () => () => {},
+        replace: (next: Map<string, Any>) => { map = next; },
+        entries: () => map.entries(),
+      };
+    };
+
+    const { react, mount } = createReact();
+    const runningItemsMod = await import("../shared/running-items.ts");
+    const nodeMod = loadClient<Any>("client/tree/node.tsx", [], {
+      react,
+      modules: {
+        "../../shared/running-items": runningItemsMod,
+        "../keyed-store": {
+          useKeyed: (store: { get(k: string): Any }, key: string) => (key ? store.get(key) : undefined),
+        },
+        "./context": {
+          EMPTY_LAST_TRAIL: { continues: [], last: true },
+          NO_NODES: [],
+          TrailContext: { Provider: "TrailProvider" },
+          DragTargetContext: { Provider: "DragTargetProvider" },
+          PINNED_GROUP: "__pinned__",
+        },
+        "./row": { DragItem: "DragItem" },
+        "./batch-row": { SessionBatchRow: "SessionBatchRow" },
+        "./running": {
+          runningFoldKeys: (nodeKey: string, pinned: boolean) => {
+            const base = `${pinned ? "pin:" : ""}run:${nodeKey}`;
+            return { opened: `${base}:open`, closed: `${base}:closed` };
+          },
+          useRunning: () => [],
+          RunningRow: "RunningRow",
+          RunningMoreRow: "RunningMoreRow",
+        },
+        "./session-rows": { WorkspaceRow: "WorkspaceRow", AgentRow: "AgentRow" },
+        "./terminal-rows": {
+          NO_TERMINAL_ITEMS: [],
+          TerminalRow: "TerminalRow",
+          TerminalMoreRow: "TerminalMoreRow",
+        },
+      },
+    });
+
+    const nodeOpen = makeStore();
+    const activeNodeChild = makeStore();
+    const groupCaps = makeStore();
+    const lanes = makeStore();
+    const workspaceTerminals = makeStore();
+    const groupOpen = makeStore();
+    const focusedSubagentEntry = makeStore();
+
+    workspaceTerminals.replace(
+      new Map([
+        [
+          "ws:1",
+          {
+            scripts: [{ key: "s1", id: "s1", hostId: "h1" }],
+            terminals: [{ key: "t1", id: "t1", hostId: "h1" }],
+          },
+        ],
+      ]),
+    );
+
+    const toggledGroups: string[] = [];
+    const toggledNodes: Array<[string, boolean]> = [];
+    const makeCtx = (terminalDisplay: "rows" | "chip") => ({
+      pinnedScope: false,
+      settings: { ...DEFAULT_SIDEBAR_SETTINGS, terminalDisplay },
+      g: { slotX: () => 16 },
+      nodeOpen,
+      activeNodeChild,
+      groupCaps,
+      lanes,
+      agentWorkspace: new Map(),
+      agentRefs: new Map(),
+      workspaceTerminals,
+      groupOpen,
+      focusedSubagentEntry,
+      toggleGroup: (key: string) => {
+        toggledGroups.push(key);
+        const next = new Map(groupOpen.entries());
+        if (next.get(key)) next.delete(key);
+        else next.set(key, true);
+        groupOpen.replace(next);
+      },
+      toggleNode: (key: string, hasChildren: boolean) => {
+        toggledNodes.push([key, hasChildren]);
+      },
+    });
+
+    const leafWsNode = { kind: "workspace", key: "ws:1", agentKey: null, children: [] };
+    const ctxRows = makeCtx("rows");
+    const mLeaf = mount(nodeMod.Node, {
+      node: leafWsNode,
+      group: "proj:1",
+      depth: 0,
+      place: null,
+      trailContinues: [],
+      trailLast: true,
+      ctx: ctxRows,
+    });
+
+    // Open by default, exposing a collapsible badge with count=2 and active=0.
+    let wsRow = findElements(mLeaf.tree(), (el) => el.type === "WorkspaceRow")[0];
+    assert.equal(wsRow.props.runningBadge?.count, 2);
+    assert.equal(wsRow.props.runningBadge?.active, 0);
+    assert.equal(wsRow.props.runningBadge?.open, true);
+    assert.equal(findElements(mLeaf.tree(), (el) => el.type === "TerminalRow").length, 2);
+
+    // Toggling folds the terminal rows using the shared run:<key>:closed fold key.
+    wsRow.props.runningBadge.toggle();
+    assert.deepEqual(toggledGroups, ["run:ws:1:closed"]);
+    mLeaf.update({
+      node: leafWsNode,
+      group: "proj:1",
+      depth: 0,
+      place: null,
+      trailContinues: [],
+      trailLast: true,
+      ctx: ctxRows,
+    });
+    wsRow = findElements(mLeaf.tree(), (el) => el.type === "WorkspaceRow")[0];
+    assert.equal(wsRow.props.runningBadge?.count, 2);
+    assert.equal(wsRow.props.runningBadge?.open, false);
+    assert.equal(findElements(mLeaf.tree(), (el) => el.type === "TerminalRow").length, 0);
+
+    // With nested children, terminals fold with nodeOpen and toggle via toggleNode.
+    const parentWsNode = {
+      kind: "workspace",
+      key: "ws:1",
+      agentKey: null,
+      children: [{ kind: "agent", key: "a:1", ownsWorkspace: false, children: [] }],
+    };
+    const mParent = mount(nodeMod.Node, {
+      node: parentWsNode,
+      group: "proj:1",
+      depth: 0,
+      place: null,
+      trailContinues: [],
+      trailLast: true,
+      ctx: ctxRows,
+    });
+    const parentRow = findElements(mParent.tree(), (el) => el.type === "WorkspaceRow")[0];
+    assert.equal(parentRow.props.runningBadge?.count, 2);
+    assert.equal(parentRow.props.runningBadge?.open, false);
+    assert.equal(findElements(mParent.tree(), (el) => el.type === "TerminalRow").length, 0);
+    parentRow.props.runningBadge.toggle();
+    assert.deepEqual(toggledNodes, [["ws:1", true]]);
+
+    // In chip mode, no terminal child rows or fold badge are created for terminals.
+    const mChip = mount(nodeMod.Node, {
+      node: leafWsNode,
+      group: "proj:1",
+      depth: 0,
+      place: null,
+      trailContinues: [],
+      trailLast: true,
+      ctx: makeCtx("chip"),
+    });
+    const chipRow = findElements(mChip.tree(), (el) => el.type === "WorkspaceRow")[0];
+    assert.equal(chipRow.props.runningBadge, null);
+    assert.equal(findElements(mChip.tree(), (el) => el.type === "TerminalRow").length, 0);
+  });
 });

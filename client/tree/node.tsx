@@ -77,7 +77,25 @@ export const Node = memo(function Node({
         : NO_TERMINAL_ITEMS,
     [workspaceTerminals],
   );
-  const terminalsShown = terminalRowsEnabled && terminalItems.length > 0 && (!hasChildren || open);
+  const terminalRowCount = terminalRowsEnabled ? terminalItems.length : 0;
+  const ownItemCount = running.length + terminalRowCount;
+  // A row with nested sessions folds its running work and workspace terminals with them.
+  // A row without folds them on its own: open by default while something works or a terminal is
+  // open, folded when it only waits (a heartbeat).
+  const runningKeys = runningFoldKeys(node.key, ctx.pinnedScope);
+  const ownDefaultOpen = runningOpenByDefault(running) || terminalRowCount > 0;
+  const ownWatchKey = ownItemCount > 0 && !hasChildren ? (ownDefaultOpen ? runningKeys.closed : runningKeys.opened) : "";
+  const ownGroupFlag = useKeyed(ctx.groupOpen, ownWatchKey) === true;
+  const ownOpen = ownDefaultOpen ? !ownGroupFlag : ownGroupFlag;
+  const toggleOwn = useCallback(
+    () => ctx.toggleGroup(ownDefaultOpen ? runningKeys.closed : runningKeys.opened),
+    [ctx, ownDefaultOpen, runningKeys.closed, runningKeys.opened],
+  );
+  const focusedEntryKey = useKeyed(ctx.focusedSubagentEntry, runningRef?.key ?? "") ?? null;
+  const holdsFocusedSubagent = focusedEntryKey !== null;
+  const keepFocusedSubagentOpen = holdsFocusedSubagent && ctx.settings.keepActiveVisibleWhenCollapsed;
+  const runningShown = running.length > 0 && ((hasChildren ? open : ownOpen) || keepFocusedSubagentOpen);
+  const terminalsShown = terminalRowCount > 0 && (hasChildren ? open : ownOpen);
   const terminalCap = ctx.settings.maxRunningRows;
   const visibleTerminals =
     !terminalsShown
@@ -86,21 +104,6 @@ export const Node = memo(function Node({
         ? terminalItems
         : terminalItems.slice(0, terminalCap);
   const hiddenTerminals = terminalsShown ? Math.max(0, terminalItems.length - visibleTerminals.length) : 0;
-  // A row with nested sessions folds its running work with them. A row without folds it on its
-  // own: open by default while something works, folded when it only waits (a heartbeat).
-  const runningKeys = runningFoldKeys(node.key, ctx.pinnedScope);
-  const runningDefault = runningOpenByDefault(running);
-  const runningWatchKey = running.length > 0 && !hasChildren ? (runningDefault ? runningKeys.closed : runningKeys.opened) : "";
-  const runningGroupFlag = useKeyed(ctx.groupOpen, runningWatchKey) === true;
-  const runningOpen = runningDefault ? !runningGroupFlag : runningGroupFlag;
-  const toggleRunning = useCallback(
-    () => ctx.toggleGroup(runningDefault ? runningKeys.closed : runningKeys.opened),
-    [ctx, runningDefault, runningKeys.closed, runningKeys.opened],
-  );
-  const focusedEntryKey = useKeyed(ctx.focusedSubagentEntry, runningRef?.key ?? "") ?? null;
-  const holdsFocusedSubagent = focusedEntryKey !== null;
-  const keepFocusedSubagentOpen = holdsFocusedSubagent && ctx.settings.keepActiveVisibleWhenCollapsed;
-  const runningShown = running.length > 0 && ((hasChildren ? open : runningOpen) || keepFocusedSubagentOpen);
   const capped = showAllRunning
     ? { visible: running, hidden: 0 }
     : capEntries(running, ctx.settings.maxRunningRows, focusedEntryKey);
@@ -111,16 +114,16 @@ export const Node = memo(function Node({
     : [];
   const runningBadge = useMemo<RunningBadge | null>(
     () =>
-      running.length > 0
+      ownItemCount > 0
         ? {
-            count: running.length,
+            count: ownItemCount,
             active: running.filter((e) => !isWaitingEntry(e) && !(e.type === "subagent" && e.subagent.status === "failed")).length,
             failedCount: running.filter((e) => e.type === "subagent" && e.subagent.status === "failed").length,
-            open: runningShown,
-            toggle: hasChildren ? () => ctx.toggleNode(node.key, true) : toggleRunning,
+            open: runningShown || terminalsShown,
+            toggle: hasChildren ? () => ctx.toggleNode(node.key, true) : toggleOwn,
           }
         : null,
-    [running, runningShown, hasChildren, toggleRunning, ctx, node.key],
+    [ownItemCount, running, runningShown, terminalsShown, hasChildren, toggleOwn, ctx, node.key],
   );
   // The row and everything under it move as one.
   return (

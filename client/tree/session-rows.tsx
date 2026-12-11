@@ -335,12 +335,15 @@ function WorkspaceRowBody({
         onPress: triggerAiRetitle,
       });
     }
-    if (totalChildren > 0) {
+    const foldCount = totalChildren + (runningBadge?.count ?? 0);
+    const foldOpen = totalChildren > 0 ? open : (runningBadge?.open ?? false);
+    const toggleFold = totalChildren > 0 ? () => ctx.toggleNode(node.key, true) : runningBadge?.toggle;
+    if (foldCount > 0 && toggleFold) {
       items.push({
         id: "toggle-children",
-        label: open ? te("collapseChildren", { n: totalChildren }) : te("expandChildren", { n: totalChildren }),
-        icon: open ? "ChevronUp" : "ChevronDown",
-        onPress: () => ctx.toggleNode(node.key, true),
+        label: foldOpen ? te("collapseChildren", { n: foldCount }) : te("expandChildren", { n: foldCount }),
+        icon: foldOpen ? "ChevronUp" : "ChevronDown",
+        onPress: toggleFold,
       });
     }
     items.push(
@@ -474,7 +477,7 @@ function WorkspaceRowBody({
           </View>
         ) : null;
         const hasDiff = ws.additions !== null && ws.deletions !== null;
-        const showInlineTerminals = hasTerminals && (settings.terminalDisplay !== "rows" || (node.children.length > 0 && !open));
+        const showInlineTerminals = hasTerminals && settings.terminalDisplay !== "rows";
         let body: ReactNode;
         if (layout === "single") {
           body = (
@@ -786,12 +789,15 @@ function AgentRowBody({
       disabledReason: rename.available ? undefined : t("renameOtherHost"),
       onPress: rename.begin,
     });
-    if (totalChildren > 0) {
+    const foldCount = totalChildren + (runningBadge?.count ?? 0);
+    const foldOpen = totalChildren > 0 ? open : (runningBadge?.open ?? false);
+    const toggleFold = totalChildren > 0 ? () => ctx.toggleNode(node.key, true) : runningBadge?.toggle;
+    if (foldCount > 0 && toggleFold) {
       items.push({
         id: "toggle-children",
-        label: open ? te("collapseChildren", { n: totalChildren }) : te("expandChildren", { n: totalChildren }),
-        icon: open ? "ChevronUp" : "ChevronDown",
-        onPress: () => ctx.toggleNode(node.key, true),
+        label: foldOpen ? te("collapseChildren", { n: foldCount }) : te("expandChildren", { n: foldCount }),
+        icon: foldOpen ? "ChevronUp" : "ChevronDown",
+        onPress: toggleFold,
       });
     }
     items.push(
@@ -909,7 +915,7 @@ function AgentRowBody({
         const layout = settings.rowLayout;
         const iconBadge = worktree && badge && showIconBadge ? <WorktreeMark info={worktree} spec={badge} p={p} /> : null;
         const foreign = node.foreignProject ? <ForeignProjectChip projectKey={node.foreignProject} ctx={ctx} /> : null;
-        const showInlineTerminals = hasTerminals && (settings.terminalDisplay !== "rows" || (node.children.length > 0 && !open));
+        const showInlineTerminals = hasTerminals && settings.terminalDisplay !== "rows";
         let body: ReactNode;
         if (layout === "single") {
           body = (

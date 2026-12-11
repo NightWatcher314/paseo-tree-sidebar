@@ -106,7 +106,14 @@ export function LivePreview({
       status: "running",
       terminalCount: settings.terminalDisplay === "chip" ? PREVIEW_TERMINALS.length : undefined,
       diff: { additions: 142, deletions: 38 },
-      capsule: { busy: 1, total: settings.showRunningItems ? 2 + PREVIEW_RUNNING.length : 2, open: true },
+      capsule: {
+        busy: 1,
+        total:
+          2 +
+          (settings.showRunningItems ? PREVIEW_RUNNING.length : 0) +
+          (settings.terminalDisplay === "rows" ? PREVIEW_TERMINALS.length : 0),
+        open: true,
+      },
     },
     ...(settings.terminalDisplay === "rows" ? PREVIEW_TERMINALS : []),
     { key: "active", depth: 1, label: t("previewActive"), provider: "claude", active: true, badge: true, levelPin: true, status: "done" },
