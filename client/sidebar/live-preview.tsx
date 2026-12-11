@@ -58,11 +58,13 @@ const PREVIEW_TOTAL_SESSIONS = 10;
 export function LivePreview({
   settings,
   p,
+  hostBaseFontSize,
   collapsible = false,
   defaultExpanded = true,
 }: {
   settings: SidebarSettings;
   p: Palette;
+  hostBaseFontSize?: number;
   collapsible?: boolean;
   defaultExpanded?: boolean;
 }) {
@@ -71,7 +73,7 @@ export function LivePreview({
   const { t: tc } = useTranslation(chatText);
   const [expanded, setExpanded] = useState(defaultExpanded);
   const open = !collapsible || expanded;
-  const g = computeGeometry(settings);
+  const g = computeGeometry({ ...settings, hostBaseFontSize });
   const folded = settings.defaultCollapseSubagents;
   const olderScope = effectiveOlderScope(settings);
 
@@ -217,7 +219,7 @@ export function LivePreview({
               <Text style={{ color: p.muted, fontSize: g.subFontSize ?? 11, fontWeight: "600", letterSpacing: 0.4 }}>{t("previewHost")}</Text>
             </View>
           ) : null}
-          <ProjectHeader label={t("previewProject")} g={g} p={p} />
+          <ProjectHeader label={t("previewProject")} showIcon={settings.showProjectIcons} g={g} p={p} />
           {project.map((row) => (
             <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} />
           ))}
@@ -236,7 +238,9 @@ export function LivePreview({
   );
 }
 
-function ProjectHeader({ label, g, p }: { label: string; g: SidebarGeometry; p: Palette }) {
+function ProjectHeader({ label, showIcon = false, g, p }: { label: string; showIcon?: boolean; g: SidebarGeometry; p: Palette }) {
+  const iconSize = Math.max(14, Math.min(20, g.titleFontSize + 2));
+  const initial = label.trim().charAt(0).toUpperCase() || "P";
   return (
     <View
       style={{
@@ -250,6 +254,21 @@ function ProjectHeader({ label, g, p }: { label: string; g: SidebarGeometry; p: 
       }}
     >
       <Icon name="ChevronDown" size={14} color={p.muted} />
+      {showIcon ? (
+        <View
+          style={{
+            width: iconSize,
+            height: iconSize,
+            borderRadius: 4,
+            backgroundColor: p.accentTintStrong,
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+          }}
+        >
+          <Text style={{ color: p.accent, fontSize: Math.max(9, iconSize - 6), fontWeight: "700" }}>{initial}</Text>
+        </View>
+      ) : null}
       <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: g.titleFontSize, fontWeight: "600" }}>
         {label}
       </Text>

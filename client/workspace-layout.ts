@@ -3,7 +3,7 @@
 // expose `client.openPanel` for plugin agent panels and lack `workspaceLayout`, so everything here
 // probes at runtime and falls back cleanly without raising the plugin's minimum Paseo version.
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
-import type { AgentRef, PluginSidebarViewProps, WorkspaceRef } from "@getpaseo/plugin/client";
+import type { AgentRef, PluginSidebarViewController, PluginSidebarViewProps, WorkspaceRef } from "@getpaseo/plugin/client";
 import {
   BACKGROUND_WORK_PANEL_ID,
   QUALIFIED_BACKGROUND_WORK_PANEL_ID,
@@ -43,6 +43,7 @@ export type OpenPluginPanel = (
 
 export const WorkspaceLayoutContext = createContext<WorkspaceLayoutGetter | undefined>(undefined);
 export const OpenPanelContext = createContext<OpenPluginPanel | undefined>(undefined);
+export const SidebarViewContext = createContext<PluginSidebarViewController | undefined>(undefined);
 
 export function useOptionalWorkspaceLayout(override?: WorkspaceLayoutGetter): WorkspaceLayoutGetter | undefined {
   const fromContext = useContext(WorkspaceLayoutContext);
@@ -52,6 +53,21 @@ export function useOptionalWorkspaceLayout(override?: WorkspaceLayoutGetter): Wo
 export function useOptionalOpenPanel(override?: OpenPluginPanel): OpenPluginPanel | undefined {
   const fromContext = useContext(OpenPanelContext);
   return override ?? fromContext;
+}
+
+export function useOptionalSidebarView(
+  override?: PluginSidebarViewController,
+): PluginSidebarViewController | undefined {
+  const fromContext = useContext(SidebarViewContext);
+  return override ?? fromContext;
+}
+
+export function extractSidebarView(client: unknown): PluginSidebarViewController | undefined {
+  const candidate = (client as { sidebarView?: unknown } | null | undefined)?.sidebarView;
+  if (!candidate || typeof candidate !== "object") return undefined;
+  const ctrl = candidate as Partial<PluginSidebarViewController>;
+  if (typeof ctrl.isActive !== "function" || typeof ctrl.toggle !== "function") return undefined;
+  return ctrl as PluginSidebarViewController;
 }
 
 export function extractWorkspaceLayout(client: unknown): WorkspaceLayoutGetter | undefined {

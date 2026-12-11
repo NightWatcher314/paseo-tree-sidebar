@@ -5,8 +5,10 @@ import { sidebarText } from "./client/sidebar-strings";
 import { SidebarSettingsScreen } from "./client/sidebar/settings-screen";
 import {
   OpenPanelContext,
+  SidebarViewContext,
   WorkspaceLayoutContext,
   extractOpenPanel,
+  extractSidebarView,
   extractWorkspaceLayout,
 } from "./client/workspace-layout";
 import { registerWorktreeBadge } from "./client/worktree-badge-item";
@@ -15,13 +17,16 @@ import { backgroundWorkPanelIdentity, backgroundWorkPanelParams } from "./shared
 export default function contribute(client: PluginClientContext) {
   const workspaceLayout = extractWorkspaceLayout(client);
   const openPanel = extractOpenPanel(client);
+  const sidebarView = extractSidebarView(client);
   const Sidebar =
-    workspaceLayout || openPanel
+    workspaceLayout || openPanel || sidebarView
       ? function TreeSidebarWithLayout(props: PluginSidebarViewProps) {
           return (
             <WorkspaceLayoutContext.Provider value={workspaceLayout}>
               <OpenPanelContext.Provider value={openPanel}>
-                <NestedSidebar {...props} />
+                <SidebarViewContext.Provider value={sidebarView}>
+                  <NestedSidebar {...props} />
+                </SidebarViewContext.Provider>
               </OpenPanelContext.Provider>
             </WorkspaceLayoutContext.Provider>
           );
@@ -76,6 +81,24 @@ export default function contribute(client: PluginClientContext) {
           keywords: ["search", "filter", "sidebar", "find"],
         });
         actionCleanups.push(() => { void ccCleanup(); });
+      }
+      if (sidebarView) {
+        const toggleCleanup = client.addAction({
+          id: "toggle-sidebar",
+          title: sidebarText.message("toggleSidebarAction"),
+          icon: "PanelLeft",
+          context: "global",
+          run: () => sidebarView.toggle("tree-sidebar"),
+        });
+        actionCleanups.push(() => { void toggleCleanup(); });
+        if (typeof client.addCommandCenterItem === "function") {
+          const toggleCcCleanup = client.addCommandCenterItem({
+            id: "toggle-sidebar",
+            action: "toggle-sidebar",
+            keywords: ["tree", "sidebar", "toggle", "default", "switch"],
+          });
+          actionCleanups.push(() => { void toggleCcCleanup(); });
+        }
       }
     } catch {
       // Optional on hosts that do not support plugin actions.

@@ -461,8 +461,17 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
 
   // Wide enough for two columns: settings scroll on the left while the preview stays sticky on the
   // right. Narrow: collapsible preview at the top (collapsed by default) so settings stay reachable.
+  const hostBaseFontSize = props.theme.fontSize?.base;
   const wide = width >= TWO_COLUMN_MIN_WIDTH;
-  const preview = <LivePreview settings={settings} p={p} collapsible={!wide} defaultExpanded={false} />;
+  const preview = (
+    <LivePreview
+      settings={settings}
+      p={p}
+      hostBaseFontSize={hostBaseFontSize}
+      collapsible={!wide}
+      defaultExpanded={false}
+    />
+  );
 
   const decLabel = t("stepperDecrease");
   const incLabel = t("stepperIncrease");
@@ -565,6 +574,13 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                   value={settings.boldActiveTitle}
                   disabled={disabled}
                   onValueChange={(v) => { void patch("boldActiveTitle", v); }}
+                />
+                <SettingsSwitch
+                  label={t("showProjectIcons")}
+                  hint={t("showProjectIconsHint")}
+                  value={settings.showProjectIcons}
+                  disabled={disabled}
+                  onValueChange={(v) => { void patch("showProjectIcons", v); }}
                 />
               </SettingsCard>
             </SettingsSection>

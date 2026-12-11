@@ -90,37 +90,59 @@ export const sidebarSettingsSchema = z.object({
   // "custom" (before 0.10.0, with its own spacing values) reads as compact; those values are ignored.
   densityPreset: z
     .preprocess((value) => (value === "custom" ? "compact" : value), z.enum(["compact", "standard", "relaxed"]))
-    .default("compact"),
+    .default("compact")
+    .catch("compact"),
   fontScale: z
     .preprocess((value) => (value === "larger" ? "large" : value), z.enum(["small", "standard", "large"]))
-    .default("standard"),
-  rowLayout: z.enum(["quiet", "single", "two-line"]).default("quiet"),
-  worktreeBadgeMode: z.enum(["full", "icon", "hidden"]).default("full"),
-  selectionStyle: z.enum(["accent-bar", "accent-fill", "neutral"]).default("accent-bar"),
-  showSearchBar: z.boolean().default(true),
-  searchBarShape: z.enum(["pill", "rounded"]).default("rounded"),
-  searchBarSurface: z.enum(["normal", "glass"]).default("normal"),
-  boldActiveTitle: z.boolean().default(true),
-  keepActiveVisibleWhenCollapsed: z.boolean().default(true),
-  defaultCollapseSubagents: z.boolean().default(true),
-  projectSortMode: z.enum(["manual", "last_prompt", "last_activity"]).default("manual"),
-  sortMode: z.enum(["last_prompt", "last_activity", "manual"]).default("last_prompt"),
-  showHostHeaders: z.boolean().default(false),
-  showPinnedSection: z.boolean().default(true),
+    .default("standard")
+    .catch("standard"),
+  rowLayout: z.enum(["quiet", "single", "two-line"]).default("quiet").catch("quiet"),
+  worktreeBadgeMode: z.enum(["full", "icon", "hidden"]).default("full").catch("full"),
+  selectionStyle: z.enum(["accent-bar", "accent-fill", "neutral"]).default("accent-bar").catch("accent-bar"),
+  showProjectIcons: z.boolean().default(true).catch(true),
+  showSearchBar: z.boolean().default(true).catch(true),
+  searchBarShape: z.enum(["pill", "rounded"]).default("rounded").catch("rounded"),
+  searchBarSurface: z.enum(["normal", "glass"]).default("normal").catch("normal"),
+  boldActiveTitle: z.boolean().default(true).catch(true),
+  keepActiveVisibleWhenCollapsed: z.boolean().default(true).catch(true),
+  defaultCollapseSubagents: z.boolean().default(true).catch(true),
+  projectSortMode: z.enum(["manual", "last_prompt", "last_activity"]).default("manual").catch("manual"),
+  sortMode: z.enum(["last_prompt", "last_activity", "manual"]).default("last_prompt").catch("last_prompt"),
+  showHostHeaders: z.boolean().default(false).catch(false),
+  showPinnedSection: z.boolean().default(true).catch(true),
   /** The General project for chats outside any project (~/.paseo-chat). Off: not shown, folder not created. */
-  showGeneral: z.boolean().default(true),
+  showGeneral: z.boolean().default(true).catch(true),
   /** A project's top row pinned to the pinned section leaves the project (nested rows stay put). */
-  pinnedLeaveProject: z.boolean().default(true),
-  showRunningItems: z.boolean().default(true),
-  maxRunningRows: z.number().int().min(SIDEBAR_LIMITS.maxRunningRows.min).max(SIDEBAR_LIMITS.maxRunningRows.max).default(4),
+  pinnedLeaveProject: z.boolean().default(true).catch(true),
+  showRunningItems: z.boolean().default(true).catch(true),
+  maxRunningRows: z
+    .number()
+    .int()
+    .min(SIDEBAR_LIMITS.maxRunningRows.min)
+    .max(SIDEBAR_LIMITS.maxRunningRows.max)
+    .default(4)
+    .catch(4),
   /** Max top-level or direct child sessions shown before folding into "N more"; 0 disables folding. */
-  maxVisibleSessions: z.number().int().min(SIDEBAR_LIMITS.maxVisibleSessions.min).max(SIDEBAR_LIMITS.maxVisibleSessions.max).default(5),
-  olderSessions: z.enum(["general", "all", "off"]).default("general"),
-  olderAfterDays: z.number().int().min(SIDEBAR_LIMITS.olderAfterDays.min).max(SIDEBAR_LIMITS.olderAfterDays.max).default(7),
+  maxVisibleSessions: z
+    .number()
+    .int()
+    .min(SIDEBAR_LIMITS.maxVisibleSessions.min)
+    .max(SIDEBAR_LIMITS.maxVisibleSessions.max)
+    .default(5)
+    .catch(5),
+  olderSessions: z.enum(["general", "all", "off"]).default("general").catch("general"),
+  olderAfterDays: z
+    .number()
+    .int()
+    .min(SIDEBAR_LIMITS.olderAfterDays.min)
+    .max(SIDEBAR_LIMITS.olderAfterDays.max)
+    .default(7)
+    .catch(7),
   // Saved lists may name buttons that are gone ("panes", before 0.10.0); those are dropped.
   hoverActions: z
     .preprocess((value) => (Array.isArray(value) ? value.filter(isHoverAction) : value), z.array(z.enum(HOVER_ACTIONS)))
-    .default(["level-pin", "rename", "archive"]),
+    .default(["level-pin", "rename", "archive"])
+    .catch(["level-pin", "rename", "archive"]),
 });
 
 export type SidebarSettings = z.infer<typeof sidebarSettingsSchema>;
@@ -195,11 +217,23 @@ export interface SidebarGeometry {
   slotX(depth: number): number;
 }
 
+/** Paseo's default `theme.fontSize.base` when Interface font size is at Standard (14px). */
+export const HOST_DEFAULT_BASE_FONT_SIZE = 14;
+
 export function computeGeometry(
-  settings: Pick<SidebarSettings, "densityPreset"> & { readonly fontScale?: FontScale },
+  settings: Pick<SidebarSettings, "densityPreset"> & {
+    readonly fontScale?: FontScale;
+    readonly hostBaseFontSize?: number;
+  },
 ): SidebarGeometry {
   const density = DENSITY_PRESETS[settings.densityPreset] ?? DENSITY_PRESETS.compact;
-  const scale = FONT_SCALE_FACTORS[settings.fontScale ?? "standard"] ?? 1;
+  const pluginScale = FONT_SCALE_FACTORS[settings.fontScale ?? "standard"] ?? 1;
+  const hostBase = settings.hostBaseFontSize;
+  const hostScale =
+    typeof hostBase === "number" && Number.isFinite(hostBase) && hostBase > 0
+      ? Math.max(0.75, Math.min(1.75, hostBase / HOST_DEFAULT_BASE_FONT_SIZE))
+      : 1;
+  const scale = pluginScale * hostScale;
   const titleFontSize = scale === 1 ? density.titleFontSize : Math.max(11, Math.round(density.titleFontSize * scale));
   const subFontSize = scale === 1 ? 11 : Math.max(10, Math.round(11 * scale));
   const titleLine =

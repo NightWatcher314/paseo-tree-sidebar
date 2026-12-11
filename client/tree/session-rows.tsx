@@ -632,6 +632,7 @@ function AgentRowBody({
     title: a.title,
     provider: a.provider,
     status: a.status,
+    backgroundWork: a.backgroundWork,
     requiresAttention: a.requiresAttention,
     attentionReason: a.attentionReason,
     parentAgent: a.parentAgent?.key ?? null,

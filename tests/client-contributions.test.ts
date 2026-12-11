@@ -166,4 +166,31 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     const { client } = fakeClient({ refuse: (method) => method === "addSettingsScreen" });
     assert.throws(() => loadEntry()(client), /refused addSettingsScreen/);
   });
+
+  test("registers toggle-sidebar action and command center item when client.sidebarView is provided (Paseo 0.21+)", async () => {
+    const toggled: string[] = [];
+    const { client, contributions } = fakeClient();
+    const sidebarView = {
+      isActive: (id: string) => id === "tree-sidebar",
+      select: async () => {},
+      selectDefault: async () => {},
+      toggle: async (id: string) => { toggled.push(id); },
+      subscribe: () => () => {},
+    };
+    const clientWithSidebarView = new Proxy(client as Record<string, unknown>, {
+      get(target, prop: string) {
+        if (prop === "sidebarView") return sidebarView;
+        return target[prop];
+      },
+    });
+    const layoutMod = loadClient<Any>("client/workspace-layout.ts");
+    const cleanup = loadEntry([], { "./client/workspace-layout": layoutMod })(clientWithSidebarView);
+    const toggleAction = contributions.find((c) => c.method === "addAction" && c.value === "toggle-sidebar");
+    const toggleCc = contributions.find((c) => c.method === "addCommandCenterItem" && c.value === "toggle-sidebar");
+    assert.ok(toggleAction, "toggle-sidebar action should be registered");
+    assert.ok(toggleCc, "toggle-sidebar command center item should be registered");
+    await toggleAction.spec.run();
+    assert.deepEqual(toggled, ["tree-sidebar"]);
+    assert.doesNotThrow(() => cleanup());
+  });
 });

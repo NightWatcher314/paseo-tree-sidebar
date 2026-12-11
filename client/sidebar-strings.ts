@@ -71,6 +71,7 @@ const en = {
   statusNeedsInput: "Waiting for your input",
   statusFailed: "Failed",
   statusRunning: "Running",
+  statusWaiting: "Waiting",
   statusAttention: "Finished, not yet viewed",
   statusDone: "Idle",
   archiveDone: "Archived. You'll find it in Paseo's archive.",
@@ -86,6 +87,7 @@ const en = {
   unhideFailed: "Couldn't show the project again",
   hiddenMissing: "Not on this host now ({{id}})",
   focusSearchAction: "Focus sidebar search",
+  toggleSidebarAction: "Toggle Tree Sidebar",
 };
 
 const zhCN = {
@@ -158,6 +160,7 @@ const zhCN = {
   statusNeedsInput: "等待你的输入",
   statusFailed: "失败",
   statusRunning: "运行中",
+  statusWaiting: "等待中",
   statusAttention: "已完成，尚未查看",
   statusDone: "空闲",
   archiveDone: "已归档。可在 Paseo 的归档中找到。",
@@ -173,6 +176,7 @@ const zhCN = {
   unhideFailed: "无法重新显示项目",
   hiddenMissing: "当前不在此主机上（{{id}}）",
   focusSearchAction: "聚焦侧边栏搜索",
+  toggleSidebarAction: "切换 Tree Sidebar",
 };
 
 const ko: typeof en = {
@@ -245,6 +249,7 @@ const ko: typeof en = {
   statusNeedsInput: "입력 대기 중",
   statusFailed: "실패",
   statusRunning: "실행 중",
+  statusWaiting: "작업 대기 중",
   statusAttention: "완료 · 미확인",
   statusDone: "대기 중",
   archiveDone: "보관했습니다. Paseo 보관함에서 확인할 수 있습니다.",
@@ -260,6 +265,7 @@ const ko: typeof en = {
   unhideFailed: "프로젝트를 다시 표시하지 못했습니다",
   hiddenMissing: "현재 이 호스트에 없음 ({{id}})",
   focusSearchAction: "사이드바 검색 포커스",
+  toggleSidebarAction: "Tree Sidebar 전환",
 };
 
 export const sidebarText = defineTranslations({

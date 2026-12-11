@@ -42,5 +42,31 @@ test("workspace attention shows only when the row's own agent is unread", () => 
   assert.equal(workspaceIndicator("attention", "done"), null);
   assert.equal(workspaceIndicator("attention", "attention"), "attention");
   assert.equal(workspaceIndicator("running", "done"), "running");
+  assert.equal(workspaceIndicator("waiting", "done"), "waiting");
   assert.equal(workspaceIndicator(undefined, "attention"), null);
+});
+
+test("waiting status ranks between running and attention and reflects live background work", () => {
+  assert.equal(
+    agentBucket({
+      status: "idle",
+      requiresAttention: false,
+      attentionReason: null,
+      parentAgent: null,
+      backgroundWork: { count: 2 },
+    }),
+    "waiting",
+  );
+  assert.equal(
+    agentBucket({
+      status: "running",
+      requiresAttention: false,
+      attentionReason: null,
+      parentAgent: null,
+      backgroundWork: { count: 2 },
+    }),
+    "running",
+  );
+  assert.equal(mostUrgent("attention", "waiting", "done"), "waiting");
+  assert.equal(mostUrgent("running", "waiting", "attention"), "running");
 });

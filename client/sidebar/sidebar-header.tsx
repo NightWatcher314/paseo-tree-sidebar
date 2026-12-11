@@ -44,6 +44,7 @@ function clampPopoverPosition(anchorRight: number, anchorBottom: number): { left
 function statusDotColor(bucket: FilterStatusBucket, p: Palette): string {
   switch (bucket) {
     case "running":
+    case "waiting":
       return p.running;
     case "needs_input":
       return p.warning;
@@ -58,6 +59,8 @@ function statusLabelKey(bucket: FilterStatusBucket) {
   switch (bucket) {
     case "running":
       return "filterStatusRunning" as const;
+    case "waiting":
+      return "filterStatusWaiting" as const;
     case "needs_input":
       return "filterStatusNeedsInput" as const;
     case "attention":
@@ -488,14 +491,27 @@ export const SidebarHeader = memo(function SidebarHeader({
               label={t(statusLabelKey(bucket))}
               radius={visual.chipRadius}
               leading={
-                <View
-                  style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: 4,
-                    backgroundColor: statusDotColor(bucket, p),
-                  }}
-                />
+                bucket === "waiting" ? (
+                  <View
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 4,
+                      borderWidth: 1.5,
+                      borderStyle: "dashed",
+                      borderColor: statusDotColor(bucket, p),
+                    }}
+                  />
+                ) : (
+                  <View
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 4,
+                      backgroundColor: statusDotColor(bucket, p),
+                    }}
+                  />
+                )
               }
               onPress={() => toggleStatus(bucket)}
               p={p}

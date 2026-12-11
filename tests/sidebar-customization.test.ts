@@ -37,7 +37,20 @@ test("sidebar settings: spacing comes from the density preset, and geometry clam
   assert.equal(defaults.rowLayout, "quiet");
   assert.equal(patchSidebarSetting(defaults, "rowLayout", "single").rowLayout, "single");
   assert.equal(patchSidebarSetting(defaults, "rowLayout", "two-line").rowLayout, "two-line");
-  assert.throws(() => sidebarSettingsSchema.parse({ rowLayout: "three-line" }));
+  // Out-of-range or stale enum values fall back per field while preserving sibling settings.
+  const recovered = sidebarSettingsSchema.parse({
+    rowLayout: "three-line",
+    fontScale: "xl",
+    maxRunningRows: 99,
+    showHostHeaders: true,
+    showProjectIcons: false,
+  });
+  assert.equal(recovered.rowLayout, "quiet");
+  assert.equal(recovered.fontScale, "standard");
+  assert.equal(recovered.maxRunningRows, 4);
+  assert.equal(recovered.showHostHeaders, true);
+  assert.equal(recovered.showProjectIcons, false);
+  assert.equal(defaults.showProjectIcons, true);
   assert.equal(defaults.selectionStyle, "accent-bar");
   assert.equal(defaults.showSearchBar, true);
   assert.equal(defaults.showHostHeaders, false);
@@ -78,6 +91,14 @@ test("sidebar settings: spacing comes from the density preset, and geometry clam
 
   const gLarge = computeGeometry({ densityPreset: "standard", fontScale: "large" });
   assert.equal(gLarge.titleFontSize, 17);
+
+  // Paseo 0.21 theme.fontSize.base scales cleanly relative to the 14px default and leaves default unchanged.
+  const gHostDefault = computeGeometry({ densityPreset: "compact", fontScale: "standard", hostBaseFontSize: 14 });
+  assert.equal(gHostDefault.titleFontSize, g.titleFontSize);
+  assert.equal(gHostDefault.rowMinHeight, g.rowMinHeight);
+  const gHostLarge = computeGeometry({ densityPreset: "compact", fontScale: "standard", hostBaseFontSize: 18 });
+  assert.ok(gHostLarge.titleFontSize > g.titleFontSize);
+  assert.ok(gHostLarge.rowMinHeight >= g.rowMinHeight);
   assert.equal(gLarge.subFontSize, 13);
   assert.equal(gLarge.titleLine, 25);
   assert.equal(gLarge.subLine, 18);
@@ -240,7 +261,8 @@ test("hover buttons default to level pin, rename and archive; ids no longer offe
   // Saved by 0.9.x and earlier, when "panes" was a button: the rest of the choice stays.
   assert.deepEqual(sidebarSettingsSchema.parse({ hoverActions: ["level-pin", "panes", "rename"] }).hoverActions, ["level-pin", "rename"]);
   assert.deepEqual(sidebarSettingsSchema.parse({ hoverActions: ["delete"] }).hoverActions, []);
-  assert.equal(sidebarSettingsSchema.safeParse({ hoverActions: "level-pin" }).success, false);
+  // Malformed non-array values recover to default hoverActions instead of breaking settings parse.
+  assert.deepEqual(sidebarSettingsSchema.parse({ hoverActions: "level-pin" }).hoverActions, ["level-pin", "rename", "archive"]);
 });
 
 test("level pins toggle and keep pin order", async () => {

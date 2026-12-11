@@ -458,7 +458,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
               </View>
             ) : failed ? null : (
               // A heartbeat between runs waits; only work that is doing something spins.
-              <StatusMark bucket={isWaitingEntry(entry) ? "done" : "running"} p={p} />
+              <StatusMark bucket={isWaitingEntry(entry) ? "waiting" : "running"} p={p} />
             )}
           </View>
         </>

@@ -103,6 +103,7 @@ import {
   parseFocusedRunningTab,
   useFocusedRunningTabKey,
   useOptionalOpenPanel,
+  useOptionalSidebarView,
   useOptionalWorkspaceLayout,
   type OpenPluginPanel,
   type WorkspaceLayoutGetter,
@@ -199,6 +200,7 @@ export function NestedSidebar(
 ) {
   const workspaceLayout = useOptionalWorkspaceLayout(view.workspaceLayout);
   const openPanel = useOptionalOpenPanel(view.openPanel);
+  const sidebarView = useOptionalSidebarView();
   // The free chat folder is a project like the others, drawn as "General" (see `isChatProject`).
   const { settings, patch: patchSetting } = useSidebarSettingsValues();
   const { t: tc } = useTranslation(chatText);
@@ -416,9 +418,15 @@ export function NestedSidebar(
   const focusedSubagentEntryKey = focusedRunning?.entryKey ?? null;
   const hasFocusedSubagentTab = focusedRunning !== null;
 
+  const hostBaseFontSize = view.theme.fontSize?.base;
   const g = useMemo(
-    () => computeGeometry({ densityPreset: settings.densityPreset, fontScale: settings.fontScale }),
-    [settings.densityPreset, settings.fontScale],
+    () =>
+      computeGeometry({
+        densityPreset: settings.densityPreset,
+        fontScale: settings.fontScale,
+        hostBaseFontSize,
+      }),
+    [settings.densityPreset, settings.fontScale, hostBaseFontSize],
   );
 
   // Top-level aggregated status queries replace 7-9 per-row/per-project collection subscriptions
@@ -2027,7 +2035,10 @@ export function NestedSidebar(
     headerFocusRef.current?.();
   }, [showHeader]);
 
+  const sidebarViewRef = useRef(sidebarView);
+  sidebarViewRef.current = sidebarView;
   const handleFocusSearch = useCallback(() => {
+    if (sidebarViewRef.current && !sidebarViewRef.current.isActive("tree-sidebar")) return;
     setReordering(false);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
     if (headerFocusRef.current) {

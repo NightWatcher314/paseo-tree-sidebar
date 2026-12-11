@@ -81,6 +81,7 @@ describe("computeDescendantSummaries", () => {
     assert.deepEqual(summaries.get("ws-nested"), {
       totalCount: 0,
       runningCount: 0,
+      waitingCount: 0,
       hasActiveDescendants: false,
       hasPendingPermission: false,
       urgentBelow: "done",
@@ -92,6 +93,7 @@ describe("computeDescendantSummaries", () => {
     assert.deepEqual(summaries.get("ag-child-1"), {
       totalCount: 1,
       runningCount: 0,
+      waitingCount: 0,
       hasActiveDescendants: false,
       hasPendingPermission: true,
       urgentBelow: "needs_input",
@@ -104,6 +106,7 @@ describe("computeDescendantSummaries", () => {
     assert.deepEqual(summaries.get("ws-1"), {
       totalCount: 3,
       runningCount: 1,
+      waitingCount: 0,
       hasActiveDescendants: true,
       hasPendingPermission: true,
       urgentBelow: "needs_input",
@@ -138,6 +141,7 @@ describe("computeDescendantSummaries", () => {
     assert.deepEqual(summaries.get("ws-1"), {
       totalCount: 1,
       runningCount: 0,
+      waitingCount: 0,
       hasActiveDescendants: true,
       hasPendingPermission: false,
       urgentBelow: "needs_input",
@@ -145,6 +149,42 @@ describe("computeDescendantSummaries", () => {
       failedCount: 0,
     });
     assert.equal(computeProjectPendingPermissions(blocks, summaries, status).has("p1"), false);
+  });
+
+  test("aggregates waiting descendants and ranks waiting between running and attention", () => {
+    const blocks: ProjectTree[] = [
+      {
+        projectKey: "p1",
+        roots: [
+          {
+            kind: "workspace",
+            key: "ws-1",
+            agentKey: "ag-root",
+            children: [
+              { kind: "agent", key: "ag-wait", ownsWorkspace: false, children: [] },
+              { kind: "agent", key: "ag-att", ownsWorkspace: false, children: [] },
+            ],
+          },
+        ],
+      },
+    ];
+    const status = new Map<string, AgentStatusEntry>([
+      ["ag-root", { bucket: "done", activeTurn: false }],
+      ["ag-wait", { bucket: "waiting", activeTurn: false }],
+      ["ag-att", { bucket: "attention", activeTurn: false }],
+    ]);
+    const summaries = computeDescendantSummaries(blocks, status);
+    assert.equal(summaries.get("ws-1")?.waitingCount, 1);
+    assert.equal(summaries.get("ws-1")?.urgentBelow, "waiting");
+
+    const urgency = computeProjectUrgency([
+      { key: `p1${PROJECT_INDICATOR_SEP}attention`, items: [1] },
+      { key: `p1${PROJECT_INDICATOR_SEP}waiting`, items: [1] },
+      { key: `p2${PROJECT_INDICATOR_SEP}waiting`, items: [1] },
+      { key: `p2${PROJECT_INDICATOR_SEP}running`, items: [1] },
+    ]);
+    assert.equal(urgency.get("p1"), "waiting");
+    assert.equal(urgency.get("p2"), "running");
   });
 
   test("computeProjectPendingPermissions detects pending permission on root agent itself", () => {

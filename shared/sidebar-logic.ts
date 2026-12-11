@@ -189,7 +189,7 @@ export function sortProjectBlocksByMode<T extends ProjectTree>(
   return scored.map((entry) => entry.block);
 }
 
-export const FILTER_STATUS_BUCKETS = ["running", "needs_input", "attention", "failed"] as const;
+export const FILTER_STATUS_BUCKETS = ["running", "waiting", "needs_input", "attention", "failed"] as const;
 export type FilterStatusBucket = (typeof FILTER_STATUS_BUCKETS)[number];
 
 export interface SidebarFilter {
@@ -244,6 +244,7 @@ function matchesStatusFilter(
 ): boolean {
   if (!status) return false;
   if (statuses.has("running") && (status.bucket === "running" || status.activeTurn)) return true;
+  if (statuses.has("waiting") && status.bucket === "waiting") return true;
   if (statuses.has("needs_input") && (status.bucket === "needs_input" || status.pendingPermission)) return true;
   if (statuses.has("attention") && status.bucket === "attention") return true;
   if (statuses.has("failed") && status.bucket === "failed") return true;
@@ -402,7 +403,7 @@ export interface CapSessionOptions {
 
 const EMPTY_HIDDEN_STATUS: HiddenStatusSummary = { waitingCount: 0, failedCount: 0, unreadCount: 0 };
 
-/** True when a node or any descendant is actively running, waiting for input/permission, or failed. */
+/** True when a node or any descendant is actively running, waiting on background work, waiting for input/permission, or failed. */
 export function isNodeUrgentForCap(
   node: TreeNode,
   agentStatus: ReadonlyMap<string, AgentStatusEntry>,
@@ -414,6 +415,7 @@ export function isNodeUrgentForCap(
     if (
       status &&
       (status.bucket === "running" ||
+        status.bucket === "waiting" ||
         status.bucket === "needs_input" ||
         status.bucket === "failed" ||
         status.activeTurn ||
@@ -426,6 +428,7 @@ export function isNodeUrgentForCap(
   return Boolean(
     summary &&
       (summary.runningCount > 0 ||
+        summary.waitingCount > 0 ||
         summary.needsCount > 0 ||
         summary.failedCount > 0 ||
         summary.hasActiveDescendants ||

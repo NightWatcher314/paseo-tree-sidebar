@@ -8,7 +8,7 @@ import type { SelectionStyle } from "../shared/sidebar-settings";
 // same sidebar. The plugin theme exposes fewer tokens than the app, so the status dot band is
 // chosen here by the theme's brightness.
 
-export type Bucket = "needs_input" | "failed" | "running" | "attention" | "done";
+export type Bucket = "needs_input" | "failed" | "running" | "waiting" | "attention" | "done";
 
 /** Title line box; the status slot shares it so marks centre on the first line. */
 export const TITLE_LINE = 20;

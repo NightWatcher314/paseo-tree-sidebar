@@ -108,10 +108,17 @@ function StatusRing({ color }: { color: string }) {
   );
 }
 
+// Paseo 0.21 waiting mark: a still 10px circle stroked with eight equal dashes (no center dot).
+const WAITING_RING_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none">' +
+  '<circle cx="6" cy="6" r="4.25" stroke="currentColor" stroke-width="1.5" stroke-dasharray="1.669 1.669" transform="rotate(-90 6 6)"/>' +
+  "</svg>";
+
 const STATUS_LABEL = {
   needs_input: "statusNeedsInput",
   failed: "statusFailed",
   running: "statusRunning",
+  waiting: "statusWaiting",
   attention: "statusAttention",
   done: "statusDone",
 } as const satisfies Record<Bucket, string>;
@@ -121,7 +128,13 @@ export function StatusMark({ bucket, p }: { bucket: Bucket; p: Palette }) {
   const { t } = useTranslation(sidebarText);
   let mark: ReactNode;
   if (bucket === "running") mark = <StatusRing color={p.running} />;
-  else if (bucket === "needs_input") mark = <Icon name="CircleAlert" size={12} color={p.warning} />;
+  else if (bucket === "waiting") {
+    mark = (
+      <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
+        <Icon icon={{ svg: WAITING_RING_SVG }} size={12} color={p.running} />
+      </View>
+    );
+  } else if (bucket === "needs_input") mark = <Icon name="CircleAlert" size={12} color={p.warning} />;
   else {
     const color = bucket === "failed" ? p.danger : bucket === "attention" ? p.success : p.idle;
     mark = (
@@ -153,15 +166,19 @@ export function isAgentTurnActive(status: PluginAgentSnapshot["status"]) {
 
 /**
  * A row's state. A sub-agent's "finished" is not unread: the agent that started it takes its
- * result, so only failures, questions and running turns surface from below.
+ * result, so only failures, questions, running turns, and waiting work surface from below.
  */
 export function agentBucket(
-  a: Pick<PluginAgentSnapshot, "status" | "requiresAttention" | "attentionReason"> & { readonly parentAgent: unknown },
+  a: Pick<PluginAgentSnapshot, "status" | "requiresAttention" | "attentionReason"> & {
+    readonly parentAgent: unknown;
+    readonly backgroundWork?: { readonly count: number } | null;
+  },
   hasPendingPermission = false,
 ): Bucket {
   if (a.status === "error" || a.attentionReason === "error") return "failed";
   if (hasPendingPermission || (a.requiresAttention && a.attentionReason === "permission")) return "needs_input";
   if (isAgentTurnActive(a.status)) return "running";
+  if ((a.backgroundWork?.count ?? 0) > 0) return "waiting";
   if (a.requiresAttention && a.attentionReason === "finished" && a.parentAgent === null) return "attention";
   return "done";
 }
@@ -197,7 +214,7 @@ export function ProviderMark({ provider, hostId, p }: { provider: string; hostId
 }
 
 /** States worth surfacing on a folded row, most urgent first. "done" is never surfaced. */
-export const URGENT: readonly Bucket[] = ["needs_input", "failed", "running", "attention"];
+export const URGENT: readonly Bucket[] = ["needs_input", "failed", "running", "waiting", "attention"];
 
 /** The most urgent of several states; "done" when none is urgent. */
 export function mostUrgent(...buckets: readonly (Bucket | null | undefined)[]): Bucket {

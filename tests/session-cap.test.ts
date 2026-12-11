@@ -27,8 +27,27 @@ describe("maxVisibleSessions setting & capSessionNodes", () => {
     assert.equal(SIDEBAR_LIMITS.maxVisibleSessions.max, 20);
     assert.equal(sidebarSettingsSchema.parse({ maxVisibleSessions: 0 }).maxVisibleSessions, 0);
     assert.equal(sidebarSettingsSchema.parse({ maxVisibleSessions: 20 }).maxVisibleSessions, 20);
-    assert.throws(() => sidebarSettingsSchema.parse({ maxVisibleSessions: -1 }));
-    assert.throws(() => sidebarSettingsSchema.parse({ maxVisibleSessions: 21 }));
+    // Out-of-range values fall back per field instead of rejecting the whole settings object.
+    assert.equal(sidebarSettingsSchema.parse({ maxVisibleSessions: -1 }).maxVisibleSessions, 5);
+    assert.equal(sidebarSettingsSchema.parse({ maxVisibleSessions: 21 }).maxVisibleSessions, 5);
+  });
+
+  it("treats waiting sessions and waiting descendants as urgent for cap folding", () => {
+    const waitingLeaf = ag("ag:waiting-child");
+    const parent = ws("ws:parent", "ag:parent", [waitingLeaf]);
+    const selfWaiting = ws("ws:waiting", "ag:self-waiting");
+    const idle = ws("ws:idle", "ag:idle");
+    const blocks: ProjectTree[] = [{ projectKey: "p1", roots: [parent, selfWaiting, idle] }];
+    const status = new Map<string, AgentStatusEntry>([
+      ["ag:parent", { bucket: "done", activeTurn: false }],
+      ["ag:waiting-child", { bucket: "waiting", activeTurn: false }],
+      ["ag:self-waiting", { bucket: "waiting", activeTurn: false }],
+      ["ag:idle", { bucket: "done", activeTurn: false }],
+    ]);
+    const summaries = computeDescendantSummaries(blocks, status);
+    assert.equal(isNodeUrgentForCap(parent, status, summaries), true);
+    assert.equal(isNodeUrgentForCap(selfWaiting, status, summaries), true);
+    assert.equal(isNodeUrgentForCap(idle, status, summaries), false);
   });
 
   it("disables folding when threshold is 0", () => {
