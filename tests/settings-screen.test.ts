@@ -547,6 +547,8 @@ describe("LivePreview parity and collapsible narrow mode", () => {
           }),
         },
         "../tree/row": {
+          ELBOW_PIN_HALF: 9,
+          ELBOW_PIN_HEIGHT: 18,
           HOVER_ICON: {
             "level-pin": "Pin",
             rename: "Pencil",
@@ -555,6 +557,7 @@ describe("LivePreview parity and collapsible narrow mode", () => {
             "copy-path": "Copy",
             archive: "Archive",
           },
+          SOLID_PIN_SVG: "<svg/>",
           SUB_LINE: 16,
           SubLine: "SubLine",
         },

@@ -1987,13 +1987,12 @@ export function NestedSidebar(
 
   // Pinned rows are the tree's own rows, drawn again in the pinned section. They fold on their
   // own (a saved group per row), are not dragged or measured, and leave the project's copy to
-  // carry the row's selection details and jump highlight.
-  const pinnedCtx: Ctx = useMemo(() => {
-    const step = ctx.g.indentStep;
-    return {
+  // carry the row's selection details and jump highlight. Keeping `ctx.g` aligns their leading
+  // elbow pin (`x = x0`) and provider mark directly with depth-0 rows in projects below.
+  const pinnedCtx: Ctx = useMemo(
+    () => ({
       ...ctx,
       pinnedScope: true,
-      g: { ...ctx.g, slotX: (depth: number) => ctx.g.slotX(depth) - step, connectorX: (column: number) => ctx.g.connectorX(column) - step },
       lanes: EMPTY_KEYED_STORE,
       dragItems: EMPTY_KEYED_STORE,
       nodeOpen: pinnedNodeOpenStore,
@@ -2004,8 +2003,9 @@ export function NestedSidebar(
       setRowDescriptor: () => {},
       flashing: EMPTY_KEYED_STORE,
       filterDimmed: EMPTY_KEYED_STORE,
-    };
-  }, [ctx, pinnedNodeOpenStore]);
+    }),
+    [ctx, pinnedNodeOpenStore],
+  );
   const nodeByKey = useMemo(() => {
     const map = new Map<string, TreeNode>();
     const walk = (nodes: readonly TreeNode[]) => {

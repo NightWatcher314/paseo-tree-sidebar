@@ -41,10 +41,10 @@ import {
   pinnedProject,
   readSelectionModifiers,
   Row,
+  type RowPin,
   RowCapsule,
   HoverActions,
   levelPinItem,
-  PinMark,
   titleStyle,
   Glyph,
 } from "./row";
@@ -400,6 +400,16 @@ function WorkspaceRowBody({
     </>
   );
 
+  const showHoverPin =
+    settings.hoverActions.includes("level-pin") && !archive.confirming && !cleanup.confirming && !rename.editing;
+  const rowPin: RowPin = {
+    global: rowPinned,
+    level: levelPinned,
+    showOnHover: showHoverPin,
+    label: rowPinned ? te("unpin") : levelPinned ? te("unpinLevel") : te("pinLevel"),
+    onPress: rowPinned ? togglePin : () => ctx.toggleLevelPin(node.key),
+  };
+
   return (
     <>
     {modal}
@@ -410,6 +420,7 @@ function WorkspaceRowBody({
       active={active}
       selected={rowSelected}
       onToggleSelect={() => ctx.toggleSelectRow(node.key)}
+      pin={rowPin}
       label={t("openRow", { name: label })}
       onPress={(e) => {
         if (ctx.handleRowSelect(node.key, readSelectionModifiers(e))) open_();
@@ -450,12 +461,11 @@ function WorkspaceRowBody({
             {label}
           </Text>
         );
-        const pins = actions ? null : <PinMark global={rowPinned} level={levelPinned} ctx={ctx} />;
         const status = (
           <>
             {actions ? (
               <View style={{ flexDirection: "row", gap: 2 }}>
-                <HoverActions items={buildMenuItems()} unpin={rowPinned ? togglePin : undefined} ctx={ctx} />
+                <HoverActions items={buildMenuItems()} ctx={ctx} />
                 {bucket === "needs_input" ? <StatusMark bucket={bucket} p={p} /> : null}
               </View>
             ) : (
@@ -485,7 +495,6 @@ function WorkspaceRowBody({
               <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
                 {title}
                 <PinnedProjectChip node={node} depth={depth} ctx={ctx} />
-                {pins}
                 {iconBadge}
                 {showInlineTerminals ? <TerminalChips workspaceKey={node.key} ctx={ctx} /> : null}
                 {ws.additions !== null && ws.deletions !== null ? <DiffCount additions={ws.additions} deletions={ws.deletions} ctx={ctx} /> : null}
@@ -495,7 +504,7 @@ function WorkspaceRowBody({
             </>
           );
         } else {
-          // Minimal: title, pins and status only; the rest is in the card. Two lines: a quiet second
+          // Minimal: title and status only; the rest is in the card. Two lines: a quiet second
           // line, only when the row has something for it.
           const project = pinnedProject(node, depth, ctx);
           const branchText = worktree && badge && showFullBadge ? <WorktreeBranchText info={worktree} spec={badge} p={p} /> : null;
@@ -519,8 +528,7 @@ function WorkspaceRowBody({
             <>
               <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
                 {title}
-                {pins}
-                {/* "Same checkout as above" is one small icon: it stays beside the title like the pins. */}
+                {/* "Same checkout as above" is one small icon: it stays beside the title. */}
                 {layout === "two-line" ? iconBadge : null}
                 {status}
               </View>
@@ -856,6 +864,16 @@ function AgentRowBody({
     </>
   );
 
+  const showHoverPin =
+    settings.hoverActions.includes("level-pin") && !archive.confirming && !cleanup.confirming && !rename.editing;
+  const rowPin: RowPin = {
+    global: pinned,
+    level: levelPinned,
+    showOnHover: showHoverPin,
+    label: pinned ? te("unpin") : levelPinned ? te("unpinLevel") : te("pinLevel"),
+    onPress: pinned ? togglePin : () => ctx.toggleLevelPin(node.key),
+  };
+
   return (
     <>
     {modal}
@@ -866,6 +884,7 @@ function AgentRowBody({
       active={active}
       selected={rowSelected}
       onToggleSelect={() => ctx.toggleSelectRow(node.key)}
+      pin={rowPin}
       label={t("openAgentRow", { name: agent.label })}
       onPress={(e) => {
         if (ctx.handleRowSelect(node.key, readSelectionModifiers(e))) {
@@ -898,12 +917,11 @@ function AgentRowBody({
             {agent.label}
           </Text>
         );
-        const pins = actions ? null : <PinMark global={pinned} level={levelPinned} ctx={ctx} />;
         const status = (
           <>
             {actions ? (
               <View style={{ flexDirection: "row", gap: 2 }}>
-                <HoverActions items={buildMenuItems()} unpin={pinned ? togglePin : undefined} ctx={ctx} />
+                <HoverActions items={buildMenuItems()} ctx={ctx} />
                 {bucket === "needs_input" ? <StatusMark bucket={bucket} p={p} /> : null}
               </View>
             ) : (
@@ -923,7 +941,6 @@ function AgentRowBody({
               <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
                 {title}
                 <PinnedProjectChip node={node} depth={depth} ctx={ctx} />
-                {pins}
                 {iconBadge}
                 {foreign}
                 {ownWorkspace && showInlineTerminals ? <TerminalChips workspaceKey={ownWorkspace} ctx={ctx} /> : null}
@@ -954,7 +971,6 @@ function AgentRowBody({
             <>
               <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
                 {title}
-                {pins}
                 {layout === "two-line" ? iconBadge : null}
                 {status}
               </View>

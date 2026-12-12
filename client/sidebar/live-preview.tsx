@@ -12,7 +12,7 @@ import {
 } from "../../shared/sidebar-settings";
 import { selectionColors, type Bucket, type Palette } from "../look";
 import { ProviderMark, StatusMark } from "../marks";
-import { HOVER_ICON, SUB_LINE, SubLine } from "../tree/row";
+import { ELBOW_PIN_HALF, ELBOW_PIN_HEIGHT, HOVER_ICON, SOLID_PIN_SVG, SUB_LINE, SubLine } from "../tree/row";
 import { shortCount } from "../../shared/sidebar-logic";
 import { chatText } from "../chat-strings";
 import { sidebarText } from "../sidebar-strings";
@@ -350,8 +350,15 @@ function PreviewRowView({
   const sel = selectionColors(p, settings.selectionStyle);
   const active = row.active === true;
   const showBorder = active && sel.borderColor !== "transparent";
-  // Pinned rows sit one step left, as in the tree: no project rail above them.
-  const left = guides ? g.slotX(row.depth) : g.slotX(row.depth) - g.indentStep;
+  // Pinned rows share the same leading slot as depth-0 project rows so their left elbow pin
+  // (`x = x0`) and provider mark align vertically with projects below.
+  const left = g.slotX(row.depth);
+  const own = g.clampedDepth(row.depth);
+  const isPinned = Boolean(row.topPin || row.levelPin);
+  const showHoverPin = Boolean(row.hovered && !isPinned && settings.hoverActions.includes("level-pin"));
+  const showElbowPin = isPinned || showHoverPin;
+  const pinTop = Math.round(g.elbowY - ELBOW_PIN_HALF);
+  const pinBottom = pinTop + ELBOW_PIN_HEIGHT;
   const subFont = g.subFontSize ?? 11;
   const subHeight = g.subLine ?? SUB_LINE;
   const title = (
@@ -393,13 +400,6 @@ function PreviewRowView({
         <Text style={{ fontSize: subFont, color: p.muted, fontVariant: ["tabular-nums"] }}>{row.terminalCount}</Text>
       </View>
     ) : null;
-  const pins =
-    row.topPin || row.levelPin ? (
-      <View style={{ flexDirection: "row", gap: 2, transform: [{ translateY: 1 }] }}>
-        {row.topPin ? <Icon name="Pin" size={11} color={p.accent} /> : null}
-        {row.levelPin ? <Icon name="Pin" size={11} color={p.muted} /> : null}
-      </View>
-    ) : null;
   const marks = (
     <>
       {row.capsule ? <PreviewCapsule capsule={row.capsule} fontSize={subFont} p={p} /> : null}
@@ -438,13 +438,54 @@ function PreviewRowView({
         <View style={{ position: "absolute", left: 2, top: 4, bottom: 4, width: 3, borderRadius: 2, backgroundColor: sel.barColor }} />
       ) : null}
       {guides
-        ? Array.from({ length: row.depth + 1 }, (_, column) => (
-            <View
-              key={column}
-              style={{ position: "absolute", left: g.connectorX(column) - 0.5, top: -2, bottom: -2, width: 1, backgroundColor: p.guide }}
-            />
-          ))
+        ? Array.from({ length: own + 1 }, (_, column) => {
+            const x = g.connectorX(column) - 0.5;
+            if (column === own && showElbowPin) {
+              return (
+                <View key={column} pointerEvents="none" style={{ position: "absolute", left: x, top: -2, bottom: -2, width: 1 }}>
+                  {pinTop > -2 ? (
+                    <View style={{ position: "absolute", left: 0, top: 0, height: pinTop + 2, width: 1, backgroundColor: p.guide }} />
+                  ) : null}
+                  <View style={{ position: "absolute", left: 0, top: pinBottom + 2, bottom: 0, width: 1, backgroundColor: p.guide }} />
+                </View>
+              );
+            }
+            return (
+              <View
+                key={column}
+                style={{ position: "absolute", left: x, top: -2, bottom: -2, width: 1, backgroundColor: p.guide }}
+              />
+            );
+          })
         : null}
+      {showElbowPin ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: g.connectorX(own) - 8,
+            top: pinTop,
+            width: 16,
+            height: ELBOW_PIN_HEIGHT,
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 2,
+          }}
+        >
+          <View
+            style={{
+              opacity: row.topPin ? 1 : row.levelPin ? 0.68 : 0.78,
+              transform: [{ translateY: 1 }],
+            }}
+          >
+            {isPinned ? (
+              <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={row.topPin ? p.accent : p.foreground} />
+            ) : (
+              <Icon name="Pin" size={12} color={p.muted} />
+            )}
+          </View>
+        </View>
+      ) : null}
       {row.provider ? (
         <ProviderMark provider={row.provider} p={p} />
       ) : (
@@ -465,20 +506,12 @@ function PreviewRowView({
           {badge}
           {terminalChip}
           {diff}
-          {row.hovered ? (
-            <HoverButtons settings={settings} g={g} p={p} />
-          ) : (
-            <>
-              {pins}
-              {marks}
-            </>
-          )}
+          {row.hovered ? <HoverButtons settings={settings} g={g} p={p} /> : marks}
         </>
       ) : layout === "quiet" ? (
-        // Minimal: title, pins and status; the rest waits in the card the tree opens on hover.
+        // Minimal: title and status; the rest waits in the card the tree opens on hover.
         <>
           {title}
-          {row.hovered ? null : pins}
           <View style={{ flex: 1 }} />
           {end}
         </>
@@ -486,7 +519,6 @@ function PreviewRowView({
         <View style={{ flex: 1, minWidth: 0, gap: g.lineGap }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
             {title}
-            {row.hovered ? null : pins}
             {settings.worktreeBadgeMode === "icon" ? badge : null}
             <View style={{ flex: 1 }} />
             {end}
@@ -525,15 +557,13 @@ function WorktreeBadge({ mode, fontSize, p }: { mode: SidebarSettings["worktreeB
 }
 
 function HoverButtons({ settings, g, p }: { settings: SidebarSettings; g: SidebarGeometry; p: Palette }) {
-  const ids = settings.hoverActions;
+  const ids = settings.hoverActions.filter((id) => id !== "level-pin");
   if (ids.length === 0) return null;
   return (
     <View style={{ flexDirection: "row", gap: 2 }}>
       {ids.map((id) => (
         <View key={id} style={{ width: 20, height: g.titleLine, alignItems: "center", justifyContent: "center" }}>
-          <View style={{ transform: [{ translateY: id === "level-pin" ? 1 : 0 }] }}>
-            <Icon name={HOVER_ICON[id]} size={13} color={p.muted} />
-          </View>
+          <Icon name={HOVER_ICON[id]} size={13} color={p.muted} />
         </View>
       ))}
     </View>

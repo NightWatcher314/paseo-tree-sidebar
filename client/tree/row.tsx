@@ -123,8 +123,123 @@ export function DragItem({
 
 // ── Row chrome ─────────────────────────────────────────────────────────
 
+/** Solid pin icon used for pinned rows in the left elbow slot so they read clearly against provider icons. */
+export const SOLID_PIN_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M12 17v5" fill="none" stroke-width="2.2"/>' +
+  '<path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>' +
+  "</svg>";
+
+export const ELBOW_PIN_HEIGHT = 18;
+export const ELBOW_PIN_HALF = ELBOW_PIN_HEIGHT / 2;
+
+export interface RowPin {
+  /** Pinned to the top section (accent color). Takes precedence over `level` in the single elbow slot. */
+  readonly global: boolean;
+  /** Pinned within its sibling level. */
+  readonly level: boolean;
+  /** Whether hovering an unpinned desktop row reveals the level-pin button at the elbow. */
+  readonly showOnHover: boolean;
+  /** Accessible label for the click action (unpin global, unpin level, or pin within level). */
+  readonly label: string;
+  readonly onPress: () => void;
+}
+
+/**
+ * Pin mark & toggle button sitting on the row's tree-connector elbow (left of the provider icon):
+ * - Top-pinned: solid accent pin (PinOff on button hover)
+ * - Level-pinned: solid muted-foreground pin (PinOff on button hover)
+ * - Unpinned (desktop hover only): outline Pin
+ * Non-interactive static mark on compact/mobile or during batch selection.
+ */
+export function ElbowPin({
+  depth,
+  pin,
+  interactive,
+  ctx,
+}: {
+  depth: number;
+  pin: RowPin;
+  interactive: boolean;
+  ctx: Ctx;
+}) {
+  const [hovered, setHovered] = useState(false);
+  useEffect(() => {
+    setHovered(false);
+  }, [pin.global, pin.level]);
+  const { p, g } = ctx;
+  const own = g.clampedDepth(depth);
+  const left = g.connectorX(own) - 8;
+  const top = Math.round(g.elbowY - ELBOW_PIN_HALF);
+  const pinned = pin.global || pin.level;
+  const color = pin.global ? p.accent : pinned ? p.foreground : hovered ? p.foreground : p.muted;
+  const opacity = pin.global ? 1 : pinned ? (hovered ? 1 : 0.68) : hovered ? 1 : 0.78;
+  const glyph = pinned ? (
+    hovered && interactive ? (
+      <Icon name="PinOff" size={12} color={color} />
+    ) : (
+      <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={color} />
+    )
+  ) : (
+    <Icon name="Pin" size={12} color={color} />
+  );
+  const iconNode = (
+    <View style={{ opacity, transform: [{ translateY: 1 }] }}>
+      {glyph}
+    </View>
+  );
+
+  if (!interactive) {
+    return (
+      <View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          left,
+          top,
+          width: 16,
+          height: ELBOW_PIN_HEIGHT,
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 2,
+        }}
+      >
+        {iconNode}
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={pin.label}
+      hitSlop={{ top: 4, bottom: 4, left: 4, right: 2 }}
+      onPress={(e) => {
+        e.stopPropagation();
+        ctx.guard(pin.onPress)();
+      }}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      style={{
+        position: "absolute",
+        left,
+        top,
+        width: 16,
+        height: ELBOW_PIN_HEIGHT,
+        borderRadius: 5,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: hovered ? p.pressed : "transparent",
+        zIndex: 2,
+      }}
+    >
+      {iconNode}
+    </Pressable>
+  );
+}
+
 /** Tree connectors: ancestor lines that continue past this row, then this row's elbow. */
-export const Connectors = memo(function Connectors({ ctx }: { ctx: Ctx }) {
+export const Connectors = memo(function Connectors({ ctx, pinOccupied = false }: { ctx: Ctx; pinOccupied?: boolean }) {
   const { continues, last } = useContext(TrailContext);
   const color = ctx.p.guide;
   const { g } = ctx;
@@ -142,6 +257,8 @@ export const Connectors = memo(function Connectors({ ctx }: { ctx: Ctx }) {
       if (col < own) ancestorCols.add(col);
     }
   }
+  const pinTop = Math.round(g.elbowY - ELBOW_PIN_HALF);
+  const pinBottom = pinTop + ELBOW_PIN_HEIGHT;
   return (
     <>
       {[...ancestorCols].map((column) => (
@@ -151,28 +268,47 @@ export const Connectors = memo(function Connectors({ ctx }: { ctx: Ctx }) {
           style={{ position: "absolute", left: x(column), top: -2, bottom: -2, width: 1, backgroundColor: color }}
         />
       ))}
-      <View
-        pointerEvents="none"
-        style={{
-          position: "absolute",
-          left: x(own),
-          top: -2,
-          width: 1,
-          backgroundColor: color,
-          ...(last ? { height: g.elbowY + 2.5 } : { bottom: -2 }),
-        }}
-      />
-      <View
-        pointerEvents="none"
-        style={{
-          position: "absolute",
-          left: x(own),
-          top: g.elbowY - 0.5,
-          width: tick,
-          height: 1,
-          backgroundColor: color,
-        }}
-      />
+      {pinOccupied ? (
+        <>
+          {pinTop > -2 ? (
+            <View
+              pointerEvents="none"
+              style={{ position: "absolute", left: x(own), top: -2, height: pinTop + 2, width: 1, backgroundColor: color }}
+            />
+          ) : null}
+          {!last ? (
+            <View
+              pointerEvents="none"
+              style={{ position: "absolute", left: x(own), top: pinBottom, bottom: -2, width: 1, backgroundColor: color }}
+            />
+          ) : null}
+        </>
+      ) : (
+        <>
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: x(own),
+              top: -2,
+              width: 1,
+              backgroundColor: color,
+              ...(last ? { height: g.elbowY + 2.5 } : { bottom: -2 }),
+            }}
+          />
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: x(own),
+              top: g.elbowY - 0.5,
+              width: tick,
+              height: 1,
+              backgroundColor: color,
+            }}
+          />
+        </>
+      )}
     </>
   );
 });
@@ -192,6 +328,7 @@ export function Row({
   active,
   selected = false,
   onToggleSelect,
+  pin,
   label,
   onPress,
   onLongPress,
@@ -205,6 +342,7 @@ export function Row({
   active: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
+  pin?: RowPin;
   label: string;
   onPress(event?: GestureResponderEvent): void;
   onLongPress?: () => void;
@@ -238,6 +376,9 @@ export function Row({
   const showBorder = selected || flashing || (active && sel.borderColor !== "transparent");
   const opacity = useReveal();
   const details = useRowCard(card !== undefined && !ctx.compact && (cardAlways || settings.rowLayout !== "single"));
+  const pinInteractive = !ctx.compact && !ctx.selectionActive;
+  const isPinned = Boolean(pin && (pin.global || pin.level));
+  const showElbowPin = Boolean(pin && (isPinned || (hovered && pinInteractive && pin.showOnHover)));
   const inner = (
     <View {...dragSource}>
     <Pressable
@@ -290,7 +431,10 @@ export function Row({
                 : "transparent",
       })}
     >
-      <Connectors ctx={ctx} />
+      <Connectors ctx={ctx} pinOccupied={showElbowPin} />
+      {showElbowPin && pin ? (
+        <ElbowPin depth={depth} pin={pin} interactive={pinInteractive} ctx={ctx} />
+      ) : null}
       {active && sel.barColor ? (
         <View
           pointerEvents="none"
@@ -422,31 +566,24 @@ export const HOVER_ICON: Record<HoverAction, string> = {
 };
 
 /**
- * The row's hover buttons: the actions of its own menu that the settings turn on, so a button does
- * exactly what the menu item does and is left out where the menu leaves it out or disables it.
- * A pinned row's pin mark moves into the group as its first button, which unpins the row; the
- * "Pin" button shows only on rows not pinned yet.
+ * The row's trailing hover buttons: the actions of its own menu that the settings turn on, so a
+ * button does exactly what the menu item does and is left out where the menu leaves it out or
+ * disables it. Pinning lives in the left elbow slot (`ElbowPin`) rather than here.
  */
-export function HoverActions({ items, unpin, ctx }: { items: readonly ContextMenuItem[]; unpin?: () => void; ctx: Ctx }) {
-  const { t } = useTranslation(extText);
+export function HoverActions({ items, ctx }: { items: readonly ContextMenuItem[]; ctx: Ctx }) {
   const enabled = new Set<string>(ctx.settings.hoverActions);
   const byId = new Map(items.map((item) => [item.id, item]));
   return (
     <>
-      {unpin ? (
-        <HoverButton icon="Pin" hoverIcon="PinOff" color={ctx.p.accent} label={t("unpin")} onPress={ctx.guard(unpin)} ctx={ctx} />
-      ) : null}
       {HOVER_ACTIONS.map((id) => {
+        if (id === "level-pin") return null;
         const item = byId.get(id);
         if (!item || item.disabled) return null;
-        // A level pin always shows, as the row's mark that unpins it; the pin button only when chosen.
-        const levelPinned = id === "level-pin" && item.icon === "PinOff";
-        if (!enabled.has(id) && !levelPinned) return null;
+        if (!enabled.has(id)) return null;
         return (
           <HoverButton
             key={id}
             icon={HOVER_ICON[id]}
-            hoverIcon={levelPinned ? "PinOff" : undefined}
             label={item.label}
             onPress={ctx.guard(item.onPress)}
             ctx={ctx}
@@ -519,20 +656,6 @@ export function HoverButton({
  */
 export function opticalOffset(icon: string): number {
   return icon === "Pin" || icon === "PinOff" ? 1 : 0;
-}
-
-/**
- * A pinned row's pins beside its title: accent for the pinned section, muted for its own level.
- * On hover they move into the hover buttons, where they unpin.
- */
-export function PinMark({ global, level, ctx }: { global: boolean; level: boolean; ctx: Ctx }) {
-  if (!global && !level) return null;
-  return (
-    <View style={{ height: ctx.g.titleLine, flexDirection: "row", alignItems: "center", gap: 2 }}>
-      {global ? <View style={{ transform: [{ translateY: 1 }] }}><Icon name="Pin" size={11} color={ctx.p.accent} /></View> : null}
-      {level ? <View style={{ transform: [{ translateY: 1 }] }}><Icon name="Pin" size={11} color={ctx.p.muted} /></View> : null}
-    </View>
-  );
 }
 
 /**

@@ -373,12 +373,11 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
     assert.equal(hoverMarks.length, 1);
     assert.equal(hoverMarks[0]!.props.bucket, "needs_input");
 
-    // At rest in single layout, PinMark comes before WorktreeMark (matching WorkspaceRow).
-    const typesAtRest = findAll(
-      rowEl.props.children(false),
-      (el) => typeName(el) === "PinMark" || typeName(el) === "WorktreeMark",
-    ).map(typeName);
-    assert.deepEqual(typesAtRest, ["PinMark", "WorktreeMark"]);
+    // Pinning moves to the Row left elbow slot (global takes priority), leaving WorktreeMark in the body.
+    assert.equal(rowEl.props.pin.global, true);
+    assert.equal(rowEl.props.pin.level, false);
+    const worktreeMarksAtRest = findAll(rowEl.props.children(false), (el) => typeName(el) === "WorktreeMark");
+    assert.equal(worktreeMarksAtRest.length, 1);
   });
 
   test("4. ContextMenuHost renders details header on compact layouts and omits it on desktop popovers", () => {

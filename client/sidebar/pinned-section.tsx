@@ -22,7 +22,7 @@ import { ContextMenuArea, type ContextMenuItem } from "./context-menu";
 import { extText } from "./ext-strings";
 import { runAiRetitle } from "../retitle";
 import { CardLine, CardTitle, RowCard, useRowCard } from "../tree/hover-card";
-import { SUB_LINE } from "../tree/row";
+import { ELBOW_PIN_HALF, ELBOW_PIN_HEIGHT, SOLID_PIN_SVG, SUB_LINE } from "../tree/row";
 
 const NEVER = () => false;
 
@@ -231,6 +231,7 @@ function PinnedRowBody({
   const toast = useToast();
   const { t: te } = useTranslation(extText);
   const [hovered, setHovered] = useState(false);
+  const [pinHovered, setPinHovered] = useState(false);
   const details = useRowCard(!compact && settings.rowLayout !== "single");
 
   const ws = useWorkspace(reference, (w) => ({
@@ -365,7 +366,7 @@ function PinnedRowBody({
         style={({ pressed }) => ({
           minHeight: g.rowMinHeight,
           paddingVertical: g.rowPaddingY,
-          paddingLeft: 10,
+          paddingLeft: g.slotX(0),
           paddingRight: 10,
           borderRadius: 7,
           marginBottom: g.rowGap,
@@ -383,6 +384,57 @@ function PinnedRowBody({
                 : "transparent",
         })}
       >
+        {compact ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: g.connectorX(0) - 8,
+              top: Math.round(g.elbowY - ELBOW_PIN_HALF),
+              width: 16,
+              height: ELBOW_PIN_HEIGHT,
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 2,
+            }}
+          >
+            <View style={{ transform: [{ translateY: 1 }] }}>
+              <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={p.accent} />
+            </View>
+          </View>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={te("unpin")}
+            hitSlop={{ top: 4, bottom: 4, left: 4, right: 2 }}
+            onPress={(e) => {
+              e.stopPropagation();
+              unpin();
+            }}
+            onPointerEnter={() => setPinHovered(true)}
+            onPointerLeave={() => setPinHovered(false)}
+            style={{
+              position: "absolute",
+              left: g.connectorX(0) - 8,
+              top: Math.round(g.elbowY - ELBOW_PIN_HALF),
+              width: 16,
+              height: ELBOW_PIN_HEIGHT,
+              borderRadius: 5,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: pinHovered ? p.pressed : "transparent",
+              zIndex: 2,
+            }}
+          >
+            <View style={{ transform: [{ translateY: 1 }] }}>
+              {pinHovered ? (
+                <Icon name="PinOff" size={12} color={p.accent} />
+              ) : (
+                <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={p.accent} />
+              )}
+            </View>
+          </Pressable>
+        )}
         {active && sel.barColor ? (
           <View
             pointerEvents="none"
@@ -419,7 +471,6 @@ function PinnedRowBody({
                 {ws.projectName}
               </Text>
             ) : null}
-            <Icon name="Pin" size={11} color={p.muted} />
             <StatusMark bucket={bucket} p={p} />
           </View>
           {ws.projectName && layout === "two-line" ? (
