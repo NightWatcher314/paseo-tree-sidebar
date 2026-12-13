@@ -360,6 +360,7 @@ function PinnedRowBody({
             ? undefined
             : () => {
                 setHovered(false);
+                setPinHovered(false);
                 details.close();
               }
         }
@@ -411,8 +412,8 @@ function PinnedRowBody({
               e.stopPropagation();
               unpin();
             }}
-            onPointerEnter={() => setPinHovered(true)}
-            onPointerLeave={() => setPinHovered(false)}
+            onHoverIn={() => setPinHovered(true)}
+            onHoverOut={() => setPinHovered(false)}
             style={{
               position: "absolute",
               left: g.connectorX(0) - 8,
@@ -422,12 +423,12 @@ function PinnedRowBody({
               borderRadius: 5,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: pinHovered ? p.pressed : "transparent",
+              backgroundColor: pinHovered && hovered ? p.pressed : "transparent",
               zIndex: 2,
             }}
           >
-            <View style={{ transform: [{ translateY: 1 }] }}>
-              {pinHovered ? (
+            <View pointerEvents="none" style={{ transform: [{ translateY: 1 }] }}>
+              {pinHovered && hovered ? (
                 <Icon name="PinOff" size={12} color={p.accent} />
               ) : (
                 <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={p.accent} />

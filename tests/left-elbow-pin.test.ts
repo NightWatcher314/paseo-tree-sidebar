@@ -34,9 +34,34 @@ function makeRowModule(trail: { continues: boolean[]; last: boolean } = { contin
   const { react, mount } = createReact();
   const TrailContext = { __ctx: "trail" };
   const DragTargetContext = { __ctx: "drag" };
+  const pendingEffects: Array<() => void> = [];
+  const effectDeps = new Map<number, readonly unknown[] | undefined>();
+  let effectSlot = 0;
   const reactWithContext = {
     ...react,
     useContext: (ctx: unknown) => (ctx === TrailContext ? trail : null),
+    useEffect: (effect: () => void, deps?: readonly unknown[]) => {
+      const slot = effectSlot++;
+      const prev = effectDeps.get(slot);
+      const changed = !deps || !prev || deps.length !== prev.length || deps.some((v, i) => !Object.is(v, prev[i]));
+      if (changed) {
+        effectDeps.set(slot, deps);
+        pendingEffects.push(effect);
+      }
+    },
+  };
+  const mountWithEffects: typeof mount = (component, props) => {
+    effectDeps.clear();
+    const wrapped = (p: typeof props) => {
+      effectSlot = 0;
+      return component(p);
+    };
+    return mount(wrapped, props);
+  };
+  const flushEffects = () => {
+    while (pendingEffects.length > 0) {
+      pendingEffects.shift()!();
+    }
   };
   const mod = loadClient<Any>("client/tree/row.tsx", [], {
     react: reactWithContext,
@@ -62,7 +87,7 @@ function makeRowModule(trail: { continues: boolean[]; last: boolean } = { contin
       },
     },
   });
-  return { mod, mount };
+  return { mod, mount: mountWithEffects, flushEffects };
 }
 
 function makeCtx(overrides: Record<string, unknown> = {}) {
@@ -118,7 +143,7 @@ describe("left elbow pin slot", () => {
   });
 
   test("Row renders interactive ElbowPin for pinned rows and on desktop hover, static-only on compact/selection", () => {
-    const { mod, mount } = makeRowModule();
+    const { mod, mount, flushEffects } = makeRowModule();
     let presses = 0;
     const pinnedRowPin = {
       global: true,
@@ -145,18 +170,39 @@ describe("left elbow pin slot", () => {
     assert.equal(connectorsEl.props.pinOccupied, true);
     const elbowEl = findAll(mountedPinned.tree(), (el) => el.type === mod.ElbowPin)[0]!;
     assert.equal(elbowEl.props.interactive, true);
+    assert.equal(elbowEl.props.rowHovered, false);
 
-    // Render ElbowPin directly to verify solid SVG at rest, PinOff on hover, and stopPropagation on press.
-    const mountedBtn = mount(mod.ElbowPin, elbowEl.props);
+    // Render ElbowPin with rowHovered=true to verify solid SVG at rest, pointerEvents="none" on icon wrapper,
+    // PinOff on native hover, and convergence/reset when the parent row loses hover.
+    const mountedBtn = mount(mod.ElbowPin, { ...elbowEl.props, rowHovered: true });
+    flushEffects();
     const btnAtRest = findAll(mountedBtn.tree(), (el) => el.type === "Pressable")[0]!;
+    const iconWrapperAtRest = findAll(mountedBtn.tree(), (el) => el.type === "View")[0]!;
     const iconAtRest = findAll(mountedBtn.tree(), (el) => el.type === "Icon")[0]!;
+    assert.equal(iconWrapperAtRest.props.pointerEvents, "none");
     assert.equal(iconAtRest.props.icon.svg, mod.SOLID_PIN_SVG);
     assert.equal(iconAtRest.props.color, PALETTE.accent);
     assert.equal(btnAtRest.props.style.left, desktopCtx.g.connectorX(0) - 8);
+    assert.equal(btnAtRest.props.style.backgroundColor, "transparent");
 
-    btnAtRest.props.onPointerEnter();
+    btnAtRest.props.onHoverIn();
+    const btnOnHover = findAll(mountedBtn.tree(), (el) => el.type === "Pressable")[0]!;
     const iconOnHover = findAll(mountedBtn.tree(), (el) => el.type === "Icon")[0]!;
     assert.equal(iconOnHover.props.name, "PinOff");
+    assert.equal(btnOnHover.props.style.backgroundColor, PALETTE.pressed);
+
+    // Even if onHoverOut is missed, leaving the parent row clears PinOff and resets internal hover state.
+    mountedBtn.update({ ...elbowEl.props, rowHovered: false });
+    const btnAfterRowLeave = findAll(mountedBtn.tree(), (el) => el.type === "Pressable")[0]!;
+    const iconAfterRowLeave = findAll(mountedBtn.tree(), (el) => el.type === "Icon")[0]!;
+    assert.equal(iconAfterRowLeave.props.icon.svg, mod.SOLID_PIN_SVG);
+    assert.equal(btnAfterRowLeave.props.style.backgroundColor, "transparent");
+    flushEffects();
+
+    // Re-entering the parent row does not resurrect a stale PinOff state.
+    mountedBtn.update({ ...elbowEl.props, rowHovered: true });
+    const iconAfterRowReenter = findAll(mountedBtn.tree(), (el) => el.type === "Icon")[0]!;
+    assert.equal(iconAfterRowReenter.props.icon.svg, mod.SOLID_PIN_SVG);
 
     let stopped = false;
     btnAtRest.props.onPress({ stopPropagation: () => { stopped = true; } });

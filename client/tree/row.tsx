@@ -156,26 +156,32 @@ export function ElbowPin({
   depth,
   pin,
   interactive,
+  rowHovered = true,
   ctx,
 }: {
   depth: number;
   pin: RowPin;
   interactive: boolean;
+  rowHovered?: boolean;
   ctx: Ctx;
 }) {
   const [hovered, setHovered] = useState(false);
   useEffect(() => {
     setHovered(false);
   }, [pin.global, pin.level]);
+  useEffect(() => {
+    if (!rowHovered) setHovered(false);
+  }, [rowHovered]);
+  const activeHover = hovered && rowHovered;
   const { p, g } = ctx;
   const own = g.clampedDepth(depth);
   const left = g.connectorX(own) - 8;
   const top = Math.round(g.elbowY - ELBOW_PIN_HALF);
   const pinned = pin.global || pin.level;
-  const color = pin.global ? p.accent : pinned ? p.foreground : hovered ? p.foreground : p.muted;
-  const opacity = pin.global ? 1 : pinned ? (hovered ? 1 : 0.68) : hovered ? 1 : 0.78;
+  const color = pin.global ? p.accent : pinned ? p.foreground : activeHover ? p.foreground : p.muted;
+  const opacity = pin.global ? 1 : pinned ? (activeHover ? 1 : 0.68) : activeHover ? 1 : 0.78;
   const glyph = pinned ? (
-    hovered && interactive ? (
+    activeHover && interactive ? (
       <Icon name="PinOff" size={12} color={color} />
     ) : (
       <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={color} />
@@ -184,7 +190,7 @@ export function ElbowPin({
     <Icon name="Pin" size={12} color={color} />
   );
   const iconNode = (
-    <View style={{ opacity, transform: [{ translateY: 1 }] }}>
+    <View pointerEvents="none" style={{ opacity, transform: [{ translateY: 1 }] }}>
       {glyph}
     </View>
   );
@@ -218,8 +224,8 @@ export function ElbowPin({
         e.stopPropagation();
         ctx.guard(pin.onPress)();
       }}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
       style={{
         position: "absolute",
         left,
@@ -229,7 +235,7 @@ export function ElbowPin({
         borderRadius: 5,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: hovered ? p.pressed : "transparent",
+        backgroundColor: activeHover ? p.pressed : "transparent",
         zIndex: 2,
       }}
     >
@@ -433,7 +439,7 @@ export function Row({
     >
       <Connectors ctx={ctx} pinOccupied={showElbowPin} />
       {showElbowPin && pin ? (
-        <ElbowPin depth={depth} pin={pin} interactive={pinInteractive} ctx={ctx} />
+        <ElbowPin depth={depth} pin={pin} interactive={pinInteractive} rowHovered={hovered} ctx={ctx} />
       ) : null}
       {active && sel.barColor ? (
         <View
