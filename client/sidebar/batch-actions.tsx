@@ -470,6 +470,7 @@ function BarActionButton({
 }
 
 interface BatchArchiveModalProps {
+  closedEligible?(key: string): boolean;
   open: boolean;
   items: readonly SelectedRowDescriptor[];
   onClose(): void;
@@ -488,6 +489,7 @@ function BatchArchiveModalInner({
   items,
   onClose,
   onArchivedKeys,
+  closedEligible,
   p,
 }: BatchArchiveModalProps) {
   const paseo = usePaseo();
@@ -516,6 +518,10 @@ function BatchArchiveModalInner({
       const succeededKeys: string[] = [];
 
       for (const item of targets) {
+        if (closedEligible && !closedEligible(item.key)) {
+          nextResults.push({ key: item.key, label: item.label, status: "skipped", error: te("closedArchiveChanged") });
+          continue;
+        }
         const target = item.archiveTarget;
         if (!target) {
           nextResults.push({ key: item.key, label: item.label, status: "skipped", error: te("batchMissingTarget") });
@@ -549,14 +555,14 @@ function BatchArchiveModalInner({
 
       const failed = nextResults.filter((r) => r.status === "error");
       setRunning(false);
-      if (failed.length === 0) {
+      if (failed.length === 0 && (!closedEligible || succeededKeys.length === targets.length)) {
         toast.show(te("batchArchiveDone", { n: succeededKeys.length }));
         onClose();
       } else {
         setResults(nextResults);
       }
     },
-    [running, paseo, te, ts, onArchivedKeys, toast, onClose],
+    [running, paseo, te, ts, onArchivedKeys, toast, onClose, closedEligible],
   );
 
   const failedItems = useMemo(() => {
@@ -583,6 +589,18 @@ function BatchArchiveModalInner({
                 skipped: partition.runningSkipped.length,
               })}
             </Text>
+            {closedEligible ? (
+              <>
+                <Text style={{ color: p.warning, fontSize: 12 }}>{te("closedArchiveNotice")}</Text>
+                <ScrollView style={{ maxHeight: 150 }}>
+                  {snapshotItems.map((item) => (
+                    <Text key={item.key} numberOfLines={1} style={{ color: p.foreground, fontSize: 12, lineHeight: 20 }}>
+                      {item.label}
+                    </Text>
+                  ))}
+                </ScrollView>
+              </>
+            ) : null}
             {partition.worktreeCount > 0 || partition.withChangesCount > 0 ? (
               <Text style={{ color: p.danger, fontSize: 12, lineHeight: 18 }}>
                 {te("batchArchiveDanger", {

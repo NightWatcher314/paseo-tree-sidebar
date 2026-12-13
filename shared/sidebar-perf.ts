@@ -1,17 +1,23 @@
 // Pure sidebar performance helpers: coarse activity bucketing and O(N) tree status aggregation.
-import type { Lane, ProjectTree, TreeNode } from "./tree";
+import type { Lane, ProjectTree } from "./tree";
 import type { WorktreeInfo } from "./project-rpc";
+import {
+  rankToBucket,
+  urgentRank,
+  URGENT_BUCKETS,
+  type AgentStatusEntry,
+  type NodeDescendantSummary,
+  type SidebarBucket,
+} from "./session-status";
 
-export type SidebarBucket = "needs_input" | "failed" | "running" | "waiting" | "attention" | "done";
-
-/** Priority for aggregated project and descendant summaries. */
-export const URGENT_BUCKETS: readonly SidebarBucket[] = [
-  "needs_input",
-  "failed",
-  "running",
-  "waiting",
-  "attention",
-];
+export {
+  computeDescendantSummaries,
+  sameDescendantSummary,
+  URGENT_BUCKETS,
+  type AgentStatusEntry,
+  type NodeDescendantSummary,
+  type SidebarBucket,
+} from "./session-status";
 
 /** Bucket width (ms) used to quantize `lastActivityAt` in `last_activity` sort mode. */
 export const ACTIVITY_BUCKET_MS = 15_000;
@@ -20,112 +26,6 @@ export function quantizeActivityMs(ms: number, bucketMs: number = ACTIVITY_BUCKE
   if (!Number.isFinite(ms) || ms <= 0) return 0;
   if (!Number.isFinite(bucketMs) || bucketMs <= 1) return Math.floor(ms);
   return Math.floor(ms / bucketMs) * bucketMs;
-}
-
-export interface AgentStatusEntry {
-  readonly bucket: SidebarBucket;
-  readonly activeTurn: boolean;
-  readonly pendingPermission?: boolean;
-}
-
-export interface NodeDescendantSummary {
-  /** Total number of descendant nodes (workspaces + agents) under this node. */
-  readonly totalCount: number;
-  /** Number of descendant agents currently in the `"running"` bucket. */
-  readonly runningCount: number;
-  /** Number of descendant agents currently waiting on background work or sub-agents. */
-  readonly waitingCount: number;
-  /** True if any descendant agent has an active turn (`running` or `initializing`). */
-  readonly hasActiveDescendants: boolean;
-  /** True if any descendant agent currently has a pending permission request. */
-  readonly hasPendingPermission: boolean;
-  /** Most urgent bucket across all descendant agents, or `"done"` if none is urgent. */
-  readonly urgentBelow: SidebarBucket;
-  /** Descendant agents waiting for input (a permission or a question). */
-  readonly needsCount: number;
-  /** Descendant agents whose last turn failed. */
-  readonly failedCount: number;
-}
-
-function urgentRank(bucket: SidebarBucket): number {
-  const idx = URGENT_BUCKETS.indexOf(bucket);
-  return idx === -1 ? URGENT_BUCKETS.length : idx;
-}
-
-function rankToBucket(rank: number): SidebarBucket {
-  return rank < URGENT_BUCKETS.length ? URGENT_BUCKETS[rank]! : "done";
-}
-
-/**
- * Single bottom-up O(N) pass over the project forest that computes each node's descendant
- * count, running count, active-turn flag, pending-permission flag, and most urgent state.
- * Replaces per-row `useAgents` subscriptions and recursive render-time tree walks.
- */
-export function computeDescendantSummaries(
-  blocks: readonly ProjectTree[],
-  agentStatus: ReadonlyMap<string, AgentStatusEntry>,
-): ReadonlyMap<string, NodeDescendantSummary> {
-  const summaries = new Map<string, NodeDescendantSummary>();
-
-  const visit = (node: TreeNode): NodeDescendantSummary => {
-    let totalCount = 0;
-    let runningCount = 0;
-    let waitingCount = 0;
-    let needsCount = 0;
-    let failedCount = 0;
-    let hasActiveDescendants = false;
-    let hasPendingPermission = false;
-    let bestRank = URGENT_BUCKETS.length;
-
-    for (const child of node.children) {
-      const childSummary = visit(child);
-      totalCount += 1 + childSummary.totalCount;
-      runningCount += childSummary.runningCount;
-      waitingCount += childSummary.waitingCount;
-      needsCount += childSummary.needsCount;
-      failedCount += childSummary.failedCount;
-      if (childSummary.hasActiveDescendants) hasActiveDescendants = true;
-      if (childSummary.hasPendingPermission) hasPendingPermission = true;
-      const childBelowRank = urgentRank(childSummary.urgentBelow);
-      if (childBelowRank < bestRank) bestRank = childBelowRank;
-
-      const childAgentKey = child.kind === "agent" ? child.key : child.agentKey;
-      if (childAgentKey) {
-        const status = agentStatus.get(childAgentKey);
-        if (status) {
-          if (status.bucket === "running") runningCount += 1;
-          else if (status.bucket === "waiting") waitingCount += 1;
-          else if (status.bucket === "needs_input") needsCount += 1;
-          else if (status.bucket === "failed") failedCount += 1;
-          if (status.activeTurn) hasActiveDescendants = true;
-          if (status.pendingPermission) hasPendingPermission = true;
-          const ownRank = urgentRank(status.bucket);
-          if (ownRank < bestRank) bestRank = ownRank;
-        }
-      }
-    }
-
-    const summary: NodeDescendantSummary = {
-      totalCount,
-      runningCount,
-      waitingCount,
-      hasActiveDescendants,
-      hasPendingPermission,
-      urgentBelow: rankToBucket(bestRank),
-      needsCount,
-      failedCount,
-    };
-    summaries.set(node.key, summary);
-    return summary;
-  };
-
-  for (const block of blocks) {
-    for (const root of block.roots) {
-      visit(root);
-    }
-  }
-
-  return summaries;
 }
 
 /**
@@ -211,19 +111,6 @@ export function computeProjectUrgency(
     result.set(projectKey, rankToBucket(rank));
   }
   return result;
-}
-
-export function sameDescendantSummary(a: NodeDescendantSummary, b: NodeDescendantSummary): boolean {
-  return (
-    a.totalCount === b.totalCount &&
-    a.runningCount === b.runningCount &&
-    a.waitingCount === b.waitingCount &&
-    a.needsCount === b.needsCount &&
-    a.failedCount === b.failedCount &&
-    a.hasActiveDescendants === b.hasActiveDescendants &&
-    a.hasPendingPermission === b.hasPendingPermission &&
-    a.urgentBelow === b.urgentBelow
-  );
 }
 
 type GitWorktree = Extract<WorktreeInfo, { kind: "git" }>;

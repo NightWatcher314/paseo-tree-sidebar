@@ -1,9 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { runInNewContext } from "node:vm";
-import ts from "typescript";
+import { loadClient } from "./helpers/client-sandbox.ts";
+import * as sessionStatus from "../shared/session-status.ts";
+
+function observe(react: unknown, plugin: object) {
+  const client = loadClient("client/agent-activity.ts", [], {
+    react,
+    modules: { "@getpaseo/plugin/client": plugin, "../shared/session-status": sessionStatus },
+    globals: { AbortController, Map, Set },
+  });
+  client.useAgentActivity();
+}
 
 test("agent activity subscription tracks snapshots and updates per host and stops after cleanup", async () => {
   type Callbacks = { snapshot: (value: any) => void; update: (value: any) => void; error: () => void };
@@ -25,10 +32,7 @@ test("agent activity subscription tracks snapshots and updates per host and stop
       return { subscription: { subscribe: (handlers: Callbacks) => callbacks.set(id, handlers), release: async () => {} } };
     } } }),
   };
-  const js = ts.transpileModule(readFileSync(join(process.cwd(), "client/agent-activity.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-  const moduleExports: { useAgentActivity?: () => void } = {};
-  runInNewContext(js, { exports: moduleExports, require: (name: string) => name === "react" ? react : plugin, AbortController, Map, Set, JSON });
-  moduleExports.useAgentActivity!();
+  observe(react, plugin);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual([...callbacks.keys()].sort(), ["one", "two"]);
   const one = callbacks.get("one")!;
@@ -87,10 +91,7 @@ test("a subscription returned after unmount is released", async () => {
     useHosts: () => [{ serverId: "one", status: "online" }],
     getPaseoClient: () => ({ agents: { list: () => new Promise((resolve) => { finish = resolve; }) } }),
   };
-  const js = ts.transpileModule(readFileSync(join(process.cwd(), "client/agent-activity.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-  const moduleExports: { useAgentActivity?: () => void } = {};
-  runInNewContext(js, { exports: moduleExports, require: (name: string) => name === "react" ? react : plugin, AbortController, Map, Set, JSON });
-  moduleExports.useAgentActivity!();
+  observe(react, plugin);
   cleanup!();
   finish({ subscription: { release: async () => { released++; }, subscribe: () => { subscribed = true; } } });
   await new Promise((resolve) => setImmediate(resolve));

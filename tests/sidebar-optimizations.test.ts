@@ -39,6 +39,7 @@ import { clearWorktreeCache, getWorktreeInfo } from "../server/core/worktree.ts"
 import { registerAgent } from "../server/agent.ts";
 import { GENERATED_AT_META_KEY, registerTitleFollow } from "../server/title-follow.ts";
 import { createReact, findAll, loadClient, plain, textOf, typeName } from "./helpers/client-sandbox.ts";
+import { sessionContent } from "./helpers/session-presentation.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Handler = (input: Any, context?: Any) => Promise<Any>;
@@ -247,6 +248,7 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
     const { AgentRow } = loadClient<Any>("client/tree/session-rows.tsx", [], {
       react: customReact,
       modules: {
+        "./session-content": sessionContent,
         "../../shared/project-rpc": projectRpc,
         "@getpaseo/plugin/client": {
           useAgent: (_ref: unknown, sel: (a: Any) => Any) => sel(agentSnap),
@@ -288,7 +290,6 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
         "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
         "./row": {
           ForeignProjectChip: "ForeignProjectChip",
-          PinnedProjectChip: () => null,
           ProjectName: "ProjectName",
           SUB_LINE: 16,
           SubLine: "SubLine",
@@ -814,6 +815,7 @@ describe("8. P0 + P1 client rendering optimizations", () => {
     let renameEditing = false;
     const { AgentRow } = loadClient<Any>("client/tree/session-rows.tsx", [], {
       modules: {
+        "./session-content": sessionContent,
         "../../shared/project-rpc": projectRpc,
         "@getpaseo/plugin/client": {
           useAgent: (_ref: unknown, sel: (a: Any) => Any) =>
@@ -847,7 +849,6 @@ describe("8. P0 + P1 client rendering optimizations", () => {
         "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
         "./row": {
           ForeignProjectChip: "ForeignProjectChip",
-          PinnedProjectChip: () => null,
           ProjectName: "ProjectName",
           SUB_LINE: 16,
           SubLine: "SubLine",
@@ -1062,6 +1063,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     let useAgentCalls = 0;
     const { AgentRow, WorkspaceRow } = loadClient<Any>("client/tree/session-rows.tsx", [], {
       modules: {
+        "./session-content": sessionContent,
         "../../shared/project-rpc": projectRpc,
         "@getpaseo/plugin/client": {
           useAgent: (_ref: unknown, sel: (a: Any) => Any) => {
@@ -1083,7 +1085,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
         "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark", WorktreeBadge: "WorktreeBadge", WorktreeBar: "WorktreeBar", WorktreeBranchText: "WorktreeBranchText", WorktreeMark: "WorktreeMark", isAgentTurnActive: () => false },
         "../look": { worktreeBadge: () => null, worktreeColor: () => "c1" },
         "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
-        "./row": { ForeignProjectChip: "ForeignProjectChip", PinnedProjectChip: () => null, ProjectName: "ProjectName", SUB_LINE: 16, SubLine: "SubLine", pinnedProject: () => undefined, readSelectionModifiers: () => ({}), Row: "Row", RowCapsule: "RowCapsule", HoverActions: "HoverActions", levelPinItem: () => ({ id: "level-pin", label: "pinLevel", icon: "Pin", onPress() {} }), PinMark: "PinMark", titleStyle: () => ({}), Glyph: "Glyph" },
+        "./row": { ForeignProjectChip: "ForeignProjectChip", ProjectName: "ProjectName", SUB_LINE: 16, SubLine: "SubLine", pinnedProject: () => undefined, readSelectionModifiers: () => ({}), Row: "Row", RowCapsule: "RowCapsule", HoverActions: "HoverActions", levelPinItem: () => ({ id: "level-pin", label: "pinLevel", icon: "Pin", onPress() {} }), PinMark: "PinMark", titleStyle: () => ({}), Glyph: "Glyph" },
       },
     });
 
@@ -1715,8 +1717,9 @@ describe("11. Tap-to-switch responsiveness & navigation invariants (#87)", () =>
     const src = readFileSync(join(process.cwd(), "client/nested-sidebar.tsx"), "utf8");
     assert.match(src, /useDeferredValue\(view\.active\.workspace\?\.key \?\? null\)/);
     assert.match(src, /useDeferredValue\(view\.active\.agent\?\.key \?\? focusedSubagentParentKey\)/);
-    assert.match(src, /onPanResponderGrant:[\s\S]*?measureGroupRef\.current\(target\.group\)/);
-    assert.doesNotMatch(src, /const pressed = useCallback\([\s\S]{0,160}measureGroup\(/);
+    const drag = readFileSync(join(process.cwd(), "client/sidebar/use-sidebar-drag.ts"), "utf8");
+    assert.match(drag, /onPanResponderGrant:[\s\S]*?measureGroupRef\.current\(target\.group\)/);
+    assert.doesNotMatch(drag, /const pressed = useCallback\([\s\S]{0,160}measureGroup\(/);
   });
 });
 

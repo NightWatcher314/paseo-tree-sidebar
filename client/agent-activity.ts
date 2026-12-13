@@ -1,20 +1,8 @@
 import { useEffect, useState } from "react";
 import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
+import { directoryActivity, type AgentActivity } from "../shared/session-status";
 
-export type AgentActivity = "needs_input" | "waiting";
 type HostActivity = ReadonlyMap<string, AgentActivity>;
-
-// The directory exposes pending requests and finish subscriptions missing from PluginAgentSnapshot.
-// A zero waitingOn is authoritative, even when a scheduled heartbeat is in the inventory.
-function activity(agent: {
-  pendingPermissions: readonly unknown[];
-  waitingOn?: number;
-  backgroundWork?: { runningCount?: number; count: number } | null;
-}): AgentActivity | undefined {
-  if (agent.pendingPermissions.length) return "needs_input";
-  const count = agent.waitingOn ?? agent.backgroundWork?.runningCount ?? agent.backgroundWork?.count ?? 0;
-  return count > 0 ? "waiting" : undefined;
-}
 
 export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
   const hosts = useHosts();
@@ -58,7 +46,7 @@ export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
             changed = seen;
             const initial = new Map<string, AgentActivity>();
             for (const { agent } of entries) {
-              const value = activity(agent);
+              const value = directoryActivity(agent);
               if (value) initial.set(agent.id, value);
               seen?.add(agent.id);
             }
@@ -71,7 +59,7 @@ export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
                 if (changed !== seen || lifetime.signal.aborted) return;
                 const extra = new Map<string, AgentActivity>();
                 for (const { agent } of page.entries) {
-                  const value = activity(agent);
+                  const value = directoryActivity(agent);
                   if (value && !seen.has(agent.id)) extra.set(agent.id, value);
                   seen.add(agent.id);
                 }
@@ -87,7 +75,7 @@ export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
             if (message.type !== "agent_update") return;
             const update = message.payload;
             const id = update.kind === "upsert" ? update.agent.id : update.agentId;
-            const value = update.kind === "upsert" ? activity(update.agent) : undefined;
+            const value = update.kind === "upsert" ? directoryActivity(update.agent) : undefined;
             changed?.add(id);
             publish((previous) => {
               if (previous.get(id) === value) return previous;

@@ -1,6 +1,6 @@
 // The two kinds of session row: a workspace row (its first agent) and an agent row, with their menus.
-import { memo, useEffect, useMemo, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { memo, useEffect, useMemo } from "react";
+import { Text, View } from "react-native";
 import { useAgent, usePaseo, useTranslation, useWorkspace, type AgentRef, type TerminalRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import type { PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
@@ -8,17 +8,9 @@ import { worktreeKey, type WorktreeInfo } from "../../shared/project-rpc";
 import { type Lane, type TreeNode } from "../../shared/tree";
 import { shownBranches } from "../../shared/sidebar-perf";
 import { worktreeBadge, worktreeColor, type Palette, type WorktreeBadgeSpec } from "../look";
-import { shortCount } from "../../shared/sidebar-logic";
+import { renderSessionContent, TerminalCount } from "./session-content";
 import { CardDiff, CardLine, CardTitle } from "./hover-card";
-import {
-  ProviderMark,
-  StatusMark,
-  WorktreeBadge,
-  WorktreeBar,
-  WorktreeBranchText,
-  WorktreeMark,
-  isAgentTurnActive,
-} from "../marks";
+import { ProviderMark, WorktreeBar, isAgentTurnActive } from "../marks";
 import { ArchiveModal, useArchive, type ArchiveTarget } from "../archive";
 import { RenameModal, renameFallback, useAgentRename, useCarrierRename } from "../rename";
 import { runAiRetitle } from "../retitle";
@@ -30,10 +22,7 @@ import { workspaceCustomTitle, workspaceRowLabel } from "../workspace-naming";
 import { type BranchBelow, type Ctx, type RunningBadge } from "./context";
 import {
   ForeignProjectChip,
-  PinnedProjectChip,
   ProjectName,
-  SUB_LINE,
-  SubLine,
   pinnedProject,
   readSelectionModifiers,
   Row,
@@ -52,17 +41,15 @@ export function TerminalChips({ workspaceKey, height, ctx }: { workspaceKey: str
   if (!entry) return null;
   const chip = (refs: readonly TerminalRef[], icon: string, label: string) =>
     refs.length > 0 ? (
-      <Pressable
+      <TerminalCount
         key={icon}
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        hitSlop={4}
-        onPress={() => ctx.getView().navigation.openTerminal(refs[0])}
-        style={{ flexDirection: "row", alignItems: "center", gap: 2, height: height ?? ctx.g.titleLine }}
-      >
-        <Icon name={icon} size={11} color={ctx.p.muted} />
-        <Text style={{ fontSize: ctx.g.subFontSize ?? 11, color: ctx.p.muted, fontVariant: ["tabular-nums"] }}>{refs.length}</Text>
-      </Pressable>
+        icon={icon}
+        count={refs.length}
+        height={height ?? ctx.g.titleLine}
+        p={ctx.p}
+        g={ctx.g}
+        action={{ label, open: () => ctx.getView().navigation.openTerminal(refs[0]) }}
+      />
     ) : null;
   return (
     <>
@@ -278,10 +265,7 @@ function WorkspaceRowBody({
   // A branch only says something when the row works in its own worktree; rows on the project's
   // checkout would all repeat the same branch.
   const badge = worktreeBadge(worktree);
-  const showBadge = !lane?.joinAbove;
   const badgeMode = settings.worktreeBadgeMode;
-  const showFullBadge = badgeMode === "full" && showBadge;
-  const showIconBadge = badgeMode === "icon" || (badgeMode === "full" && !showBadge);
   // Our badge says it better; Paseo's own branch is the fallback when there is no answer.
   const branch = badgeMode !== "hidden" && !worktree && ws.kind === "worktree" ? ws.branch : null;
 
@@ -302,6 +286,9 @@ function WorkspaceRowBody({
       },
       levelPinItem(node.key, ctx, te),
     ];
+    if (rootAgent && ctx.focusedKey !== node.key) {
+      items.unshift({ id: "focus-session", label: te("focusSession"), icon: "Focus", onPress: () => ctx.focusSession(node.key, label) });
+    }
     const unread = ctx.unreadUnder(node.key);
     if (unread.length > 0) {
       items.push({
@@ -454,95 +441,34 @@ function WorkspaceRowBody({
             {label}
           </Text>
         );
-        const status = (
-          <>
-            {actions ? (
-              <View style={{ flexDirection: "row", gap: 2 }}>
-                <HoverActions items={buildMenuItems()} ctx={ctx} />
-                {bucket === "needs_input" ? <StatusMark bucket={bucket} p={p} /> : null}
-              </View>
-            ) : (
-              <StatusMark bucket={bucket} p={p} />
-            )}
-            <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />
-          </>
-        );
         const layout = settings.rowLayout;
-        const iconBadge = worktree && badge && showIconBadge ? <WorktreeMark info={worktree} spec={badge} p={p} /> : null;
-        const branchLine = branch ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 }}>
-            <View style={{ flexShrink: 0 }}>
-              <Icon name="GitBranch" size={12} color={p.muted} />
-            </View>
-            <Text numberOfLines={1} style={{ flexShrink: 1, color: p.muted, fontSize: g.subFontSize ?? 11 }}>
-              {branch}
-            </Text>
-          </View>
-        ) : null;
-        const hasDiff = ws.additions !== null && ws.deletions !== null;
-        const showInlineTerminals = hasTerminals && settings.terminalDisplay !== "rows";
-        let body: ReactNode;
-        if (layout === "single") {
-          body = (
-            <>
-              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
-                {title}
-                <PinnedProjectChip node={node} depth={depth} ctx={ctx} />
-                {iconBadge}
-                {showInlineTerminals ? <TerminalChips workspaceKey={node.key} ctx={ctx} /> : null}
-                {ws.additions !== null && ws.deletions !== null ? <DiffCount additions={ws.additions} deletions={ws.deletions} ctx={ctx} /> : null}
-                {status}
-              </View>
-              {worktree && badge && showFullBadge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : null}
-            </>
-          );
-        } else {
-          // Minimal: title and status only; the rest is in the card. Two lines: a quiet second
-          // line, only when the row has something for it.
-          const project = pinnedProject(node, depth, ctx);
-          const branchText = worktree && badge && showFullBadge ? <WorktreeBranchText info={worktree} spec={badge} p={p} /> : null;
-          const subHeight = g.subLine ?? SUB_LINE;
-          const sub =
-            layout === "two-line" && (project || branchText || branchLine || hasDiff || showInlineTerminals) ? (
-              <SubLine
-                height={subHeight}
-                left={<>{project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null}{branchText}{branchLine}</>}
-                right={
-                  <>
-                    {showInlineTerminals ? <TerminalChips workspaceKey={node.key} height={subHeight} ctx={ctx} /> : null}
-                    {ws.additions !== null && ws.deletions !== null ? (
-                      <DiffCount additions={ws.additions} deletions={ws.deletions} short lineHeight={subHeight} ctx={ctx} />
-                    ) : null}
-                  </>
-                }
-              />
-            ) : null;
-          body = (
-            <>
-              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
-                {title}
-                {/* "Same checkout as above" is one small icon: it stays beside the title. */}
-                {layout === "two-line" ? iconBadge : null}
-                {status}
-              </View>
-              {sub}
-            </>
-          );
-        }
+        const project = pinnedProject(node, depth, ctx);
+        const showTerminals = layout !== "quiet" && hasTerminals && settings.terminalDisplay === "chip";
         return (
           <>
             {badgeMode !== "hidden" && !active && worktree && badge?.tone === "linked" ? <WorktreeBar info={worktree} lane={lane} p={p} /> : null}
             {/* The harness's logo always: the capsule folds and opens the row. */}
             {rootAgent && root?.provider ? (
-                  <ProviderMark provider={root.provider} hostId={rootAgent.hostId} p={ctx.p} />
-                ) : (
-                  <Glyph name="FolderGit2" ctx={ctx} />
-                )}
-            <View style={{ flex: 1, minWidth: 0, gap: g.lineGap }}>
-              {body}
-              <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} />
-              {layout === "single" ? branchLine : null}
-            </View>
+              <ProviderMark provider={root.provider} hostId={rootAgent.hostId} p={p} />
+            ) : (
+              <Glyph name="FolderGit2" ctx={ctx} />
+            )}
+            {renderSessionContent({
+              layout, g, p, title,
+              status: bucket,
+              actions: actions ? <HoverActions items={buildMenuItems()} ctx={ctx} /> : null,
+              capsule: <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />,
+              project: project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null,
+              worktree: worktree && badge && badgeMode !== "hidden"
+                ? { info: worktree, spec: badge, iconOnly: badgeMode === "icon" || !!lane?.joinAbove }
+                : null,
+              terminals: showTerminals
+                ? <TerminalChips workspaceKey={node.key} height={layout === "two-line" ? g.subLine : g.titleLine} ctx={ctx} />
+                : null,
+              branch,
+              diff: ws.additions !== null && ws.deletions !== null ? { additions: ws.additions, deletions: ws.deletions } : null,
+              below: <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} />,
+            })}
           </>
         );
       }}
@@ -724,10 +650,7 @@ function AgentRowBody({
   const { p, g, settings } = ctx;
   const totalChildren = summary?.totalCount ?? 0;
   const badge = worktreeBadge(worktree);
-  const showBadge = !lane?.joinAbove;
   const badgeMode = settings.worktreeBadgeMode;
-  const showFullBadge = badgeMode === "full" && showBadge;
-  const showIconBadge = badgeMode === "icon" || (badgeMode === "full" && !showBadge);
   const modal = archive.confirming && target ? (
     <ArchiveModal
       state={archive}
@@ -768,6 +691,9 @@ function AgentRowBody({
       },
       levelPinItem(node.key, ctx, te),
     ];
+    if (ctx.focusedKey !== node.key) {
+      items.unshift({ id: "focus-session", label: te("focusSession"), icon: "Focus", onPress: () => ctx.focusSession(node.key, agent.label) });
+    }
     const unread = ctx.unreadUnder(node.key);
     if (unread.length > 0) {
       items.push({
@@ -904,75 +830,29 @@ function AgentRowBody({
             {agent.label}
           </Text>
         );
-        const status = (
-          <>
-            {actions ? (
-              <View style={{ flexDirection: "row", gap: 2 }}>
-                <HoverActions items={buildMenuItems()} ctx={ctx} />
-                {bucket === "needs_input" ? <StatusMark bucket={bucket} p={p} /> : null}
-              </View>
-            ) : (
-              <StatusMark bucket={bucket} p={p} />
-            )}
-            <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />
-          </>
-        );
         const layout = settings.rowLayout;
-        const iconBadge = worktree && badge && showIconBadge ? <WorktreeMark info={worktree} spec={badge} p={p} /> : null;
-        const foreign = node.foreignProject ? <ForeignProjectChip projectKey={node.foreignProject} ctx={ctx} /> : null;
-        const showInlineTerminals = hasTerminals && settings.terminalDisplay !== "rows";
-        let body: ReactNode;
-        if (layout === "single") {
-          body = (
-            <>
-              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
-                {title}
-                <PinnedProjectChip node={node} depth={depth} ctx={ctx} />
-                {iconBadge}
-                {foreign}
-                {ownWorkspace && showInlineTerminals ? <TerminalChips workspaceKey={ownWorkspace} ctx={ctx} /> : null}
-                {ownDiff ? <DiffCount additions={ownDiff.additions} deletions={ownDiff.deletions} ctx={ctx} /> : null}
-                {status}
-              </View>
-              {worktree && badge && showFullBadge ? <WorktreeBadge info={worktree} spec={badge} p={p} /> : null}
-            </>
-          );
-        } else {
-          const project = pinnedProject(node, depth, ctx);
-          const branchText = worktree && badge && showFullBadge ? <WorktreeBranchText info={worktree} spec={badge} p={p} /> : null;
-          const subHeight = g.subLine ?? SUB_LINE;
-          const sub =
-            layout === "two-line" && (project || branchText || foreign || ownDiff || showInlineTerminals) ? (
-              <SubLine
-                height={subHeight}
-                left={<>{project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null}{foreign}{branchText}</>}
-                right={
-                  <>
-                    {ownWorkspace && showInlineTerminals ? <TerminalChips workspaceKey={ownWorkspace} height={subHeight} ctx={ctx} /> : null}
-                    {ownDiff ? <DiffCount additions={ownDiff.additions} deletions={ownDiff.deletions} short lineHeight={subHeight} ctx={ctx} /> : null}
-                  </>
-                }
-              />
-            ) : null;
-          body = (
-            <>
-              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
-                {title}
-                {layout === "two-line" ? iconBadge : null}
-                {status}
-              </View>
-              {sub}
-            </>
-          );
-        }
+        const project = pinnedProject(node, depth, ctx);
+        const showTerminals = layout !== "quiet" && hasTerminals && settings.terminalDisplay === "chip";
         return (
           <>
             {badgeMode !== "hidden" && !active && worktree && badge?.tone === "linked" ? <WorktreeBar info={worktree} lane={lane} p={p} /> : null}
             <ProviderMark provider={agent.provider} hostId={reference.hostId} p={ctx.p} />
-            <View style={{ flex: 1, minWidth: 0, gap: g.lineGap }}>
-              {body}
-              <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} />
-            </View>
+            {renderSessionContent({
+              layout, g, p, title,
+              status: bucket,
+              actions: actions ? <HoverActions items={buildMenuItems()} ctx={ctx} /> : null,
+              capsule: <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />,
+              project: project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null,
+              worktree: worktree && badge && badgeMode !== "hidden"
+                ? { info: worktree, spec: badge, iconOnly: badgeMode === "icon" || !!lane?.joinAbove }
+                : null,
+              terminals: ownWorkspace && showTerminals
+                ? <TerminalChips workspaceKey={ownWorkspace} height={layout === "two-line" ? g.subLine : g.titleLine} ctx={ctx} />
+                : null,
+              foreign: node.foreignProject ? <ForeignProjectChip projectKey={node.foreignProject} ctx={ctx} /> : null,
+              diff: ownDiff,
+              below: <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} />,
+            })}
           </>
         );
       }}
@@ -1019,29 +899,6 @@ export function BranchesBelow({ branches, open, ctx }: { branches: readonly Bran
         {more > 0 ? ` · +${more}` : null}
       </Text>
     </View>
-  );
-}
-
-/** "+12 -3", kept whole: it never wraps or gives way to the text beside it. `short` cuts each count to four characters. */
-export function DiffCount({
-  additions,
-  deletions,
-  short = false,
-  lineHeight,
-  ctx,
-}: {
-  additions: number;
-  deletions: number;
-  short?: boolean;
-  lineHeight?: number;
-  ctx: Ctx;
-}) {
-  const n = short ? shortCount : String;
-  return (
-    <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: ctx.g.subFontSize ?? 11, lineHeight: lineHeight ?? ctx.g.titleLine, fontVariant: ["tabular-nums"] }}>
-      <Text style={{ color: ctx.p.success }}>+{n(additions)}</Text>
-      <Text style={{ color: ctx.p.danger }}> -{n(deletions)}</Text>
-    </Text>
   );
 }
 

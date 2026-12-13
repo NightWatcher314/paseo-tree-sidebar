@@ -1,14 +1,14 @@
 // Row marks shared by the tree and the free chat section.
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
-import type { AgentActivity } from "./agent-activity";
-import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
 import type { WorktreeInfo } from "../shared/project-rpc";
 import { ROW, TITLE_LINE, worktreeColor, type Bucket, type Palette, type WorktreeBadgeSpec } from "./look";
 import { providerColor } from "./provider-icons";
 import { sidebarText } from "./sidebar-strings";
+
+export { agentBucket, isAgentTurnActive } from "../shared/session-status";
 
 // ── Status mark: same geometry as Paseo's own sidebar ──────────────────
 
@@ -119,53 +119,28 @@ const STATUS_LABEL = {
   done: "statusDone",
 } as const satisfies Record<Bucket, string>;
 
+/** Filter chips use a still running dot so a selected filter never signals live activity. */
+export function StatusGlyph({ bucket, p, compact = false }: { bucket: Bucket; p: Palette; compact?: boolean }) {
+  if (bucket === "running" && !compact) return <StatusRing color={p.running} />;
+  if (bucket === "waiting") return <Icon name="Hourglass" size={compact ? 12 : 14} color={p.muted} />;
+  if (bucket === "needs_input") return <Icon name="CircleAlert" size={12} color={p.warning} />;
+  const color = bucket === "running" ? p.running : bucket === "failed" ? p.danger : bucket === "attention" ? p.success : p.idle;
+  return (
+    <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity: bucket === "done" ? 0.3 : 1 }} />
+  );
+}
+
 export function StatusMark({ bucket, p }: { bucket: Bucket; p: Palette }) {
-  // Read out like Paseo's own sidebar does ("waiting for review" and so on), not left silent.
   const { t } = useTranslation(sidebarText);
-  let mark: ReactNode;
-  if (bucket === "running") mark = <StatusRing color={p.running} />;
-  else if (bucket === "waiting") mark = <Icon name="Hourglass" size={14} color={p.muted} />;
-  else if (bucket === "needs_input") mark = <Icon name="CircleAlert" size={12} color={p.warning} />;
-  else {
-    const color = bucket === "failed" ? p.danger : bucket === "attention" ? p.success : p.idle;
-    mark = (
-      <View
-        style={{
-          width: 6,
-          height: 6,
-          borderRadius: 3,
-          backgroundColor: color,
-          opacity: bucket === "done" ? 0.3 : 1,
-        }}
-      />
-    );
-  }
   return (
     <View
       accessible
       accessibilityLabel={t(STATUS_LABEL[bucket])}
       style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}
     >
-      {mark}
+      <StatusGlyph bucket={bucket} p={p} />
     </View>
   );
-}
-
-export function isAgentTurnActive(status: PluginAgentSnapshot["status"]) {
-  return status === "running" || status === "initializing";
-}
-
-/** Work below a row belongs to its capsule. Only this agent can change its own mark. */
-export function agentBucket(
-  a: Pick<PluginAgentSnapshot, "status" | "requiresAttention" | "attentionReason"> & { readonly parentAgent: unknown },
-  activity?: AgentActivity,
-): Bucket {
-  if (a.status === "error" || a.attentionReason === "error") return "failed";
-  if (activity === "needs_input" || (a.requiresAttention && a.attentionReason === "permission")) return "needs_input";
-  if (isAgentTurnActive(a.status)) return "running";
-  if (activity === "waiting") return "waiting";
-  if (a.requiresAttention && a.attentionReason === "finished" && a.parentAgent === null) return "attention";
-  return "done";
 }
 
 /** The provider's own mark, delegated to Paseo's native ProviderIcon with optional brand tint. */

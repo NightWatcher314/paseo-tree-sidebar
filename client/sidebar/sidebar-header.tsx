@@ -16,7 +16,7 @@ import type {
   SidebarSortMode,
 } from "../../shared/sidebar-settings";
 import { isDark, withAlpha, type Palette } from "../look";
-import { ProviderMark } from "../marks";
+import { ProviderMark, StatusGlyph } from "../marks";
 import { extText } from "./ext-strings";
 
 export interface SidebarHostOption {
@@ -39,20 +39,6 @@ function clampPopoverPosition(anchorRight: number, anchorBottom: number): { left
   const left = Math.max(VIEWPORT_PAD, Math.min(rawLeft, vw - POPOVER_WIDTH - VIEWPORT_PAD));
   const top = Math.max(VIEWPORT_PAD, Math.min(anchorBottom + 6, vh - 300));
   return { left, top };
-}
-
-function statusDotColor(bucket: FilterStatusBucket, p: Palette): string {
-  switch (bucket) {
-    case "running":
-    case "waiting":
-      return p.running;
-    case "needs_input":
-      return p.warning;
-    case "attention":
-      return p.success;
-    case "failed":
-      return p.danger;
-  }
 }
 
 function statusLabelKey(bucket: FilterStatusBucket) {
@@ -188,6 +174,7 @@ export const SidebarHeader = memo(function SidebarHeader({
   onClearFilter,
   clearToken = 0,
   matchedCount,
+  focused: focusedSubtree = false,
   projectSortMode,
   sortMode,
   onChangeProjectSort,
@@ -215,6 +202,8 @@ export const SidebarHeader = memo(function SidebarHeader({
   onClearFilter(): void;
   clearToken?: number;
   matchedCount: number;
+  /** A focused subtree has no project sections to manage. */
+  focused?: boolean;
   projectSortMode: SidebarSortMode;
   sortMode: SidebarSortMode;
   onChangeProjectSort(mode: SidebarSortMode): void;
@@ -399,7 +388,7 @@ export const SidebarHeader = memo(function SidebarHeader({
 
   const filtering = isSidebarFilterActive(filter);
   const fCount = activeSidebarFilterCount(filter);
-  const nonDefaultSort = projectSortMode !== "manual" || sortMode !== "last_prompt";
+  const nonDefaultSort = (!focusedSubtree && projectSortMode !== "manual") || sortMode !== "last_prompt";
   const capsuleHeight = Math.max(34, Math.min(40, g.rowMinHeight + 2));
   const visual = searchBarVisualStyle({
     shape,
@@ -492,29 +481,7 @@ export const SidebarHeader = memo(function SidebarHeader({
               selected={filter.statuses.includes(bucket)}
               label={t(statusLabelKey(bucket))}
               radius={visual.chipRadius}
-              leading={
-                bucket === "waiting" ? (
-                  <View
-                    style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: 4,
-                      borderWidth: 1.5,
-                      borderStyle: "dashed",
-                      borderColor: statusDotColor(bucket, p),
-                    }}
-                  />
-                ) : (
-                  <View
-                    style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: 4,
-                      backgroundColor: statusDotColor(bucket, p),
-                    }}
-                  />
-                )
-              }
+              leading={<StatusGlyph bucket={bucket} p={p} compact />}
               onPress={() => toggleStatus(bucket)}
               p={p}
             />
@@ -583,8 +550,8 @@ export const SidebarHeader = memo(function SidebarHeader({
     { value: "manual", label: t("sortManual") },
   ];
 
-  const sortContent = (
-    <View style={{ gap: 8 }}>
+  const projectSortContent = focusedSubtree ? null : (
+    <>
       <View style={{ gap: 2 }}>
         <Text style={{ fontSize: 11.5, fontWeight: "600", color: p.muted, paddingHorizontal: 8, paddingBottom: 2 }}>
           {t("sortProjectsGroup")}
@@ -651,7 +618,12 @@ export const SidebarHeader = memo(function SidebarHeader({
       </View>
 
       <View style={{ height: 1, backgroundColor: p.guide }} />
+    </>
+  );
 
+  const sortContent = (
+    <View style={{ gap: 8 }}>
+      {projectSortContent}
       <View style={{ gap: 2 }}>
         <Text style={{ fontSize: 11.5, fontWeight: "600", color: p.muted, paddingHorizontal: 8, paddingBottom: 2 }}>
           {t("sortSessionsGroup")}
@@ -857,9 +829,7 @@ export const SidebarHeader = memo(function SidebarHeader({
               label={t(statusLabelKey(bucket))}
               radius={visual.chipRadius}
               glass={glass}
-              leading={
-                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: statusDotColor(bucket, p) }} />
-              }
+              leading={<StatusGlyph bucket={bucket} p={p} compact />}
               onRemove={() => toggleStatus(bucket)}
               p={p}
             />

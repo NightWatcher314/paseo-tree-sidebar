@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { computeGeometry, DEFAULT_SIDEBAR_SETTINGS, effectiveOlderScope, HOVER_ACTIONS } from "../shared/sidebar-settings.ts";
 import { createReact, findAll, loadClient, typeName } from "./helpers/client-sandbox.ts";
+import { entryTrails } from "../shared/running-items.ts";
+import { rowPresentation, sessionContent } from "./helpers/session-presentation.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -274,7 +276,8 @@ describe("left elbow pin slot", () => {
         "@getpaseo/plugin/client": { useTranslation: () => ({ t: (k: string) => k }) },
         "@getpaseo/plugin/client/ui": { Icon: "Icon" },
         "../../shared/sidebar-settings": { computeGeometry, effectiveOlderScope },
-        "../../shared/sidebar-logic": { shortCount: (n: number) => String(n) },
+        "../../shared/running-items": { entryTrails },
+        "../tree/session-content": sessionContent,
         "../look": {
           selectionColors: () => ({ barColor: PALETTE.accent, borderColor: "transparent", backgroundColor: PALETTE.accentTint }),
         },
@@ -282,14 +285,7 @@ describe("left elbow pin slot", () => {
         "./sidebar-header": {
           searchBarVisualStyle: () => ({ capsule: {}, buttonRadius: 6, chipRadius: 6 }),
         },
-        "../tree/row": {
-          ELBOW_PIN_HALF: 9,
-          ELBOW_PIN_HEIGHT: 18,
-          HOVER_ICON: { "level-pin": "Pin", rename: "Pencil", "ai-retitle": "Sparkles", "copy-ref": "Copy", "copy-path": "Folder", archive: "Archive" },
-          SOLID_PIN_SVG: "<svg-solid-pin/>",
-          SUB_LINE: 16,
-          SubLine: "SubLine",
-        },
+        "../tree/row": rowPresentation,
       },
     });
     const settings = { ...DEFAULT_SIDEBAR_SETTINGS, hoverActions: ["level-pin" as const, "rename" as const, "archive" as const] };
@@ -306,7 +302,7 @@ describe("left elbow pin slot", () => {
     const tree = expand(mount(LivePreview, { settings, p: PALETTE }).tree());
     const icons = findAll(tree, (el) => el.type === "Icon");
     // Top-pinned + level-pinned rows render solid pins at the elbow.
-    const solidPins = icons.filter((el) => el.props.icon?.svg === "<svg-solid-pin/>");
+    const solidPins = icons.filter((el) => el.props.icon?.svg === rowPresentation.SOLID_PIN_SVG);
     assert.equal(solidPins.length, 2);
     // Hovered unpinned row renders a single outline Pin at the elbow (and none in trailing HoverButtons).
     const outlinePins = icons.filter((el) => el.props.name === "Pin");

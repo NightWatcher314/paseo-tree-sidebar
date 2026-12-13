@@ -1,5 +1,7 @@
 // One node of the tree with the rows under it, and its copy in the pinned section.
 import { memo, useCallback, useMemo, useState } from "react";
+import { closedGroupKey, type ClosedPartition } from "../../shared/closed-sessions";
+import type { CappedSessionsResult } from "../../shared/sidebar-logic";
 import { type TreeNode } from "../../shared/tree";
 import { capEntries, entryTrails, isWaitingEntry, runningOpenByDefault } from "../../shared/running-items";
 import { useKeyed } from "../keyed-store";
@@ -14,6 +16,7 @@ import {
   type RunningBadge,
 } from "./context";
 import { DragItem } from "./row";
+import { ClosedGroupRow } from "./closed-group-row";
 import { SessionBatchRow } from "./batch-row";
 import { runningFoldKeys, useRunning, RunningRow, RunningMoreRow } from "./running";
 import { WorkspaceRow, AgentRow } from "./session-rows";
@@ -41,15 +44,15 @@ export const Node = memo(function Node({
   const hasChildren = node.children.length > 0;
   const open = useKeyed(ctx.nodeOpen, hasChildren ? node.key : "") === true;
   const activeChildKey = useKeyed(ctx.activeNodeChild, hasChildren && !open ? node.key : "") ?? null;
+  const partition = useKeyed(ctx.closedPartitions, open && !ctx.filtering ? node.key : "");
   const rawVisibleChildren = open
-    ? node.children
+    ? (partition?.regular ?? node.children)
     : hasChildren && ctx.settings.keepActiveVisibleWhenCollapsed && activeChildKey !== null
       ? node.children.filter((child) => child.key === activeChildKey)
       : NO_NODES;
   const childBatchKey = `${ctx.pinnedScope ? "pin:" : ""}node:${node.key}`;
   const cappedChildren = useKeyed(ctx.groupCaps, open && hasChildren ? childBatchKey : "") ?? null;
-  const visibleChildren = open && cappedChildren ? cappedChildren.visible : rawVisibleChildren;
-  const showChildBatchRow = open && cappedChildren !== null && (cappedChildren.hiddenCount > 0 || cappedChildren.canCollapse);
+  const hasVisibleChildren = (cappedChildren?.visible ?? rawVisibleChildren).length > 0;
   const lane = useKeyed(ctx.lanes, node.key) ?? null;
   const here = node.kind === "workspace" ? node.key : (ctx.agentWorkspace.get(node.key) ?? place);
   const trail = useMemo<Trail>(() => ({ continues: trailContinues, last: trailLast }), [trailContinues, trailLast]);
@@ -107,7 +110,7 @@ export const Node = memo(function Node({
   const capped = showAllRunning
     ? { visible: running, hidden: 0 }
     : capEntries(running, ctx.settings.maxRunningRows, focusedEntryKey);
-  const hasRowsAfterTerminals = visibleChildren.length > 0 || showChildBatchRow;
+  const hasRowsAfterTerminals = hasVisibleChildren || !!partition;
   const hasRowsAfterRunning = visibleTerminals.length > 0 || hasRowsAfterTerminals;
   const runningTrails = runningShown
     ? entryTrails(capped.visible, capped.hidden > 0 || hasRowsAfterRunning)
@@ -170,32 +173,107 @@ export const Node = memo(function Node({
           <TerminalMoreRow hidden={hiddenTerminals} depth={depth + 1} onPress={() => setShowAllTerminals(true)} ctx={ctx} />
         </TrailContext.Provider>
       ) : null}
-      {visibleChildren.map((child, i) => (
-        <Node
-          key={child.key}
-          node={child}
+      {hasVisibleChildren ? (
+        <ChildRows
+          nodes={rawVisibleChildren}
+          capped={cappedChildren}
+          batchKey={childBatchKey}
           group={node.key}
           depth={depth + 1}
           place={here}
-          trailContinues={childContinues}
-          trailLast={i === visibleChildren.length - 1 && !showChildBatchRow}
+          continues={childContinues}
+          last={!partition}
+          ctx={ctx}
+        />
+      ) : null}
+      {partition ? (
+        <ClosedGroup parentKey={node.key} partition={partition} depth={depth + 1} place={here} continues={childContinues} ctx={ctx} />
+      ) : null}
+    </DragItem>
+  );
+});
+
+interface ChildListProps {
+  depth: number;
+  place: string | null;
+  continues: readonly boolean[];
+  ctx: Ctx;
+}
+
+/** Both lists use the same batching and connector geometry, with independent limits. */
+const ChildRows = memo(function ChildRows({
+  nodes, capped, batchKey, group, depth, place, continues, last, ctx,
+}: ChildListProps & {
+  nodes: readonly TreeNode[];
+  capped: CappedSessionsResult | null;
+  batchKey: string;
+  group: string;
+  last: boolean;
+}) {
+  const visible = capped?.visible ?? nodes;
+  const hasBatch = capped && (capped.hiddenCount > 0 || capped.canCollapse);
+  return (
+    <>
+      {visible.map((child, i) => (
+        <Node
+          key={child.key}
+          node={child}
+          group={group}
+          depth={depth}
+          place={place}
+          trailContinues={continues}
+          trailLast={last && i === visible.length - 1 && !hasBatch}
           ctx={ctx}
         />
       ))}
-      {showChildBatchRow && cappedChildren ? (
-        <TrailContext.Provider value={{ continues: childContinues, last: true }}>
+      {hasBatch ? (
+        <TrailContext.Provider value={{ continues, last }}>
           <SessionBatchRow
-            hiddenCount={cappedChildren.hiddenCount}
-            canCollapse={cappedChildren.canCollapse}
-            hiddenStatus={cappedChildren.hiddenStatus}
-            depth={depth + 1}
-            onExpand={() => ctx.expandGroupBatch(childBatchKey, rawVisibleChildren, new Set(cappedChildren.visible.map((n) => n.key)))}
-            onCollapse={() => ctx.collapseGroupBatch(childBatchKey)}
+            hiddenCount={capped.hiddenCount}
+            canCollapse={capped.canCollapse}
+            hiddenStatus={capped.hiddenStatus}
+            depth={depth}
+            onExpand={() => ctx.expandGroupBatch(batchKey, nodes, new Set(visible.map((n) => n.key)))}
+            onCollapse={() => ctx.collapseGroupBatch(batchKey)}
             ctx={ctx}
           />
         </TrailContext.Provider>
       ) : null}
-    </DragItem>
+    </>
+  );
+});
+
+const ClosedGroup = memo(function ClosedGroup({
+  parentKey, partition, depth, place, continues, ctx,
+}: ChildListProps & { parentKey: string; partition: ClosedPartition }) {
+  const groupKey = closedGroupKey(parentKey, ctx.pinnedScope);
+  const open = useKeyed(ctx.groupOpen, groupKey) === true;
+  const capped = useKeyed(ctx.groupCaps, open ? groupKey : "");
+  const childContinues = useMemo(() => [...continues, false], [continues]);
+  // A synthetic group has no saved drag order. Its rows still register for navigation and selection.
+  const closedCtx = useMemo(
+    () => open && ctx.canDragSessions ? { ...ctx, canDragSessions: false, pressed: () => {} } : ctx,
+    [ctx, open],
+  );
+  return (
+    <>
+      <TrailContext.Provider value={{ continues, last: true }}>
+        <ClosedGroupRow parentKey={parentKey} groupKey={groupKey} partition={partition} depth={depth} open={open} ctx={ctx} />
+      </TrailContext.Provider>
+      {open && capped ? (
+        <ChildRows
+          nodes={partition.closed}
+          capped={capped}
+          group={groupKey}
+          batchKey={groupKey}
+          depth={depth + 1}
+          place={place}
+          continues={childContinues}
+          last
+          ctx={closedCtx}
+        />
+      ) : null}
+    </>
   );
 });
 

@@ -9,6 +9,8 @@ import {
   type SidebarSettings,
 } from "../shared/sidebar-settings.ts";
 import { createReact, findAll, loadClient, plain, textOf } from "./helpers/client-sandbox.ts";
+import { entryTrails } from "../shared/running-items.ts";
+import { rowPresentation, sessionContent } from "./helpers/session-presentation.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -526,7 +528,8 @@ describe("LivePreview parity and collapsible narrow mode", () => {
       react,
       modules: {
         "../../shared/sidebar-settings": sidebarSettingsMod,
-        "../../shared/sidebar-logic": { shortCount: (n: number) => String(n) },
+        "../../shared/running-items": { entryTrails },
+        "../tree/session-content": sessionContent,
         "../look": {
           selectionColors: () => ({ barColor: "#09f", borderColor: "transparent", backgroundColor: "#012" }),
         },
@@ -546,21 +549,7 @@ describe("LivePreview parity and collapsible narrow mode", () => {
             chipRadius: shape === "pill" ? 999 : 6,
           }),
         },
-        "../tree/row": {
-          ELBOW_PIN_HALF: 9,
-          ELBOW_PIN_HEIGHT: 18,
-          HOVER_ICON: {
-            "level-pin": "Pin",
-            rename: "Pencil",
-            "ai-retitle": "Sparkles",
-            "copy-ref": "AtSign",
-            "copy-path": "Copy",
-            archive: "Archive",
-          },
-          SOLID_PIN_SVG: "<svg/>",
-          SUB_LINE: 16,
-          SubLine: "SubLine",
-        },
+        "../tree/row": rowPresentation,
       },
     });
     return mount(LivePreview, { settings, p: paletteStub, ...props });
@@ -572,6 +561,18 @@ describe("LivePreview parity and collapsible narrow mode", () => {
     const toggle = findAll(mounted.tree(), (el) => el.type === "Pressable")[0];
     toggle.props.onPress();
     assert.ok(textOf(expand(mounted.tree())).includes("previewParent"), "expanded preview renders sample rows");
+  });
+
+  test("preview counts closed children and places local work under its own session", () => {
+    const tree = expand(renderPreview({
+      ...DEFAULT_SIDEBAR_SETTINGS, terminalDisplay: "rows", showRunningItems: true, maxRunningRows: 1,
+    }).tree());
+    const capsules = findAll(tree, (el) => el.type === "View" && el.props.style?.height === 20 && el.props.style?.borderRadius === 10);
+    assert.ok(textOf(tree).includes('closedGroup:{"n":3}'));
+    // The parent counts two descendants, three closed rows and two terminals.
+    assert.equal(textOf(capsules[0]), "1/7");
+    // Its child counts one descendant plus all three tasks, including the two behind "more".
+    assert.equal(textOf(capsules[1]), "4/4");
   });
 
   test("reflects pinnedLeaveProject, maxRunningRows, maxVisibleSessions, and olderAfterDays", () => {

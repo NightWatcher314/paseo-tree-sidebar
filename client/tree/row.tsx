@@ -6,10 +6,11 @@ import { RowCard, useRowCard } from "./hover-card";
 import { useProject, useTranslation, type ProjectRef } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type TreeNode } from "../../shared/tree";
-import { HOVER_ACTIONS, type HoverAction } from "../../shared/sidebar-settings";
+import { HOVER_ACTIONS, type HoverAction, type SidebarGeometry } from "../../shared/sidebar-settings";
 import { type NodeDescendantSummary } from "../../shared/sidebar-perf";
 import { StatusRing } from "../marks";
-import { selectionColors } from "../look";
+import { selectionColors, type Palette } from "../look";
+import { capsuleCounts } from "../../shared/session-status";
 import { type KeyedStore, useKeyed } from "../keyed-store";
 
 const NOOP_FLAG_STORE: KeyedStore<boolean> = {
@@ -20,6 +21,7 @@ import { ContextMenuArea, type ContextMenuItem } from "../sidebar/context-menu";
 import { extText } from "../sidebar/ext-strings";
 import { type SelectionModifiers } from "../../shared/sidebar-selection";
 import {
+  type Trail,
   TrailContext,
   type DragTarget,
   DragTargetContext,
@@ -45,21 +47,11 @@ export function ForeignProjectChip({ projectKey, ctx }: { projectKey: string; ct
   );
 }
 
-/** The project a pinned leaf row names (see `PinnedProjectChip`); undefined elsewhere. */
+/** The project a pinned leaf row names, undefined elsewhere. */
 export function pinnedProject(node: TreeNode, depth: number, ctx: Ctx): string | undefined {
   if (!ctx.pinnedScope || depth > 0 || node.children.length > 0) return undefined;
   const workspace = node.kind === "workspace" ? node.key : ctx.agentWorkspace.get(node.key);
   return workspace ? ctx.workspaceProject.get(workspace) : undefined;
-}
-
-/** In the pinned section a leaf row names its project, as a row there stands outside its project. */
-export function PinnedProjectChip({ node, depth, ctx }: { node: TreeNode; depth: number; ctx: Ctx }) {
-  const project = pinnedProject(node, depth, ctx);
-  return project ? (
-    <View style={{ height: ctx.g.titleLine, justifyContent: "center", maxWidth: 84 }}>
-      <ForeignProjectChip projectKey={project} ctx={ctx} />
-    </View>
-  ) : null;
 }
 
 /**
@@ -146,6 +138,46 @@ export interface RowPin {
   readonly onPress: () => void;
 }
 
+type PinState = Pick<RowPin, "global" | "level">;
+
+function pinStyle(depth: number, g: SidebarGeometry) {
+  return {
+    position: "absolute",
+    left: g.connectorX(g.clampedDepth(depth)) - 8,
+    top: Math.round(g.elbowY - ELBOW_PIN_HALF),
+    width: 16,
+    height: ELBOW_PIN_HEIGHT,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 2,
+  } as const;
+}
+
+function pinIcon(pin: PinState, p: Palette, activeHover: boolean) {
+  const pinned = pin.global || pin.level;
+  const color = pin.global ? p.accent : pinned ? p.foreground : activeHover ? p.foreground : p.muted;
+  const opacity = pin.global ? 1 : pinned ? (activeHover ? 1 : 0.68) : activeHover ? 1 : 0.78;
+  const glyph = pinned ? (
+    activeHover ? (
+      <Icon name="PinOff" size={12} color={color} />
+    ) : (
+      <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={color} />
+    )
+  ) : (
+    <Icon name="Pin" size={12} color={color} />
+  );
+  return (
+    <View pointerEvents="none" style={{ opacity, transform: [{ translateY: 1 }] }}>
+      {glyph}
+    </View>
+  );
+}
+
+/** Compact rows, multi-selection and the preview all use a non-interactive pin. */
+export function staticElbowPin(depth: number, pin: PinState, g: SidebarGeometry, p: Palette) {
+  return <View pointerEvents="none" style={pinStyle(depth, g)}>{pinIcon(pin, p, false)}</View>;
+}
+
 /**
  * Pin mark & toggle button sitting on the row's tree-connector elbow (left of the provider icon):
  * - Top-pinned: solid accent pin (PinOff on button hover)
@@ -175,47 +207,7 @@ export function ElbowPin({
   }, [rowHovered]);
   const activeHover = hovered && rowHovered;
   const { p, g } = ctx;
-  const own = g.clampedDepth(depth);
-  const left = g.connectorX(own) - 8;
-  const top = Math.round(g.elbowY - ELBOW_PIN_HALF);
-  const pinned = pin.global || pin.level;
-  const color = pin.global ? p.accent : pinned ? p.foreground : activeHover ? p.foreground : p.muted;
-  const opacity = pin.global ? 1 : pinned ? (activeHover ? 1 : 0.68) : activeHover ? 1 : 0.78;
-  const glyph = pinned ? (
-    activeHover && interactive ? (
-      <Icon name="PinOff" size={12} color={color} />
-    ) : (
-      <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={color} />
-    )
-  ) : (
-    <Icon name="Pin" size={12} color={color} />
-  );
-  const iconNode = (
-    <View pointerEvents="none" style={{ opacity, transform: [{ translateY: 1 }] }}>
-      {glyph}
-    </View>
-  );
-
-  if (!interactive) {
-    return (
-      <View
-        pointerEvents="none"
-        style={{
-          position: "absolute",
-          left,
-          top,
-          width: 16,
-          height: ELBOW_PIN_HEIGHT,
-          alignItems: "center",
-          justifyContent: "center",
-          zIndex: 2,
-        }}
-      >
-        {iconNode}
-      </View>
-    );
-  }
-
+  if (!interactive) return staticElbowPin(depth, pin, g, p);
   return (
     <Pressable
       accessibilityRole="button"
@@ -228,31 +220,26 @@ export function ElbowPin({
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       style={{
-        position: "absolute",
-        left,
-        top,
-        width: 16,
-        height: ELBOW_PIN_HEIGHT,
+        ...pinStyle(depth, g),
         borderRadius: 5,
-        alignItems: "center",
-        justifyContent: "center",
         backgroundColor: activeHover ? p.pressed : "transparent",
-        zIndex: 2,
       }}
     >
-      {iconNode}
+      {pinIcon(pin, p, activeHover)}
     </Pressable>
   );
 }
 
 /** Tree connectors: ancestor lines that continue past this row, then this row's elbow. */
 export const Connectors = memo(function Connectors({ ctx, pinOccupied = false }: { ctx: Ctx; pinOccupied?: boolean }) {
-  const { continues, last } = useContext(TrailContext);
-  const color = ctx.p.guide;
-  const { g } = ctx;
-  const own = g.clampedDepth(continues.length);
+  const trail = useContext(TrailContext);
   // A pinned top row has no project header above it to connect to.
-  if (ctx.pinnedScope && continues.length === 0) return null;
+  if (ctx.pinnedScope && trail.continues.length === 0) return null;
+  return renderConnectors(trail, ctx.g, ctx.p.guide, pinOccupied);
+});
+
+export function renderConnectors({ continues, last }: Trail, g: SidebarGeometry, color: string, pinOccupied: boolean) {
+  const own = g.clampedDepth(continues.length);
   const x = (column: number) => g.connectorX(column) - 0.5;
   // The elbow reaches to just short of the row's leading slot.
   const tick = Math.max(4, g.slotX(own) - g.connectorX(own) - 2);
@@ -318,7 +305,7 @@ export const Connectors = memo(function Connectors({ ctx, pinOccupied = false }:
       )}
     </>
   );
-});
+}
 
 export function readSelectionModifiers(event?: GestureResponderEvent): SelectionModifiers {
   const native = event?.nativeEvent as
@@ -328,6 +315,21 @@ export function readSelectionModifiers(event?: GestureResponderEvent): Selection
     ctrlOrMeta: Boolean(native?.ctrlKey || native?.metaKey),
     shift: Boolean(native?.shiftKey),
   };
+}
+
+/** The preview and pressable rows must indent and align their first line identically. */
+export function rowFrameStyle(g: SidebarGeometry, depth: number) {
+  return {
+    minHeight: g.rowMinHeight,
+    paddingVertical: g.rowPaddingY,
+    paddingLeft: g.slotX(depth),
+    paddingRight: 10,
+    borderRadius: 7,
+    marginBottom: g.rowGap,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 7,
+  } as const;
 }
 
 export function Row({
@@ -415,15 +417,7 @@ export function Row({
       }
       // Indent is row padding, so hover and selection still span the full width.
       style={({ pressed }) => ({
-        minHeight: g.rowMinHeight,
-        paddingVertical: g.rowPaddingY,
-        paddingLeft: g.slotX(depth),
-        paddingRight: 10,
-        borderRadius: 7,
-        marginBottom: g.rowGap,
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: 7,
+        ...rowFrameStyle(g, depth),
         borderWidth: showBorder ? 1 : 0,
         borderColor: selected || flashing ? p.accentBorder : active ? sel.borderColor : "transparent",
         opacity: dimmed && !hovered && !active && !selected ? 0.58 : 1,
@@ -512,44 +506,61 @@ export function RowCapsule({
   running: RunningBadge | null;
   ctx: Ctx;
 }) {
-  const { t } = useTranslation(extText);
   const nested = summary?.totalCount ?? 0;
-  const total = nested + (running?.count ?? 0);
-  if (total === 0) return null;
-  const { p } = ctx;
-  const busy = (summary?.runningCount ?? 0) + (running?.active ?? 0);
-  const needs = summary?.needsCount ?? 0;
-  const failed = (summary?.failedCount ?? 0) + (running?.failedCount ?? 0);
-  const shown = nested > 0 ? open : (running?.open ?? false);
-  const toggle = nested > 0 ? () => ctx.toggleNode(node.key, true) : (running?.toggle ?? (() => {}));
-  const tone = shown ? null : needs > 0 ? "needs" : failed > 0 ? "failed" : null;
+  if (!nested && !running?.count) return null;
+  const toggle = nested ? () => ctx.toggleNode(node.key, true) : running?.toggle;
+  return (
+    <SessionCapsule
+      summary={summary}
+      running={running}
+      open={nested ? open : (running?.open ?? false)}
+      p={ctx.p}
+      fontSize={ctx.g.subFontSize}
+      compact={ctx.compact}
+      onPress={toggle && ctx.guard(toggle)}
+    />
+  );
+}
+
+/** Both the real fold control and the non-interactive settings sample use the same counts and marks. */
+export function SessionCapsule({
+  summary,
+  running = null,
+  open,
+  p,
+  fontSize,
+  onPress,
+  compact,
+}: {
+  summary: Parameters<typeof capsuleCounts>[0];
+  running?: Parameters<typeof capsuleCounts>[1];
+  open: boolean;
+  p: Palette;
+  fontSize: number;
+  onPress?: () => void;
+  compact?: boolean;
+}) {
+  const { t } = useTranslation(extText);
+  const { total, busy, needs, failed } = capsuleCounts(summary, running);
+  if (!total) return null;
+  const tone = open ? null : needs > 0 ? "needs" : failed > 0 ? "failed" : null;
   const bg = tone === "needs" ? p.warningTint : tone === "failed" ? p.dangerTint : p.hover;
   const muted = tone === "needs" ? p.warning : tone === "failed" ? p.danger : p.muted;
   const lead = needs > 0 ? { n: needs, color: p.warning } : busy > 0 ? { n: busy, color: p.running } : null;
-  const subSize = ctx.g.subFontSize ?? 11;
-  const num = { fontSize: subSize, lineHeight: subSize + 3, fontVariant: ["tabular-nums" as const] };
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={t("subagentCapsuleLabel", { n: total, running: busy, waiting: needs })}
-      accessibilityState={{ expanded: shown }}
-      hitSlop={ctx.compact ? 10 : 6}
-      onPress={(e) => {
-        e.stopPropagation();
-        ctx.guard(toggle)();
-      }}
-      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
-        height: 20,
-        paddingLeft: 7,
-        paddingRight: 5,
-        borderRadius: 10,
-        backgroundColor: pressed ? p.pressed : hovered ? p.accentTint : bg,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 3,
-        alignSelf: "center",
-      })}
-    >
+  const num = { fontSize, lineHeight: fontSize + 3, fontVariant: ["tabular-nums" as const] };
+  const style = {
+    height: 20,
+    paddingLeft: 7,
+    paddingRight: 5,
+    borderRadius: 10,
+    backgroundColor: bg,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    alignSelf: "center",
+  } as const;
+  const content = (
+    <>
       {lead ? (
         <>
           {needs > 0 ? (
@@ -562,7 +573,26 @@ export function RowCapsule({
         </>
       ) : null}
       <Text style={{ ...num, color: lead ? p.muted : muted, fontWeight: lead ? "500" : "600" }}>{total}</Text>
-      <Icon name={shown ? "ChevronDown" : "ChevronRight"} size={11} color={muted} />
+      <Icon name={open ? "ChevronDown" : "ChevronRight"} size={11} color={muted} />
+    </>
+  );
+  if (!onPress) return <View style={style}>{content}</View>;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t("subagentCapsuleLabel", { n: total, running: busy, waiting: needs })}
+      accessibilityState={{ expanded: open }}
+      hitSlop={compact ? 10 : 6}
+      onPress={(e) => {
+        e.stopPropagation();
+        onPress();
+      }}
+      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+        ...style,
+        backgroundColor: pressed ? p.pressed : hovered ? p.accentTint : bg,
+      })}
+    >
+      {content}
     </Pressable>
   );
 }
@@ -686,7 +716,7 @@ export function SubLine({ left, right, height = SUB_LINE }: { left: ReactNode; r
 /** The height of a two-line row's second line. */
 export const SUB_LINE = 16;
 
-export function titleStyle(ctx: Ctx, emphasized: boolean, active = false) {
+export function titleStyle(ctx: Pick<Ctx, "p" | "g" | "settings">, emphasized: boolean, active = false) {
   return {
     flex: 1,
     minWidth: 0,
