@@ -16,8 +16,8 @@ import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plu
 import type { SidebarGeometry, SidebarSettings } from "../../shared/sidebar-settings";
 import { comparePinnedDesc } from "../../shared/sidebar-perf";
 import { useKeyed, type KeyedStore } from "../keyed-store";
-import { selectionColors, type Palette } from "../look";
-import { ProviderMark, StatusMark, agentBucket, isAgentTurnActive, mostUrgent, workspaceIndicator } from "../marks";
+import { selectionColors, type Bucket, type Palette } from "../look";
+import { ProviderMark, StatusMark } from "../marks";
 import { ContextMenuArea, type ContextMenuItem } from "./context-menu";
 import { extText } from "./ext-strings";
 import { runAiRetitle } from "../retitle";
@@ -34,7 +34,7 @@ export const PinnedSection = memo(function PinnedSection({
   openAgentRow,
   compact,
   activeRow,
-  pendingPermissions,
+  agentBuckets,
   retitleAvailable,
   p,
   g,
@@ -54,7 +54,7 @@ export const PinnedSection = memo(function PinnedSection({
   openAgentRow?(agent: AgentRef): void;
   compact: boolean;
   activeRow: KeyedStore<boolean>;
-  pendingPermissions: KeyedStore<boolean>;
+  agentBuckets: KeyedStore<Bucket>;
   retitleAvailable(hostId: string | null | undefined): boolean;
   p: Palette;
   g: SidebarGeometry;
@@ -111,7 +111,7 @@ export const PinnedSection = memo(function PinnedSection({
           openAgentRow={openAgentRow}
           compact={compact}
           activeRow={activeRow}
-          pendingPermissions={pendingPermissions}
+          agentBuckets={agentBuckets}
           retitleAvailable={retitleAvailable}
           p={p}
           g={g}
@@ -130,7 +130,7 @@ export const PinnedSection = memo(function PinnedSection({
           openAgentRow={openAgentRow}
           compact={compact}
           activeRow={activeRow}
-          pendingPermissions={pendingPermissions}
+          agentBuckets={agentBuckets}
           retitleAvailable={retitleAvailable}
           p={p}
           g={g}
@@ -158,7 +158,7 @@ type PinnedRowProps = {
   openAgentRow?(agent: AgentRef): void;
   compact: boolean;
   activeRow: KeyedStore<boolean>;
-  pendingPermissions: KeyedStore<boolean>;
+  agentBuckets: KeyedStore<Bucket>;
   retitleAvailable(hostId: string | null | undefined): boolean;
   p: Palette;
   g: SidebarGeometry;
@@ -170,8 +170,6 @@ type PinnedRowProps = {
 interface PinnedRootAgentSnapshot {
   readonly provider: string;
   readonly title: string | null;
-  readonly activeTurn: boolean;
-  readonly bucket: ReturnType<typeof agentBucket>;
 }
 
 /** An agent pinned by this sidebar, drawn as a pinned row of its workspace that opens it. */
@@ -200,12 +198,9 @@ const PinnedRow = memo(function PinnedRow(props: PinnedRowProps) {
 });
 
 function PinnedRowWithAgent(props: PinnedRowProps & { rootRef: AgentRef }) {
-  const pendingPerm = useKeyed(props.pendingPermissions, props.rootRef.key) === true;
   const rootAgent = useAgent(props.rootRef, (a) => ({
     provider: a.provider,
     title: a.title,
-    activeTurn: isAgentTurnActive(a.status),
-    bucket: agentBucket(a, pendingPerm),
   }));
   return <PinnedRowBody {...props} rootAgent={rootAgent} />;
 }
@@ -219,6 +214,7 @@ function PinnedRowBody({
   openAgentRow,
   compact,
   activeRow,
+  agentBuckets,
   retitleAvailable,
   p,
   g,
@@ -246,6 +242,7 @@ function PinnedRowBody({
   const activeSelf = useKeyed(activeRow, reference.key) === true;
   const activeRoot = useKeyed(activeRow, rootRef?.key ?? "") === true;
   const active = activeRoot || activeSelf;
+  const ownBucket = useKeyed(agentBuckets, rootRef?.key ?? "");
 
   if (!ws) return null;
   const label =
@@ -255,7 +252,7 @@ function PinnedRowBody({
         ? (ws.customTitle ?? rootAgent?.title ?? ws.label)
         : ws.label;
 
-  const bucket = mostUrgent(workspaceIndicator(ws.indicator, rootAgent?.bucket), rootAgent?.bucket === "needs_input" ? "needs_input" : null);
+  const bucket = rootRef ? (ownBucket ?? "done") : ws.indicator;
   const sel = selectionColors(p, settings.selectionStyle);
   const layout = settings.rowLayout;
   const mark =

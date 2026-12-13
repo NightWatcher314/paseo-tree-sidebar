@@ -145,8 +145,8 @@ export interface Ctx {
   workspaceRefs: ReadonlyMap<string, WorkspaceRef>;
   projectRefs: ReadonlyMap<string, ProjectRef>;
   agentRefs: ReadonlyMap<string, AgentRef>;
-  /** True for agents currently waiting on a permission request, keyed by `AgentRef.key`. */
-  pendingPermissions: KeyedStore<boolean>;
+  /** Each agent’s own status, independent of folding and workspace activity. */
+  agentBuckets: KeyedStore<Bucket>;
   /** Provider sub-agents (Claude Agent/Task/Workflow, Codex sub-threads) per host. */
   subagents: ProviderSubagents;
   agentWorkspace: ReadonlyMap<string, string>;

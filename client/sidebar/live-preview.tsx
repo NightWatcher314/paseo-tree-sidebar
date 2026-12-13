@@ -11,7 +11,7 @@ import {
   type SidebarSettings,
 } from "../../shared/sidebar-settings";
 import { selectionColors, type Bucket, type Palette } from "../look";
-import { ProviderMark, StatusMark } from "../marks";
+import { ProviderMark, StatusMark, StatusRing } from "../marks";
 import { ELBOW_PIN_HALF, ELBOW_PIN_HEIGHT, HOVER_ICON, SOLID_PIN_SVG, SUB_LINE, SubLine } from "../tree/row";
 import { shortCount } from "../../shared/sidebar-logic";
 import { chatText } from "../chat-strings";
@@ -103,7 +103,7 @@ export function LivePreview({
       depth: 0,
       label: t("previewParent"),
       provider: "claude",
-      status: "running",
+      status: "waiting",
       terminalCount: settings.terminalDisplay === "chip" ? PREVIEW_TERMINALS.length : undefined,
       diff: { additions: 142, deletions: 38 },
       capsule: {
@@ -128,7 +128,7 @@ export function LivePreview({
       depth: 0,
       label: t("previewFolded"),
       provider: "claude",
-      status: "needs_input",
+      status: "done",
       capsule: { needs: 1, total: 2, open: !folded },
     },
     ...(!folded
@@ -402,8 +402,8 @@ function PreviewRowView({
     ) : null;
   const marks = (
     <>
-      {row.capsule ? <PreviewCapsule capsule={row.capsule} fontSize={subFont} p={p} /> : null}
       {row.status ? <StatusMark bucket={row.status} p={p} /> : null}
+      {row.capsule ? <PreviewCapsule capsule={row.capsule} fontSize={subFont} p={p} /> : null}
     </>
   );
   const end = row.hovered ? <HoverButtons settings={settings} g={g} p={p} /> : marks;
@@ -593,7 +593,11 @@ function PreviewCapsule({ capsule, fontSize, p }: { capsule: Capsule; fontSize: 
     >
       {lead ? (
         <>
-          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: lead.color }} />
+          {needs > 0 ? (
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: lead.color }} />
+          ) : (
+            <StatusRing color={lead.color} hollow />
+          )}
           <Text style={{ ...num, color: lead.color, fontWeight: "600" }}>{lead.n}</Text>
           <Text style={{ ...num, color: p.muted, opacity: 0.55 }}>/</Text>
         </>

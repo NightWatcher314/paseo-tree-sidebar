@@ -89,7 +89,7 @@ import {
   upgradeOrder,
   type BlockLayout,
 } from "../shared/project-order";
-import { usePendingPermissions } from "./pending-permissions";
+import { useAgentActivity } from "./agent-activity";
 import { useProviderSubagents, useSyncOwnHostSubagents, useSyncRemoteHostSubagents } from "./running-items";
 import {
   EMPTY_KEYED_STORE,
@@ -231,11 +231,7 @@ export function NestedSidebar(
     [patchSetting],
   );
   const chatDir = useChatDir(settings.showGeneral);
-  const pendingPermissions = usePendingPermissions();
-  const hasPendingPermission = useCallback(
-    (ref: AgentRef) => pendingPermissions.get(ref.hostId)?.has(ref.id) ?? false,
-    [pendingPermissions],
-  );
+  const activity = useAgentActivity();
   const inTree = visibleWorkspace;
   // Agents only reach the tree through their workspace, so filtering workspaces is enough.
   // Ordered lists use fast ISO-8601 comparators (no `localeCompare`), and immutable structural
@@ -422,9 +418,9 @@ export function NestedSidebar(
   const agentsByStatus = useAgents({
     where: visibleAgent,
     groupBy: (a) => {
-      const pendingPerm = hasPendingPermission(a.ref);
+      const own = activity.get(a.ref.hostId)?.get(a.ref.id);
       const unreadFlag = a.requiresAttention && a.attentionReason === "finished" ? "1" : "0";
-      return `${agentBucket(a, pendingPerm)}|${isAgentTurnActive(a.status) ? "1" : "0"}|${pendingPerm ? "1" : "0"}|${unreadFlag}`;
+      return `${agentBucket(a, own)}|${isAgentTurnActive(a.status) ? "1" : "0"}|${own === "needs_input" ? "1" : "0"}|${unreadFlag}`;
     },
   });
   const { descendantSummary, projectPendingPermissions, agentStatus, unreadAgents } = useMemo(() => {
@@ -549,17 +545,7 @@ export function NestedSidebar(
   sharedBackgroundWork.current = shareUnchanged(sharedBackgroundWork.current, backgroundWorkMap, (a, b) => a === b);
   const backgroundWorkAgentsStore = useKeyedStore(sharedBackgroundWork.current);
 
-  const pendingPermissionsMap = useMemo(() => {
-    const map = new Map<string, boolean>();
-    if (pendingPermissions.size === 0) return map;
-    for (const [key, ref] of agentRefs) {
-      if (pendingPermissions.get(ref.hostId)?.has(ref.id)) map.set(key, true);
-    }
-    return map;
-  }, [pendingPermissions, agentRefs]);
-  const sharedPendingPermissions = useRef<ReadonlyMap<string, boolean>>(new Map());
-  sharedPendingPermissions.current = shareUnchanged(sharedPendingPermissions.current, pendingPermissionsMap, (a, b) => a === b);
-  const pendingPermissionsStore = useKeyedStore(sharedPendingPermissions.current);
+  const agentBuckets = useDerivedKeyedStore(agentStatus, (map, key) => map.get(key)?.bucket ?? "done");
 
   // Retitle availability polling runs in `<RetitleBridge>` so 30s refetches never re-render `NestedSidebar`.
   const retitleStore = useRef(createRetitleAvailabilityStore()).current;
@@ -1835,7 +1821,7 @@ export function NestedSidebar(
       projectPendingPermissions: pendingStore,
       projectUrgent: urgentStore,
       backgroundWorkAgents: backgroundWorkAgentsStore,
-      pendingPermissions: pendingPermissionsStore,
+      agentBuckets,
       worktrees: worktreesStore,
       retitleAvailable,
       subagents,
@@ -1917,7 +1903,7 @@ export function NestedSidebar(
       pendingStore,
       urgentStore,
       backgroundWorkAgentsStore,
-      pendingPermissionsStore,
+      agentBuckets,
       worktreesStore,
       retitleAvailable,
       subagents,
@@ -2144,7 +2130,7 @@ export function NestedSidebar(
           openAgentRow={openAgentRow}
           compact={compact}
           activeRow={activeRowStore}
-          pendingPermissions={pendingPermissionsStore}
+          agentBuckets={agentBuckets}
           retitleAvailable={retitleAvailable}
           p={p}
           g={g}

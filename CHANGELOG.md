@@ -7,6 +7,12 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Session marks show the agent's own activity even when folded. A dashed ring indicates pending
+  finish notifications or active background work. The count capsule shows a smaller hollow spinner
+  for work below the row and keeps input requests visible first (#10).
+
 ## [0.17.1] - 2026-12-10
 
 ### Fixed

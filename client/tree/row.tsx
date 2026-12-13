@@ -8,6 +8,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { type TreeNode } from "../../shared/tree";
 import { HOVER_ACTIONS, type HoverAction } from "../../shared/sidebar-settings";
 import { type NodeDescendantSummary } from "../../shared/sidebar-perf";
+import { StatusRing } from "../marks";
 import { selectionColors } from "../look";
 import { type KeyedStore, useKeyed } from "../keyed-store";
 
@@ -494,7 +495,7 @@ export function Row({
 /**
  * The one control on a row for everything under it, and its only fold. It counts the row's nested
  * sessions and the agent's own running work (provider sub-agents, shells, monitors, heartbeats)
- * as one set: "● 2 / 27" is how many are busy (or wait for input) out of how many. Waiting
+ * as one set: "2 / 27" is how many are busy (or wait for input) out of how many. Waiting
  * heartbeats count as idle. Folded, it turns amber or red when one below waits or failed.
  * A row with nested sessions folds them with its running work; a row without folds the work alone.
  */
@@ -551,7 +552,11 @@ export function RowCapsule({
     >
       {lead ? (
         <>
-          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: lead.color }} />
+          {needs > 0 ? (
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: lead.color }} />
+          ) : (
+            <StatusRing color={lead.color} hollow />
+          )}
           <Text style={{ ...num, color: lead.color, fontWeight: "600" }}>{lead.n}</Text>
           <Text style={{ ...num, color: p.muted, opacity: 0.55 }}>/</Text>
         </>

@@ -279,10 +279,7 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
           WorktreeBar: "WorktreeBar",
           WorktreeBranchText: "WorktreeBranchText",
           WorktreeMark: "WorktreeMark",
-          agentBucket: (_a: Any, pending: boolean) => (pending ? "needs_input" : "done"),
           isAgentTurnActive: (s: string) => s === "running",
-          mostUrgent: (...bs: string[]) => (bs.includes("needs_input") ? "needs_input" : "done"),
-          workspaceIndicator: () => "done",
         },
         "../look": {
           worktreeBadge: (info: Any) => (info ? { label: info.branch, folder: "wt-1", detached: false, tone: "linked" } : null),
@@ -327,7 +324,7 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
       projectRefs: new Map(),
       agentWorkspace: new Map([[agentKey, wsKey]]),
       activeRow: storeOf([]),
-      pendingPermissions: storeOf([[agentKey, true]]),
+      agentBuckets: storeOf([[agentKey, "needs_input"]]),
       descendantSummary: storeOf([]),
       selectedRows: storeOf([]),
       workspaceTerminals: storeOf([]),
@@ -427,7 +424,7 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
           useToast: () => ({ show() {}, error() {} }),
         },
         "../keyed-store": { useKeyed: () => undefined },
-        "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark", agentBucket: () => "done" },
+        "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark" },
         "../look": { worktreeBadge: () => null },
         "../hide-project": { DeleteProjectModal: "D", HideProjectModal: "H", useDeleteProject: () => ({}), useHideProject: () => ({}) },
         "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
@@ -454,7 +451,7 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
       agentWorkspace: new Map([[agentKey, '["h1","ws1"]']]),
       workspaceRefs: new Map([['["h1","ws1"]', { key: '["h1","ws1"]', id: "ws1", hostId: "h1" }]]),
       activeRow: EMPTY_KEYED_STORE,
-      pendingPermissions: EMPTY_KEYED_STORE,
+      agentBuckets: EMPTY_KEYED_STORE,
       worktrees: EMPTY_KEYED_STORE,
       reveal: (proj: string, root: string) => revealed.push([proj, root]),
       unreadUnder: () => [agentKey],
@@ -844,10 +841,7 @@ describe("8. P0 + P1 client rendering optimizations", () => {
           WorktreeBar: "WorktreeBar",
           WorktreeBranchText: "WorktreeBranchText",
           WorktreeMark: "WorktreeMark",
-          agentBucket: () => "done",
           isAgentTurnActive: () => false,
-          mostUrgent: () => "done",
-          workspaceIndicator: () => "done",
         },
         "../look": { worktreeBadge: () => null, worktreeColor: () => "c1" },
         "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
@@ -882,7 +876,7 @@ describe("8. P0 + P1 client rendering optimizations", () => {
       projectRefs: new Map(),
       agentWorkspace: new Map(),
       activeRow: EMPTY_KEYED_STORE,
-      pendingPermissions: EMPTY_KEYED_STORE,
+      agentBuckets: EMPTY_KEYED_STORE,
       descendantSummary: EMPTY_KEYED_STORE,
       selectedRows: EMPTY_KEYED_STORE,
       workspaceTerminals: EMPTY_KEYED_STORE,
@@ -1076,16 +1070,17 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
           },
           useWorkspace: (_ref: unknown, sel: (w: Any) => Any) => {
             useWorkspaceCalls += 1;
-            return sel({ title: "WS", name: "ws", kind: "directory", indicator: "done", branch: "main", directory: "/repo", pinnedAt: null, diffStat: null });
+            return sel({ title: "WS", name: "ws", kind: "directory", indicator: "running", branch: "main", directory: "/repo", pinnedAt: null, diffStat: null });
           },
           usePaseo: () => ({}),
           useTranslation: () => ({ t: (k: string) => k }),
         },
         "@getpaseo/plugin/client/ui": { Icon: "Icon", copyText: async () => {}, useToast: () => ({ show() {}, error() {} }) },
+        "../workspace-naming": { workspaceCustomTitle: () => null, workspaceRowLabel: () => "Workspace" },
         "../archive": { ArchiveModal: "ArchiveModal", useArchive: () => ({ confirming: false, pending: false, begin() {}, cancel() {}, confirm() {} }) },
         "../rename": { RenameModal: "RenameModal", renameFallback: () => ({ kind: "folder", name: "repo" }), useAgentRename: () => ({ available: true, editing: false, begin() {} }), useCarrierRename: () => ({ available: true, editing: false, begin() {} }) },
         "../keyed-store": { useKeyed: (store: Any, key: string) => store.get(key) },
-        "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark", WorktreeBadge: "WorktreeBadge", WorktreeBar: "WorktreeBar", WorktreeBranchText: "WorktreeBranchText", WorktreeMark: "WorktreeMark", agentBucket: () => "done", isAgentTurnActive: () => false, mostUrgent: () => "done", workspaceIndicator: () => "done" },
+        "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark", WorktreeBadge: "WorktreeBadge", WorktreeBar: "WorktreeBar", WorktreeBranchText: "WorktreeBranchText", WorktreeMark: "WorktreeMark", isAgentTurnActive: () => false },
         "../look": { worktreeBadge: () => null, worktreeColor: () => "c1" },
         "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
         "./row": { ForeignProjectChip: "ForeignProjectChip", PinnedProjectChip: () => null, ProjectName: "ProjectName", SUB_LINE: 16, SubLine: "SubLine", pinnedProject: () => undefined, readSelectionModifiers: () => ({}), Row: "Row", RowCapsule: "RowCapsule", HoverActions: "HoverActions", levelPinItem: () => ({ id: "level-pin", label: "pinLevel", icon: "Pin", onPress() {} }), PinMark: "PinMark", titleStyle: () => ({}), Glyph: "Glyph" },
@@ -1112,7 +1107,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
       projectRefs: new Map(),
       agentWorkspace: new Map([[agentKey, wsKey]]),
       activeRow: EMPTY_KEYED_STORE,
-      pendingPermissions: EMPTY_KEYED_STORE,
+      agentBuckets: EMPTY_KEYED_STORE,
       descendantSummary: EMPTY_KEYED_STORE,
       selectedRows: EMPTY_KEYED_STORE,
       workspaceTerminals: EMPTY_KEYED_STORE,
@@ -1142,6 +1137,23 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     unwrap(WorkspaceRow({ node: { kind: "workspace", key: wsKey, agentKey: null, children: [] }, depth: 0, open: false, lane: null, runningBadge: null, ctx }));
     assert.equal(useWorkspaceCalls, 1);
     assert.equal(useAgentCalls, 0);
+
+    // A busy workspace and hidden descendants never replace a session's own mark.
+    ctx.descendantSummary = { get: () => ({ totalCount: 2, runningCount: 1, urgentBelow: "running" }) };
+    for (const open of [true, false]) {
+      for (const own of ["done", "waiting", "running", "needs_input", "failed"]) {
+        ctx.agentBuckets = { get: (key: string) => key === agentKey ? own : undefined };
+        const props = { open, depth: 0, lane: null, runningBadge: null, ctx };
+        for (const row of [
+          WorkspaceRow({ ...props, node: { kind: "workspace", key: wsKey, agentKey, children: [] } }),
+          AgentRow({ ...props, away: null, node: { kind: "agent", key: agentKey, children: [] } }),
+        ]) {
+          const body = findAll(unwrap(row), (el) => el.type === "Row")[0]!.props.children(false);
+          assert.equal(findAll(body, (el) => typeName(el) === "StatusMark")[0]!.props.bucket, own);
+          assert.equal(findAll(body, (el) => typeName(el) === "RowCapsule")[0]!.props.summary.runningCount, 1);
+        }
+      }
+    }
   });
 
   test("compact mode skips DragItem subscription/ref and Row hover handlers", () => {
@@ -1488,7 +1500,7 @@ describe("10. Second-pass deep audit invariants (#85)", () => {
         },
         "@getpaseo/plugin/client/ui": { Icon: "Icon", copyText: async () => {}, useToast: () => ({ show() {}, error() {} }) },
         "../keyed-store": { useKeyed: () => undefined },
-        "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark", agentBucket: () => "done" },
+        "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark" },
         "../look": { worktreeBadge: () => null },
         "../hide-project": { DeleteProjectModal: "D", HideProjectModal: "H", useDeleteProject: () => ({}), useHideProject: () => ({}) },
         "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
@@ -1505,7 +1517,7 @@ describe("10. Second-pass deep audit invariants (#85)", () => {
       agentWorkspace: new Map(),
       groupOpen: EMPTY_KEYED_STORE,
       activeRow: EMPTY_KEYED_STORE,
-      pendingPermissions: EMPTY_KEYED_STORE,
+      agentBuckets: EMPTY_KEYED_STORE,
       worktrees: EMPTY_KEYED_STORE,
       reveal() {},
       guard: <T>(fn: T) => fn,
