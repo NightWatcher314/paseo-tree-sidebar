@@ -146,16 +146,6 @@ describe("the optional worktree badge cannot take the client down (R-1, 6d13626)
     assert.doesNotThrow(() => cleanup());
   });
 
-  test("when the host refuses addAction (older host), core registrations still succeed", () => {
-    const { client, contributions } = fakeClient({ refuse: (method) => method === "addAction" });
-    assert.doesNotThrow(() => loadEntry()(client));
-    const kinds = new Set(contributions.map((c) => c.method));
-    for (const kept of ["addSidebarView", "addSettingsScreen", "addAgentPanel", "addWorkspaceRowBadgeItem"]) {
-      assert.ok(kinds.has(kept), kept);
-    }
-    assert.equal(kinds.has("addAction"), false);
-  });
-
   test("an invalid badge id alone would be refused by the host, and is swallowed the same way", () => {
     const { client, contributions } = fakeClient({ refuse: (method) => method === "addWorkspaceRowBadgeItem" });
     loadEntry()(client);

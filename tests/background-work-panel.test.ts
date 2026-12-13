@@ -196,13 +196,44 @@ describe("agent.background-work.inspect RPC handler", () => {
     const outFile = join(outDir, "b_run_1.output");
     writeFileSync(outFile, "compiling...\n");
 
-    let fetchAgentCalls = 0;
-    const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
+    let refreshAgentCalls = 0;
+    const handlers = new Map<string, (input: unknown, context?: unknown) => Promise<unknown>>();
     const server = {
-      handle(contract: { name: string }, h: (input: unknown) => Promise<unknown>) {
+      handle(contract: { name: string }, h: (input: unknown, context?: unknown) => Promise<unknown>) {
         handlers.set(contract.name, h);
       },
     } as unknown as PluginServerContext;
+
+    const fakeContext = {
+      paseo: {
+        hosts: {
+          list: async () => ({ self: { serverId: "srv_own" } }),
+        },
+        agents: {
+          ref: (agentId: string) => ({
+            refresh: async () => {
+              refreshAgentCalls++;
+              if (agentId === "ag_claude") {
+                return {
+                  agent: {
+                    id: "ag_claude",
+                    provider: "claude",
+                    cwd,
+                    runtimeInfo: { provider: "claude", sessionId: "sess_claude_1" },
+                  },
+                };
+              }
+              if (agentId === "ag_codex") {
+                return {
+                  agent: { id: "ag_codex", provider: "codex", cwd },
+                };
+              }
+              return null;
+            },
+          }),
+        },
+      },
+    };
 
     const pool = createLocalDaemonPool(async (): Promise<LocalDaemon> => ({
       connect: async () => {},
@@ -211,25 +242,6 @@ describe("agent.background-work.inspect RPC handler", () => {
       clearAgentAttention: async () => {},
       updateAgent: async () => {},
       removeProject: async () => ({ removedWorkspaceIds: [] }),
-      fetchAgent: async (agentId: string) => {
-        fetchAgentCalls++;
-        if (agentId === "ag_claude") {
-          return {
-            agent: {
-              id: "ag_claude",
-              provider: "claude",
-              cwd,
-              runtimeInfo: { provider: "claude", sessionId: "sess_claude_1" },
-            },
-          };
-        }
-        if (agentId === "ag_codex") {
-          return {
-            agent: { id: "ag_codex", provider: "codex", cwd },
-          };
-        }
-        return { agent: null };
-      },
       scheduleInspect: async ({ id }: { id: string }) => {
         if (id !== "sch_hb_1") return { schedule: null, error: "not found" };
         return {
@@ -270,7 +282,7 @@ describe("agent.background-work.inspect RPC handler", () => {
 
     const stop = registerAgent(server, pool, { tmpDirs: [root], uid });
     const call = (raw: unknown) =>
-      handlers.get(inspectBackgroundWork.name)!(inspectBackgroundWork.input.parse(raw)) as Promise<
+      handlers.get(inspectBackgroundWork.name)!(inspectBackgroundWork.input.parse(raw), fakeContext) as Promise<
         ReturnType<typeof inspectBackgroundWork.output.parse>
       >;
 
@@ -278,9 +290,9 @@ describe("agent.background-work.inspect RPC handler", () => {
       // 1. Remote host is refused cleanly without touching local agent info or files.
       const remote = await call({ hostId: "srv_remote", agentId: "ag_claude", itemId: "b_run_1" });
       assert.equal(remote.done, false);
-      assert.equal(fetchAgentCalls, 0);
+      assert.equal(refreshAgentCalls, 0);
 
-      // 2. Claude background task returns initial slice, then reuses cached path on delta poll without re-calling fetchAgent.
+      // 2. Claude background task returns initial slice, then reuses cached path on delta poll without re-calling refresh.
       const first = inspectBackgroundWork.output.parse(
         await call({ hostId: "srv_own", agentId: "ag_claude", itemId: "b_run_1" }),
       );
@@ -288,7 +300,7 @@ describe("agent.background-work.inspect RPC handler", () => {
       assert.equal(first.source, "output-file");
       assert.equal(first.provider, "claude");
       assert.equal(first.log?.chunk, "compiling...\n");
-      assert.equal(fetchAgentCalls, 1);
+      assert.equal(refreshAgentCalls, 1);
 
       appendFileSync(outFile, "[exited with code 0]\n");
       const second = inspectBackgroundWork.output.parse(
@@ -301,7 +313,7 @@ describe("agent.background-work.inspect RPC handler", () => {
       );
       assert.equal(second.log?.chunk, "[exited with code 0]\n");
       assert.equal(second.log?.reset, false);
-      assert.equal(fetchAgentCalls, 1, "cached output path skips redundant fetchAgent RPC");
+      assert.equal(refreshAgentCalls, 1, "cached output path skips redundant agent refresh RPC");
 
       // 3. Heartbeat item inspects schedule and returns runs newest-first; wrong target agent is rejected.
       const hb = inspectBackgroundWork.output.parse(
@@ -329,8 +341,8 @@ describe("agent.background-work.inspect RPC handler", () => {
   });
 });
 
-describe("workspace-layout background-work focus tracking, openPanel fallback, and BackgroundWorkPanel UI", () => {
-  test("tracks focused tree-sidebar/background-work tabs, binds selected items, and falls back to openPanel on 0.16–0.18", async () => {
+describe("workspace-layout background-work focus tracking and BackgroundWorkPanel UI", () => {
+  test("tracks focused tree-sidebar/background-work tabs and binds selected items via workspaceLayout", async () => {
     const { react } = createReact();
     const sharedBgLog = await import("../shared/background-work-log.ts");
     const bgStore = loadClient<Record<string, unknown>>("client/background-work-store.ts", [], { react });
@@ -367,7 +379,7 @@ describe("workspace-layout background-work focus tracking, openPanel fallback, a
       activeWorkspaceKey: wsRef.key,
       workspaceLayout: (wsId: string) => ({
         open(target: { panelId: string; params?: Record<string, string> }) {
-          events.push(`layout:${wsId}:${target.panelId}:${target.params?.agentId}`);
+          events.push(`layout:${wsId}:${target.panelId}:${target.params?.agentId}:${target.params?.itemId}`);
           return { tabId: "tab_bg_1", paneId: "pane_1" };
         },
       }),
@@ -375,7 +387,7 @@ describe("workspace-layout background-work focus tracking, openPanel fallback, a
       dismiss: () => events.push("dismiss"),
     });
     assert.equal(opened, true);
-    assert.deepEqual(plain(events), ["layout:ws_1:background-work:ag_1", "dismiss"]);
+    assert.deepEqual(plain(events), ["layout:ws_1:background-work:ag_1:bg_shell_1", "dismiss"]);
 
     const rawFocused = wl.readFocusedRunningTabKey(
       {
@@ -393,25 +405,20 @@ describe("workspace-layout background-work focus tracking, openPanel fallback, a
       entryKey: "bg:bg_shell_1",
     });
 
-    // Legacy Paseo 0.16.1–0.18.x without workspaceLayout falls back to client.openPanel.
-    events.length = 0;
-    const legacyOpened = wl.openBackgroundWorkTab({
+    // Returns false when workspaceLayout is unavailable or target is on another host.
+    const noLayout = wl.openBackgroundWorkTab({
       parent: parentRef,
       item,
       ownHost: "srv_a",
       workspaceRef: wsRef,
       activeWorkspaceKey: wsRef.key,
-      openPanel: (panelId: string, opts: { workspaceId: string; agentId?: string }) => {
-        events.push(`openPanel:${panelId}:${opts.workspaceId}:${opts.agentId}`);
-      },
       navigation: { openWorkspace: () => {}, openAgent: () => {}, openTerminal: () => {}, openProject: () => {} },
-      dismiss: () => events.push("dismiss"),
+      dismiss: () => {},
     });
-    assert.equal(legacyOpened, true);
-    assert.deepEqual(plain(events), ["openPanel:background-work:ws_1:ag_1", "dismiss"]);
+    assert.equal(noLayout, false);
   });
 
-  test("openBackgroundWorkTab passes itemId to workspaceLayout.open and falls back to { agentId } when an older host rejects extra params", async () => {
+  test("openBackgroundWorkTab passes agentId and itemId to workspaceLayout.open and switches workspace when needed", async () => {
     const { react } = createReact();
     const sharedBgLog = await import("../shared/background-work-log.ts");
     const bgStore = loadClient<Record<string, unknown>>("client/background-work-store.ts", [], { react });
@@ -436,33 +443,9 @@ describe("workspace-layout background-work focus tracking, openPanel fallback, a
       canStop: true,
     };
 
-    // Paseo 0.20+: sends both agentId and itemId.
-    const calls020: Array<Record<string, unknown>> = [];
-    const opened020 = wl.openBackgroundWorkTab({
-      parent: parentRef,
-      item,
-      ownHost: "srv_a",
-      workspaceRef: wsRef,
-      activeWorkspaceKey: wsRef.key,
-      workspaceLayout: () => ({
-        open(target: { panelId: string; params?: Record<string, string> }) {
-          calls020.push(plain(target));
-          return { tabId: "tab_bg_2", paneId: "pane_1" };
-        },
-      }),
-      navigation: { openWorkspace: () => {}, openAgent: () => {}, openTerminal: () => {}, openProject: () => {} },
-      dismiss: () => {},
-    });
-    assert.equal(opened020, true);
-    assert.deepEqual(calls020, [
-      { panelId: "background-work", params: { agentId: "ag_1", itemId: "bg_shell_2" } },
-    ]);
-
-    // Older Paseo 0.19 host throwing on unknown `itemId` param: retries with `{ agentId }` without falling back to openPanel.
-    const calls019: Array<Record<string, unknown>> = [];
-    let openPanelCalls = 0;
+    const calls: Array<Record<string, unknown>> = [];
     let workspaceSwitchCalls = 0;
-    const opened019 = wl.openBackgroundWorkTab({
+    const opened = wl.openBackgroundWorkTab({
       parent: parentRef,
       item,
       ownHost: "srv_a",
@@ -470,16 +453,10 @@ describe("workspace-layout background-work focus tracking, openPanel fallback, a
       activeWorkspaceKey: '["srv_a","ws_other"]',
       workspaceLayout: () => ({
         open(target: { panelId: string; params?: Record<string, string> }) {
-          calls019.push(plain(target));
-          if (target.params && "itemId" in target.params) {
-            throw new Error("Unexpected param: itemId");
-          }
-          return { tabId: "tab_bg_legacy", paneId: "pane_1" };
+          calls.push(plain(target));
+          return { tabId: "tab_bg_2", paneId: "pane_1" };
         },
       }),
-      openPanel: () => {
-        openPanelCalls++;
-      },
       navigation: {
         openWorkspace: () => {
           workspaceSwitchCalls++;
@@ -490,12 +467,10 @@ describe("workspace-layout background-work focus tracking, openPanel fallback, a
       },
       dismiss: () => {},
     });
-    assert.equal(opened019, true);
-    assert.equal(openPanelCalls, 0);
+    assert.equal(opened, true);
     assert.equal(workspaceSwitchCalls, 1);
-    assert.deepEqual(calls019, [
+    assert.deepEqual(calls, [
       { panelId: "background-work", params: { agentId: "ag_1", itemId: "bg_shell_2" } },
-      { panelId: "background-work", params: { agentId: "ag_1" } },
     ]);
   });
 

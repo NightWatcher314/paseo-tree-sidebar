@@ -1,12 +1,7 @@
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { ownHostId } from "./core/host-id.ts";
 import { retitleAvailability } from "../shared/retitle-signal";
 
-const HOME_DIR = process.env.PASEO_HOME ?? join(homedir(), ".paseo");
-const DEFAULT_CONFIG = join(HOME_DIR, "config.json");
 const CACHE_MS = 5_000;
 
 /** The title plugin that answers Tree Sidebar's retitle signal, matched by install id or by where it came from. */
@@ -38,14 +33,15 @@ export function titlePluginEnabled(config: unknown): boolean {
   );
 }
 
-export function registerRetitle(server: PluginServerContext, configPath = DEFAULT_CONFIG) {
+export function registerRetitle(server: PluginServerContext) {
   let cached: { at: number; available: boolean } | null = null;
-  async function available(): Promise<boolean> {
+  async function available(paseo: PluginHandlerContext["paseo"] | undefined): Promise<boolean> {
     const now = Date.now();
     if (cached && now - cached.at < CACHE_MS) return cached.available;
     let result = false;
     try {
-      result = titlePluginEnabled(JSON.parse(await readFile(configPath, "utf8")));
+      const response = await paseo?.config.get();
+      result = titlePluginEnabled(response?.config);
     } catch {
       result = false;
     }
@@ -54,6 +50,6 @@ export function registerRetitle(server: PluginServerContext, configPath = DEFAUL
   }
   server.handle(retitleAvailability, async (_input, context) => ({
     hostId: await ownHostId(context?.paseo),
-    available: await available(),
+    available: await available(context?.paseo),
   }));
 }

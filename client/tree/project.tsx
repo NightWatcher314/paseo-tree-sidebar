@@ -2,8 +2,7 @@
 import { memo, useContext, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useAgent, useHosts, useProject, useTranslation, useWorkspace, type AgentRef, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
-import * as PaseoUi from "@getpaseo/plugin/client/ui";
-import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, ProjectIcon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { type ProjectTree, type TreePointer } from "../../shared/tree";
 import { worktreeKey } from "../../shared/project-rpc";
 import { worktreeBadge, type Bucket } from "../look";
@@ -60,8 +59,6 @@ export const HostHeader = memo(function HostHeader({ hostId, first, ctx }: { hos
     </View>
   );
 });
-
-const HostProjectIcon = (PaseoUi as { ProjectIcon?: typeof PaseoUi.ProjectIcon }).ProjectIcon;
 
 const DEFAULT_PROJECT_INDEX = { index: 0, last: 0 } as const;
 
@@ -727,9 +724,9 @@ export const ProjectRow = memo(function ProjectRow({
             color={hovered ? p.foreground : p.muted}
           />
         </View>
-        {HostProjectIcon && ctx.settings.showProjectIcons && !chat ? (
+        {ctx.settings.showProjectIcons && !chat ? (
           <View style={{ flexShrink: 0 }}>
-            <HostProjectIcon
+            <ProjectIcon
               project={reference}
               size={Math.max(14, Math.min(20, g.titleFontSize + 2))}
               displayName={displayName}

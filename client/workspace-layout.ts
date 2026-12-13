@@ -1,7 +1,5 @@
-// Paseo 0.19+ exposes `client.workspaceLayout(workspaceId)` with the built-in `paseo/subagent`
-// panel and plugin agent panels (`tree-sidebar/background-work`). Older hosts (0.16.1–0.18.x)
-// expose `client.openPanel` for plugin agent panels and lack `workspaceLayout`, so everything here
-// probes at runtime and falls back cleanly without raising the plugin's minimum Paseo version.
+// Paseo 0.21+ workspace layout helpers for opening and tracking `paseo/subagent` and
+// `tree-sidebar/background-work` tabs via `client.workspaceLayout(workspaceId)`.
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import type { AgentRef, PluginSidebarViewController, PluginSidebarViewProps, WorkspaceRef } from "@getpaseo/plugin/client";
 import {
@@ -36,25 +34,14 @@ export interface WorkspaceLayoutHandle {
 
 export type WorkspaceLayoutGetter = (workspaceId: string) => WorkspaceLayoutHandle;
 
-export type OpenPluginPanel = (
-  panelId: string,
-  options: { readonly workspaceId: string; readonly agentId?: string },
-) => void;
-
 export type OpenPluginSettings = (id: string) => void;
 
 export const WorkspaceLayoutContext = createContext<WorkspaceLayoutGetter | undefined>(undefined);
-export const OpenPanelContext = createContext<OpenPluginPanel | undefined>(undefined);
 export const SidebarViewContext = createContext<PluginSidebarViewController | undefined>(undefined);
 export const OpenSettingsContext = createContext<OpenPluginSettings | undefined>(undefined);
 
 export function useOptionalWorkspaceLayout(override?: WorkspaceLayoutGetter): WorkspaceLayoutGetter | undefined {
   const fromContext = useContext(WorkspaceLayoutContext);
-  return override ?? fromContext;
-}
-
-export function useOptionalOpenPanel(override?: OpenPluginPanel): OpenPluginPanel | undefined {
-  const fromContext = useContext(OpenPanelContext);
   return override ?? fromContext;
 }
 
@@ -90,13 +77,6 @@ export function extractWorkspaceLayout(client: unknown): WorkspaceLayoutGetter |
   if (!candidate || typeof candidate.workspaceLayout !== "function") return undefined;
   const fn = candidate.workspaceLayout as WorkspaceLayoutGetter;
   return (workspaceId: string) => fn.call(candidate, workspaceId);
-}
-
-export function extractOpenPanel(client: unknown): OpenPluginPanel | undefined {
-  const candidate = client as { openPanel?: unknown } | null | undefined;
-  if (!candidate || typeof candidate.openPanel !== "function") return undefined;
-  const fn = candidate.openPanel as OpenPluginPanel;
-  return (panelId, options) => fn.call(candidate, panelId, options);
 }
 
 /** Key identifying one provider sub-agent tab across `readFocusedSubagentKey` and `RunningRow`. */
@@ -273,13 +253,12 @@ export function canOpenSubagentWithLayout(
 
 export function canOpenBackgroundWorkTab(
   workspaceLayout: WorkspaceLayoutGetter | undefined,
-  openPanel: OpenPluginPanel | undefined,
   ownHost: string | null,
   parent: AgentRef,
   workspaceRef: WorkspaceRef | null,
 ): boolean {
   return Boolean(
-    (workspaceLayout || openPanel) &&
+    workspaceLayout &&
       ownHost &&
       workspaceRef &&
       parent.hostId === ownHost &&
@@ -338,8 +317,8 @@ export function openProviderSubagentTab(input: {
 
 /**
  * Opens a background-work item (`shell` / `monitor` / `heartbeat`) in the plugin's custom
- * `tree-sidebar/background-work` agent panel tab on `ownHost` (via `workspaceLayout` on Paseo 0.19+
- * or `client.openPanel` on Paseo 0.16.1–0.18.x). Returns false when the target lives on another host.
+ * `tree-sidebar/background-work` agent panel tab on `ownHost` via `workspaceLayout`.
+ * Returns false when the target lives on another host.
  */
 export function openBackgroundWorkTab(input: {
   readonly parent: AgentRef;
@@ -349,7 +328,6 @@ export function openBackgroundWorkTab(input: {
   readonly workspaceRef: WorkspaceRef | null;
   readonly activeWorkspaceKey: string | null;
   readonly workspaceLayout?: WorkspaceLayoutGetter;
-  readonly openPanel?: OpenPluginPanel;
   readonly navigation: PluginSidebarViewProps["navigation"];
   readonly dismiss: () => void;
 }): boolean {
@@ -361,63 +339,34 @@ export function openBackgroundWorkTab(input: {
     workspaceRef,
     activeWorkspaceKey,
     workspaceLayout,
-    openPanel,
     navigation,
     dismiss,
   } = input;
-  if (!canOpenBackgroundWorkTab(workspaceLayout, openPanel, ownHost, parent, workspaceRef) || !workspaceRef) {
+  if (!canOpenBackgroundWorkTab(workspaceLayout, ownHost, parent, workspaceRef) || !workspaceLayout || !workspaceRef) {
     return false;
   }
   backgroundWorkStore.selectItem(parent.hostId, parent.id, item);
 
-  if (workspaceLayout) {
-    try {
-      const switchingWorkspace = activeWorkspaceKey !== workspaceRef.key;
-      if (switchingWorkspace) {
-        navigation.openWorkspace(workspaceRef);
-      }
-      const layout = workspaceLayout(workspaceRef.id);
-      const openOpts = placement ? { placement } : undefined;
-      let opened: { readonly tabId: string; readonly paneId: string | null };
-      try {
-        opened = layout.open(
-          {
-            panelId: BACKGROUND_WORK_PANEL_ID,
-            params: { agentId: parent.id, itemId: item.id },
-          },
-          openOpts,
-        );
-      } catch {
-        // Older Paseo 0.19 hosts without panel `params` schema may reject extra keys; retry with `{ agentId }`.
-        opened = layout.open(
-          {
-            panelId: BACKGROUND_WORK_PANEL_ID,
-            params: { agentId: parent.id },
-          },
-          openOpts,
-        );
-      }
-      if (opened?.tabId) {
-        backgroundWorkStore.bindTabItem(parent.hostId, opened.tabId, parent.id, item.id);
-      }
-      if (!switchingWorkspace) {
-        dismiss();
-      }
-      return true;
-    } catch {
-      // Fall through to legacy `openPanel` when available.
+  try {
+    const switchingWorkspace = activeWorkspaceKey !== workspaceRef.key;
+    if (switchingWorkspace) {
+      navigation.openWorkspace(workspaceRef);
     }
-  }
-
-  if (openPanel && !placement) {
-    try {
-      openPanel(BACKGROUND_WORK_PANEL_ID, { workspaceId: workspaceRef.id, agentId: parent.id });
+    const opened = workspaceLayout(workspaceRef.id).open(
+      {
+        panelId: BACKGROUND_WORK_PANEL_ID,
+        params: { agentId: parent.id, itemId: item.id },
+      },
+      placement ? { placement } : undefined,
+    );
+    if (opened?.tabId) {
+      backgroundWorkStore.bindTabItem(parent.hostId, opened.tabId, parent.id, item.id);
+    }
+    if (!switchingWorkspace) {
       dismiss();
-      return true;
-    } catch {
-      return false;
     }
+    return true;
+  } catch {
+    return false;
   }
-
-  return false;
 }

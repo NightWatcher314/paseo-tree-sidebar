@@ -20,7 +20,7 @@ import { type ContextMenuItem } from "../sidebar/context-menu";
 import { type SelectedRowDescriptor } from "../sidebar/batch-actions";
 import { type SelectionModifiers } from "../../shared/sidebar-selection";
 import { type WorkspaceTerminals } from "../terminal-index";
-import { type OpenPluginPanel, type WorkspaceLayoutGetter } from "../workspace-layout";
+import { type WorkspaceLayoutGetter } from "../workspace-layout";
 
 export const ROOT = "__root__";
 
@@ -107,10 +107,8 @@ export interface Ctx {
   hasOpenProviderSubagent: boolean;
   /** The host id of the daemon serving this plugin, once known; null before or when unavailable. */
   ownHost: string | null;
-  /** Paseo 0.19+ workspace layout handle source, used to open and track `paseo/subagent` and `tree-sidebar/background-work` tabs on `ownHost`. */
+  /** Workspace layout handle source, used to open and track `paseo/subagent` and `tree-sidebar/background-work` tabs on `ownHost`. */
   workspaceLayout?: WorkspaceLayoutGetter;
-  /** Paseo 0.16.1+ plugin panel opener fallback when `workspaceLayout` is absent. */
-  openPanel?: OpenPluginPanel;
   /** True for the currently active row key (workspace, agent, or pointed agent). */
   activeRow: KeyedStore<boolean>;
   /** True for the project holding the currently active workspace (for collapsed project headers). */

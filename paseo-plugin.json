@@ -17,6 +17,6 @@
     "assets/listing-03-settings.jpg"
   ],
   "requirements": {
-    "paseo": ">=0.16.1"
+    "paseo": ">=0.21.0"
   }
 }

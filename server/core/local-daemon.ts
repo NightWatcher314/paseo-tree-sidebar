@@ -1,21 +1,13 @@
 // A connection to the daemon this plugin runs in, for the calls the plugin SDK does not offer yet
-// (clearing unread marks, renaming an agent, listing provider sub-agents, inspecting background work
-// schedules/sessions, and removing a project from Paseo). It loads Paseo's own client from the
-// host's installation, as the Project Groups plugin does, so nothing extra ships with the plugin.
+// (clearing unread marks, renaming an agent, listing provider sub-agents, inspecting heartbeat
+// schedules, and removing a project from Paseo). It loads Paseo's own client from the host's
+// installation, as the Project Groups plugin does, so nothing extra ships with the plugin.
 // One connection is shared and closed when the plugin unloads; a failed call drops it so the next
 // one reconnects.
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import type { HeartbeatRun } from "../../shared/agent-rpc.ts";
 import type { ProviderSubagent } from "../../shared/running-items.ts";
-
-export interface LocalDaemonAgentSnapshot {
-  readonly id: string;
-  readonly provider: string;
-  readonly cwd: string;
-  readonly persistence?: { readonly provider: string; readonly sessionId: string } | null;
-  readonly runtimeInfo?: { readonly provider: string; readonly sessionId: string | null };
-}
 
 export interface LocalDaemonScheduleSnapshot {
   readonly id: string;
@@ -41,7 +33,6 @@ export interface LocalDaemon {
   updateAgent(agentId: string, updates: { name?: string; labels?: Record<string, string> }): Promise<void>;
   removeProject(projectId: string, requestId?: string): Promise<{ removedWorkspaceIds: string[] }>;
   listProviderSubagents?(parentAgentId: string): Promise<{ subagents: readonly ProviderSubagent[] }>;
-  fetchAgent?(agentId: string): Promise<{ agent: LocalDaemonAgentSnapshot | null } | null>;
   scheduleInspect?(options: { id: string }): Promise<{ schedule: LocalDaemonScheduleSnapshot | null; error: string | null }>;
 }
 

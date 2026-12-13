@@ -165,7 +165,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
   const canOpenSubagentTab = entry.type === "subagent" && (canOpenWithLayout || ctx.hasOpenProviderSubagent);
   const canOpenBgTab =
     entry.type === "background" &&
-    canOpenBackgroundWorkTab(ctx.workspaceLayout, ctx.openPanel, ctx.ownHost, parent, workspaceRef);
+    canOpenBackgroundWorkTab(ctx.workspaceLayout, ctx.ownHost, parent, workspaceRef);
   const canOpenBeside = canOpenWithLayout && !ctx.compact;
 
   const activeKey =
@@ -201,7 +201,6 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
       workspaceRef,
       activeWorkspaceKey: view.active.workspace?.key ?? null,
       workspaceLayout: ctx.workspaceLayout,
-      openPanel: ctx.openPanel,
       navigation: view.navigation,
       dismiss: view.dismiss,
     });

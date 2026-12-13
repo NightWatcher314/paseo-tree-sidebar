@@ -1,14 +1,13 @@
 import { Fragment, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PanResponder, Platform, ScrollView, View, type ViewStyle } from "react-native";
-import * as PaseoClient from "@getpaseo/plugin/client";
 import {
+  useActionHandler,
   useAgents,
   useHosts,
   useProjects,
   useTranslation,
   useWorkspaces,
   type AgentRef,
-  type PluginActionHandler,
   type PluginSidebarViewProps,
   type ProjectRef,
   type WorkspaceRef,
@@ -102,11 +101,9 @@ import {
 import {
   parseFocusedRunningTab,
   useFocusedRunningTabKey,
-  useOptionalOpenPanel,
   useOptionalOpenSettings,
   useOptionalSidebarView,
   useOptionalWorkspaceLayout,
-  type OpenPluginPanel,
   type WorkspaceLayoutGetter,
 } from "./workspace-layout";
 import { ContextMenuHost, type ContextMenuItem, type ContextMenuState } from "./sidebar/context-menu";
@@ -186,21 +183,10 @@ const visibleWorkspace = (w: PluginWorkspaceSnapshot) => !w.background && !w.arc
 // session is still there and Paseo's own sidebar keeps it. Archived agents never reach here.
 const visibleAgent = (a: PluginAgentSnapshot) => !a.background;
 
-const hostUseActionHandler = (
-  PaseoClient as { useActionHandler?: typeof PaseoClient.useActionHandler }
-).useActionHandler;
-
-function useOptionalActionHandler(action: string, handler: PluginActionHandler): void {
-  if (typeof hostUseActionHandler === "function") {
-    hostUseActionHandler(action, handler);
-  }
-}
-
 export function NestedSidebar(
-  view: PluginSidebarViewProps & { workspaceLayout?: WorkspaceLayoutGetter; openPanel?: OpenPluginPanel },
+  view: PluginSidebarViewProps & { workspaceLayout?: WorkspaceLayoutGetter },
 ) {
   const workspaceLayout = useOptionalWorkspaceLayout(view.workspaceLayout);
-  const openPanel = useOptionalOpenPanel(view.openPanel);
   const sidebarView = useOptionalSidebarView();
   const openSettings = useOptionalOpenSettings();
   // The free chat folder is a project like the others, drawn as "General" (see `isChatProject`).
@@ -1824,7 +1810,6 @@ export function NestedSidebar(
       hasOpenProviderSubagent,
       ownHost,
       workspaceLayout,
-      openPanel,
       activeRow: activeRowStore,
       activeWorkspaceProject: activeWorkspaceProjectStore,
       activeProjectRoot: activeProjectRootStore,
@@ -1907,7 +1892,6 @@ export function NestedSidebar(
       hasOpenProviderSubagent,
       ownHost,
       workspaceLayout,
-      openPanel,
       activeRowStore,
       activeWorkspaceProjectStore,
       activeProjectRootStore,
@@ -2058,7 +2042,7 @@ export function NestedSidebar(
       setSearchRevealed(true);
     }
   }, []);
-  useOptionalActionHandler("focus-search", handleFocusSearch);
+  useActionHandler("focus-search", handleFocusSearch);
 
   const compact = view.layout.compact;
   return (

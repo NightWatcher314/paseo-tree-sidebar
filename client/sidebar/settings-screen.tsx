@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Pressable, Text, View, type ViewStyle } from "react-native";
 import { useTranslation, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import * as PaseoUi from "@getpaseo/plugin/client/ui";
 import {
   Icon,
   Modal,
@@ -10,6 +9,7 @@ import {
   SettingsRow,
   SettingsSection,
   SettingsSwitch,
+  Shortcut,
 } from "@getpaseo/plugin/client/ui";
 import {
   HOVER_ACTIONS,
@@ -36,8 +36,6 @@ import { HOVER_ICON } from "../tree/row";
 import { extText } from "./ext-strings";
 import { LivePreview } from "./live-preview";
 import { useSidebarSettingsValues } from "./use-sidebar-prefs";
-
-const HostShortcut = (PaseoUi as { Shortcut?: typeof PaseoUi.Shortcut }).Shortcut;
 
 const STEPPER_DEBOUNCE_MS = 250;
 
@@ -588,7 +586,7 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
 
             <SettingsSection
               title={t("settingsSectionSearchBar")}
-              trailing={HostShortcut ? <HostShortcut action="focus-search" /> : undefined}
+              trailing={<Shortcut action="focus-search" />}
             >
               <SettingsCard>
                 <SettingsSwitch

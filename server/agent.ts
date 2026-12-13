@@ -1,4 +1,4 @@
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import {
   inspectBackgroundWork,
   listProviderSubagents,
@@ -13,7 +13,7 @@ import {
   verifySafeOutputFile,
   type ResolvedOutputFile,
 } from "./core/background-work-log.ts";
-import { createLocalDaemonPool, type LocalDaemon, type LocalDaemonPool } from "./core/local-daemon.ts";
+import { createLocalDaemonPool, type LocalDaemonPool } from "./core/local-daemon.ts";
 import { ownHostId } from "./core/host-id.ts";
 
 const RENAME_TIMEOUT_MS = 15_000;
@@ -58,13 +58,16 @@ export function registerAgent(
   const effectiveUid =
     options.uid !== undefined ? options.uid : typeof process.getuid === "function" ? process.getuid() : null;
 
-  async function readAgentInfo(client: LocalDaemon, agentId: string): Promise<CachedAgentInfo | null> {
+  async function readAgentInfo(
+    paseo: PluginHandlerContext["paseo"] | undefined,
+    agentId: string,
+  ): Promise<CachedAgentInfo | null> {
     const now = Date.now();
     const cached = agentInfoCache.get(agentId);
     if (cached && cached.expiresAt > now && cached.sessionIds.length > 0) return cached;
-    if (typeof client.fetchAgent !== "function") return null;
+    if (!paseo) return null;
     try {
-      const fetched = await client.fetchAgent(agentId);
+      const fetched = await paseo.agents.ref(agentId).refresh();
       const agent = fetched?.agent;
       if (!agent) return null;
       const sessionIds = [agent.runtimeInfo?.sessionId, agent.persistence?.sessionId].filter(
@@ -129,9 +132,9 @@ export function registerAgent(
     return { done: true, subagents: listed };
   });
 
-  server.handle(inspectBackgroundWork, async ({ hostId, agentId, itemId, offset, maxBytes }) => {
-    const inspected = await daemon.onHost(hostId, async (client): Promise<BackgroundWorkInspectOutput> => {
-      if (itemId.startsWith(HEARTBEAT_PREFIX)) {
+  server.handle(inspectBackgroundWork, async ({ hostId, agentId, itemId, offset, maxBytes }, context) => {
+    if (itemId.startsWith(HEARTBEAT_PREFIX)) {
+      const inspected = await daemon.onHost(hostId, async (client): Promise<BackgroundWorkInspectOutput> => {
         const scheduleId = itemId.slice(HEARTBEAT_PREFIX.length);
         if (!SAFE_SCHEDULE_ID.test(scheduleId) || typeof client.scheduleInspect !== "function") {
           return { done: true, provider: null, source: "none", log: null, heartbeat: null };
@@ -161,53 +164,57 @@ export function registerAgent(
         } catch {
           return { done: true, provider: null, source: "none", log: null, heartbeat: null };
         }
+      });
+      if (!inspected) {
+        return { done: false, provider: null, source: "none" as const, log: null, heartbeat: null };
       }
+      return inspected;
+    }
 
-      const pathKey = `${hostId}\u0000${agentId}\u0000${itemId}`;
-      const cachedPath = outputPathCache.get(pathKey);
-      if (cachedPath) {
-        const verified = await verifySafeOutputFile(cachedPath.claudeRoot, cachedPath.filePath, effectiveUid);
-        if (verified) {
-          try {
-            const log = await readOutputFileSlice(verified, { offset, maxBytes });
-            return { done: true, provider: cachedPath.provider, source: "output-file", log, heartbeat: null };
-          } catch {
-            outputPathCache.delete(pathKey);
-          }
-        } else {
+    const own = await ownHostId(context?.paseo);
+    if (!own || own !== hostId) {
+      return { done: false, provider: null, source: "none" as const, log: null, heartbeat: null };
+    }
+
+    const pathKey = `${hostId}\u0000${agentId}\u0000${itemId}`;
+    const cachedPath = outputPathCache.get(pathKey);
+    if (cachedPath) {
+      const verified = await verifySafeOutputFile(cachedPath.claudeRoot, cachedPath.filePath, effectiveUid);
+      if (verified) {
+        try {
+          const log = await readOutputFileSlice(verified, { offset, maxBytes });
+          return { done: true, provider: cachedPath.provider, source: "output-file" as const, log, heartbeat: null };
+        } catch {
+          outputPathCache.delete(pathKey);
+        }
+      } else {
+        outputPathCache.delete(pathKey);
+      }
+    }
+
+    const agentInfo = await readAgentInfo(context?.paseo, agentId);
+    if (!agentInfo) {
+      return { done: true, provider: null, source: "none" as const, log: null, heartbeat: null };
+    }
+    if (agentInfo.provider === "claude" || agentInfo.provider.startsWith("claude")) {
+      const resolved = await resolveClaudeTaskOutputFile({
+        cwd: agentInfo.cwd,
+        sessionIds: agentInfo.sessionIds,
+        itemId,
+        tmpDirs: options.tmpDirs,
+        uid: effectiveUid,
+      });
+      if (resolved) {
+        setBounded(outputPathCache, pathKey, { ...resolved, provider: agentInfo.provider });
+        try {
+          const log = await readOutputFileSlice(resolved.filePath, { offset, maxBytes });
+          return { done: true, provider: agentInfo.provider, source: "output-file" as const, log, heartbeat: null };
+        } catch {
           outputPathCache.delete(pathKey);
         }
       }
-
-      const agentInfo = await readAgentInfo(client, agentId);
-      if (!agentInfo) {
-        return { done: true, provider: null, source: "none", log: null, heartbeat: null };
-      }
-      if (agentInfo.provider === "claude" || agentInfo.provider.startsWith("claude")) {
-        const resolved = await resolveClaudeTaskOutputFile({
-          cwd: agentInfo.cwd,
-          sessionIds: agentInfo.sessionIds,
-          itemId,
-          tmpDirs: options.tmpDirs,
-          uid: effectiveUid,
-        });
-        if (resolved) {
-          setBounded(outputPathCache, pathKey, { ...resolved, provider: agentInfo.provider });
-          try {
-            const log = await readOutputFileSlice(resolved.filePath, { offset, maxBytes });
-            return { done: true, provider: agentInfo.provider, source: "output-file", log, heartbeat: null };
-          } catch {
-            outputPathCache.delete(pathKey);
-          }
-        }
-      }
-      return { done: true, provider: agentInfo.provider, source: "none", log: null, heartbeat: null };
-    });
-
-    if (!inspected) {
-      return { done: false, provider: null, source: "none" as const, log: null, heartbeat: null };
     }
-    return inspected;
+    return { done: true, provider: agentInfo.provider, source: "none" as const, log: null, heartbeat: null };
   });
 
   return () => daemon.stop();
