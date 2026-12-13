@@ -186,6 +186,8 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
     entry.type === "background" &&
     canOpenBackgroundWorkTab(ctx.workspaceLayout, ctx.ownHost, parent, workspaceRef);
   const canOpenBeside = canOpenWithLayout && !ctx.compact;
+  // Reserve the same space before hover, including the gap between two background actions.
+  const actionWidth = canOpenBeside && stoppable ? 16 * 2 + 2 : 16;
 
   const activeKey =
     entry.type === "subagent"
@@ -395,58 +397,61 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
               {detail ? <Text style={{ fontSize: g.subFontSize ?? 11, fontWeight: "400", color: failed ? p.danger : p.muted }}> · {detail}</Text> : null}
             </Text>
             <View style={{ flex: 1 }} />
-            {hovered && (stoppable || failed || canOpenBeside) ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-                {canOpenBeside && !failed ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t("runningOpenBeside")}
-                    hitSlop={6}
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      ctx.guard(() => {
-                        openTab({ type: "beside" });
-                      })();
-                    }}
-                    style={{ width: 16, height: g.titleLine, alignItems: "center", justifyContent: "center" }}
-                  >
-                    <Icon name="PanelRight" size={12} color={p.muted} />
-                  </Pressable>
-                ) : null}
-                {stoppable ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t("runningStop")}
-                    hitSlop={6}
-                    disabled={stopping}
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      ctx.guard(stop)();
-                    }}
-                    style={{ width: 16, height: g.titleLine, alignItems: "center", justifyContent: "center", opacity: stopping ? 0.4 : 1 }}
-                  >
-                    <Icon name="Square" size={11} color={p.danger} />
-                  </Pressable>
-                ) : null}
-                {failed ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t("runningDismiss")}
-                    hitSlop={6}
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      ctx.guard(dismissFailure)();
-                    }}
-                    style={{ width: 16, height: g.titleLine, alignItems: "center", justifyContent: "center" }}
-                  >
-                    <Icon name="X" size={12} color={p.muted} />
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : failed ? null : (
-              // A heartbeat between runs waits; only work that is doing something spins.
-              <StatusMark bucket={isWaitingEntry(entry) ? "waiting" : "running"} p={p} />
-            )}
+            <View
+              style={{
+                width: actionWidth, height: g.titleLine, flexDirection: "row",
+                alignItems: "center", justifyContent: "flex-end", gap: 2,
+              }}
+            >
+              {hovered && canOpenBeside && !failed ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("runningOpenBeside")}
+                  hitSlop={6}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    ctx.guard(() => {
+                      openTab({ type: "beside" });
+                    })();
+                  }}
+                  style={{ width: 16, height: g.titleLine, alignItems: "center", justifyContent: "center" }}
+                >
+                  <Icon name="PanelRight" size={12} color={p.muted} />
+                </Pressable>
+              ) : null}
+              {hovered && stoppable ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("runningStop")}
+                  hitSlop={6}
+                  disabled={stopping}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    ctx.guard(stop)();
+                  }}
+                  style={{ width: 16, height: g.titleLine, alignItems: "center", justifyContent: "center", opacity: stopping ? 0.4 : 1 }}
+                >
+                  <Icon name="Square" size={11} color={p.danger} />
+                </Pressable>
+              ) : null}
+              {hovered && failed ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("runningDismiss")}
+                  hitSlop={6}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    ctx.guard(dismissFailure)();
+                  }}
+                  style={{ width: 16, height: g.titleLine, alignItems: "center", justifyContent: "center" }}
+                >
+                  <Icon name="X" size={12} color={p.muted} />
+                </Pressable>
+              ) : null}
+              {!failed && !(hovered && (canOpenBeside || stoppable)) ? (
+                <StatusMark bucket={isWaitingEntry(entry) ? "waiting" : "running"} p={p} />
+              ) : null}
+            </View>
           </View>
         </>
       )}

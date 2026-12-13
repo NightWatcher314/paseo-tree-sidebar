@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { computeGeometry } from "../shared/sidebar-settings.ts";
 import { listProviderSubagents } from "../shared/agent-rpc.ts";
 import {
   applySubagentUpdate,
@@ -677,6 +678,25 @@ test("RunningRow opens sub-agent and background-work tabs on ownHost, dismisses 
       canStop: true,
     }),
   ]);
+  const [waitingEntry] = sharedRunning.runningEntries(undefined, [work("timer", { kind: "heartbeat", canStop: false })]);
+  // Swapping the indicator for actions must not resize the title or move the next row.
+  for (const densityPreset of ["compact", "standard", "relaxed"] as const) {
+    for (const fontScale of ["small", "standard", "large"] as const) {
+      const g = computeGeometry({ densityPreset, fontScale });
+      for (const [entry, width] of [[subEntry, 16], [failEntry, 16], [waitingEntry, 16], [bgEntry, 34]] as const) {
+        const row = mount(mod.RunningRow, { entry, parent: parentRef, depth: 1, ctx: makeCtx({ g }) }).tree();
+        for (const hovered of [false, true, false]) {
+          const content = row.props.children(hovered);
+          const title = findAll(content, (el) => el.type === "View" && el.props.style?.minWidth === 0)[0]!;
+          const slot = title.props.children.at(-1);
+          assert.equal(slot?.props.style?.height, g.titleLine, "status and actions use the title height");
+          assert.equal(slot.props.style.width, width, "reserve every action before hover");
+          assert.equal(findAll(slot, (el) => el.type === "Pressable").length, hovered ? (width === 34 ? 2 : 1) : 0);
+        }
+      }
+    }
+  }
+
   const bgTree = expand(mount(mod.RunningRow, { entry: bgEntry, parent: parentRef, depth: 1, ctx: makeCtx() }).tree());
   const bgRow = findAll(bgTree, (el) => el.type === "Row")[0]!;
   assert.ok(
