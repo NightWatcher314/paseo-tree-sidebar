@@ -60,3 +60,21 @@ Before merging any client change:
 - Run `npm run typecheck && npm run typecheck:tests && npm test`.
 - Verify `tests/sidebar-optimizations.test.ts` (Sections 9, 10, and 11) and `tests/running-items.test.ts` pass without loosening invariants.
 - For any new field added to `Ctx`, confirm which tier it belongs to: if it changes per-row or more often than tree topology, it must be a `KeyedStore` or a stable ref-backed callback.
+
+## 5. Session views
+
+- `useTreeData` builds the complete forest. `useSessionStatus` groups agent snapshots using
+  `shared/session-status.ts`. Only closed sessions include the activity time in their group key.
+  Display buckets drive filter matches. Lifecycle flags independently block unsafe archive actions.
+- Focus projects a branch from the sorted forest before hiding pinned roots or applying search.
+  Each frame keeps local fold overrides and the previous filter, page limits and scroll offset.
+  Pin changes still persist. The full forest owns manual order cleanup, even while focused.
+- `useSessionVisibility` partitions closed branches before pagination and provides the same
+  visible order to selection. Search bypasses this partition. `closed-archive.tsx` resolves
+  the chosen agent references without mounting hidden rows and rechecks branch membership and
+  eligibility before each archive. The dialog never targets a workspace.
+- `useSidebarNavigation` owns optimistic highlights. `useSidebarSelection` owns selection,
+  descriptors and batch actions. `useSidebarDrag` writes directly to the drag item store.
+  `renderSessionContent` and `SessionCapsule` are shared by real rows and the settings preview.
+
+See [list sizing and virtualization](sidebar-benchmark.md) for the benchmark and its limits.

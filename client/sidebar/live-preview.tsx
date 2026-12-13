@@ -1,6 +1,6 @@
 // The settings screen's live preview: a small made-up sidebar drawn with the same marks, capsule,
 // pins and hover buttons as the tree, following every setting that changes how the tree looks.
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentProps } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -11,20 +11,22 @@ import {
   type SidebarSettings,
 } from "../../shared/sidebar-settings";
 import { selectionColors, type Bucket, type Palette } from "../look";
-import { ProviderMark, StatusMark, StatusRing } from "../marks";
-import { ELBOW_PIN_HALF, ELBOW_PIN_HEIGHT, HOVER_ICON, SOLID_PIN_SVG, SUB_LINE, SubLine } from "../tree/row";
-import { shortCount } from "../../shared/sidebar-logic";
+import { ProviderMark } from "../marks";
+import { HOVER_ICON, SessionCapsule, renderConnectors, rowFrameStyle, staticElbowPin, titleStyle } from "../tree/row";
+import { entryTrails, type EntryTrail } from "../../shared/running-items";
+import { renderSessionContent, TerminalCount } from "../tree/session-content";
 import { chatText } from "../chat-strings";
 import { sidebarText } from "../sidebar-strings";
 import { extText } from "./ext-strings";
 import { searchBarVisualStyle } from "./sidebar-header";
 
-interface Capsule {
-  readonly busy?: number;
-  readonly needs?: number;
-  readonly total: number;
-  readonly open: boolean;
-}
+const PREVIEW_WORKTREE = {
+  info: {
+    kind: "git", worktreePath: "/repo/ui", mainWorktreePath: "/repo", isMain: false,
+    branch: "feat/ui", defaultBranch: "main", head: null, detached: false,
+  },
+  spec: { tone: "linked", label: "feat/ui", folder: "ui", detached: false },
+} as const;
 
 interface PreviewRow {
   readonly key: string;
@@ -37,12 +39,12 @@ interface PreviewRow {
   readonly hovered?: boolean;
   readonly muted?: boolean;
   readonly status?: Bucket;
-  readonly capsule?: Capsule;
+  readonly capsule?: Pick<ComponentProps<typeof SessionCapsule>, "summary" | "running" | "open">;
   readonly badge?: boolean;
   readonly levelPin?: boolean;
   readonly topPin?: boolean;
   readonly chip?: string;
-  readonly terminalCount?: number;
+  readonly terminals?: readonly { key: string; icon: string }[];
   readonly detail?: string;
   readonly badges?: readonly { readonly text: string; readonly color: string }[];
   readonly diff?: { readonly additions: number; readonly deletions: number };
@@ -54,12 +56,13 @@ const PREVIEW_RUNNING: readonly PreviewRow[] = [
   { key: "subagent", depth: 2, label: "Explore codebase", icon: "Bot", muted: true, status: "running", detail: "18s" },
 ];
 
-const PREVIEW_TERMINALS: readonly PreviewRow[] = [
+const PREVIEW_TERMINALS = [
   { key: "ws-script", depth: 1, label: "dev", icon: "Play", muted: true },
   { key: "ws-term", depth: 1, label: "zsh", icon: "SquareTerminal", muted: true },
-];
+] as const;
 
 const PREVIEW_TOTAL_SESSIONS = 10;
+const PREVIEW_CLOSED = 3;
 
 export function LivePreview({
   settings,
@@ -104,24 +107,29 @@ export function LivePreview({
       label: t("previewParent"),
       provider: "claude",
       status: "waiting",
-      terminalCount: settings.terminalDisplay === "chip" ? PREVIEW_TERMINALS.length : undefined,
+      terminals: settings.terminalDisplay === "chip" ? PREVIEW_TERMINALS : undefined,
       diff: { additions: 142, deletions: 38 },
       capsule: {
-        busy: 1,
-        total:
-          2 +
-          (settings.showRunningItems ? PREVIEW_RUNNING.length : 0) +
-          (settings.terminalDisplay === "rows" ? PREVIEW_TERMINALS.length : 0),
+        summary: { totalCount: 2 + PREVIEW_CLOSED, runningCount: 1 },
+        running: { count: settings.terminalDisplay === "rows" ? PREVIEW_TERMINALS.length : 0 },
         open: true,
       },
     },
     ...(settings.terminalDisplay === "rows" ? PREVIEW_TERMINALS : []),
-    { key: "active", depth: 1, label: t("previewActive"), provider: "claude", active: true, badge: true, levelPin: true, status: "done" },
+    {
+      key: "active", depth: 1, label: t("previewActive"), provider: "claude", active: true, badge: true, levelPin: true, status: "done",
+      capsule: {
+        summary: { totalCount: 1, runningCount: 1 },
+        running: settings.showRunningItems ? { count: PREVIEW_RUNNING.length, active: PREVIEW_RUNNING.length } : null,
+        open: true,
+      },
+    },
     { key: "deep", depth: 2, label: t("previewDeep"), provider: "codex", status: "running" },
     ...visibleRunning,
     ...(hiddenRunning > 0
       ? [{ key: "running-more", depth: 2, label: t("runningMore", { n: hiddenRunning }), icon: "Ellipsis", muted: true } satisfies PreviewRow]
       : []),
+    { key: "closed", depth: 1, label: t("closedGroup", { n: PREVIEW_CLOSED }), icon: "ChevronRight", muted: true },
     { key: "hover", depth: 0, label: t("previewHover"), provider: "codex", hovered: true, status: "done" },
     {
       key: "folded",
@@ -129,7 +137,7 @@ export function LivePreview({
       label: t("previewFolded"),
       provider: "claude",
       status: "done",
-      capsule: { needs: 1, total: 2, open: !folded },
+      capsule: { summary: { totalCount: 2, needsCount: 1 }, open: !folded },
     },
     ...(!folded
       ? [
@@ -174,6 +182,13 @@ export function LivePreview({
         ]
       : []),
   ];
+
+  function rows(items: PreviewRow[]) {
+    const trails = entryTrails(items, false);
+    return items.map((row, i) => (
+      <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} trail={trails[i]} />
+    ));
+  }
 
   return (
     <View
@@ -224,7 +239,7 @@ export function LivePreview({
           {pinned.length > 0 ? (
             <View style={{ paddingBottom: 6, marginBottom: Math.max(4, g.projectBlockGap - 2), borderBottomWidth: 1, borderBottomColor: p.guide }}>
               {pinned.map((row) => (
-                <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} guides={false} />
+                <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} />
               ))}
             </View>
           ) : null}
@@ -235,16 +250,12 @@ export function LivePreview({
             </View>
           ) : null}
           <ProjectHeader label={t("previewProject")} showIcon={settings.showProjectIcons} g={g} p={p} />
-          {project.map((row) => (
-            <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} />
-          ))}
+          {rows(project)}
           {settings.showGeneral ? (
             <>
               <View style={{ height: g.projectBlockGap }} />
               <ProjectHeader label={tc("title")} g={g} p={p} />
-              {general.map((row) => (
-                <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} />
-              ))}
+              {rows(general)}
             </>
           ) : null}
         </>
@@ -339,43 +350,39 @@ function PreviewRowView({
   settings,
   g,
   p,
-  guides = true,
+  trail,
 }: {
   row: PreviewRow;
   settings: SidebarSettings;
   g: SidebarGeometry;
   p: Palette;
-  guides?: boolean;
+  trail?: EntryTrail;
 }) {
   const sel = selectionColors(p, settings.selectionStyle);
   const active = row.active === true;
   const showBorder = active && sel.borderColor !== "transparent";
-  // Pinned rows share the same leading slot as depth-0 project rows so their left elbow pin
-  // (`x = x0`) and provider mark align vertically with projects below.
-  const left = g.slotX(row.depth);
-  const own = g.clampedDepth(row.depth);
   const isPinned = Boolean(row.topPin || row.levelPin);
   const showHoverPin = Boolean(row.hovered && !isPinned && settings.hoverActions.includes("level-pin"));
   const showElbowPin = isPinned || showHoverPin;
-  const pinTop = Math.round(g.elbowY - ELBOW_PIN_HALF);
-  const pinBottom = pinTop + ELBOW_PIN_HEIGHT;
   const subFont = g.subFontSize ?? 11;
-  const subHeight = g.subLine ?? SUB_LINE;
   const title = (
-    <Text
-      numberOfLines={1}
-      style={{
-        flexShrink: 1,
-        color: row.muted ? p.muted : p.foreground,
-        fontSize: row.muted ? g.titleFontSize - 1 : g.titleFontSize,
-        lineHeight: g.titleLine,
-        fontWeight: active && settings.boldActiveTitle ? "600" : "400",
-        opacity: active || row.hovered ? 1 : row.muted ? 1 : 0.85,
-      }}
-    >
-      {row.label}
-      {row.detail ? <Text style={{ fontSize: subFont }}> · {row.detail}</Text> : null}
-    </Text>
+    <>
+      <Text
+        numberOfLines={1}
+        style={{
+          ...titleStyle({ settings, g, p }, active || !!row.hovered, active),
+          ...(row.muted ? { color: p.muted, fontSize: g.titleFontSize - 1, opacity: 1 } : null),
+        }}
+      >
+        {row.label}
+        {row.detail ? <Text style={{ fontSize: subFont }}> · {row.detail}</Text> : null}
+      </Text>
+      {row.badges?.map((b) => (
+        <Text key={b.text} style={{ fontSize: subFont, color: b.color, fontVariant: ["tabular-nums"] }}>
+          {b.text}
+        </Text>
+      ))}
+    </>
   );
   const chip = row.chip ? (
     <Text numberOfLines={1} style={{ color: p.muted, fontSize: subFont }}>
@@ -383,52 +390,13 @@ function PreviewRowView({
     </Text>
   ) : null;
   const layout = row.provider === undefined ? "single" : settings.rowLayout;
-  const badge = row.badge && settings.worktreeBadgeMode !== "hidden" ? <WorktreeBadge mode={settings.worktreeBadgeMode} fontSize={subFont} p={p} /> : null;
-  const diff = row.diff ? (
-    <Text
-      numberOfLines={1}
-      style={{ flexShrink: 0, fontSize: subFont, lineHeight: layout === "two-line" ? subHeight : g.titleLine, fontVariant: ["tabular-nums"] }}
-    >
-      <Text style={{ color: p.success }}>+{layout === "two-line" ? shortCount(row.diff.additions) : row.diff.additions}</Text>
-      <Text style={{ color: p.danger }}> -{layout === "two-line" ? shortCount(row.diff.deletions) : row.diff.deletions}</Text>
-    </Text>
-  ) : null;
-  const terminalChip =
-    row.terminalCount && row.terminalCount > 0 ? (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, height: layout === "two-line" ? subHeight : g.titleLine }}>
-        <Icon name="SquareTerminal" size={11} color={p.muted} />
-        <Text style={{ fontSize: subFont, color: p.muted, fontVariant: ["tabular-nums"] }}>{row.terminalCount}</Text>
-      </View>
-    ) : null;
-  const marks = (
-    <>
-      {row.status ? <StatusMark bucket={row.status} p={p} /> : null}
-      {row.capsule ? <PreviewCapsule capsule={row.capsule} fontSize={subFont} p={p} /> : null}
-    </>
-  );
-  const end = row.hovered ? <HoverButtons settings={settings} g={g} p={p} /> : marks;
-  // Two lines: the branch as quiet text, no folder, as in the tree.
-  const branchText =
-    row.badge && settings.worktreeBadgeMode === "full" ? (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-        <Icon name="FolderGit2" size={11} color={p.worktrees[0]} />
-        <Text numberOfLines={1} style={{ color: p.muted, fontSize: subFont + 0.5, lineHeight: subHeight }}>
-          feat/ui
-        </Text>
-      </View>
-    ) : null;
+  const terminalChips = row.terminals?.map(({ key, icon }) => (
+    <TerminalCount key={key} icon={icon} count={1} height={layout === "two-line" ? g.subLine : g.titleLine} g={g} p={p} />
+  ));
   return (
     <View
       style={{
-        minHeight: g.rowMinHeight,
-        paddingVertical: g.rowPaddingY,
-        paddingLeft: left,
-        paddingRight: 10,
-        marginBottom: g.rowGap,
-        borderRadius: 7,
-        flexDirection: "row",
-        alignItems: layout === "two-line" ? "flex-start" : "center",
-        gap: 7,
+        ...rowFrameStyle(g, row.depth),
         borderWidth: showBorder ? 1 : 0,
         borderColor: showBorder ? sel.borderColor : "transparent",
         backgroundColor: active ? sel.backgroundColor : row.hovered ? p.hover : "transparent",
@@ -437,55 +405,8 @@ function PreviewRowView({
       {active && sel.barColor ? (
         <View style={{ position: "absolute", left: 2, top: 4, bottom: 4, width: 3, borderRadius: 2, backgroundColor: sel.barColor }} />
       ) : null}
-      {guides
-        ? Array.from({ length: own + 1 }, (_, column) => {
-            const x = g.connectorX(column) - 0.5;
-            if (column === own && showElbowPin) {
-              return (
-                <View key={column} pointerEvents="none" style={{ position: "absolute", left: x, top: -2, bottom: -2, width: 1 }}>
-                  {pinTop > -2 ? (
-                    <View style={{ position: "absolute", left: 0, top: 0, height: pinTop + 2, width: 1, backgroundColor: p.guide }} />
-                  ) : null}
-                  <View style={{ position: "absolute", left: 0, top: pinBottom + 2, bottom: 0, width: 1, backgroundColor: p.guide }} />
-                </View>
-              );
-            }
-            return (
-              <View
-                key={column}
-                style={{ position: "absolute", left: x, top: -2, bottom: -2, width: 1, backgroundColor: p.guide }}
-              />
-            );
-          })
-        : null}
-      {showElbowPin ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: g.connectorX(own) - 8,
-            top: pinTop,
-            width: 16,
-            height: ELBOW_PIN_HEIGHT,
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 2,
-          }}
-        >
-          <View
-            style={{
-              opacity: row.topPin ? 1 : row.levelPin ? 0.68 : 0.78,
-              transform: [{ translateY: 1 }],
-            }}
-          >
-            {isPinned ? (
-              <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={row.topPin ? p.accent : p.foreground} />
-            ) : (
-              <Icon name="Pin" size={12} color={p.muted} />
-            )}
-          </View>
-        </View>
-      ) : null}
+      {trail ? renderConnectors(trail, g, p.guide, showElbowPin) : null}
+      {showElbowPin ? staticElbowPin(row.depth, { global: !!row.topPin, level: !!row.levelPin }, g, p) : null}
       {row.provider ? (
         <ProviderMark provider={row.provider} p={p} />
       ) : (
@@ -493,65 +414,18 @@ function PreviewRowView({
           <Icon name={row.icon ?? "Dot"} size={13} color={p.muted} />
         </View>
       )}
-      {layout === "single" ? (
-        <>
-          {title}
-          {row.badges?.map((b) => (
-            <Text key={b.text} style={{ fontSize: subFont, color: b.color, fontVariant: ["tabular-nums"] }}>
-              {b.text}
-            </Text>
-          ))}
-          {chip}
-          <View style={{ flex: 1 }} />
-          {badge}
-          {terminalChip}
-          {diff}
-          {row.hovered ? <HoverButtons settings={settings} g={g} p={p} /> : marks}
-        </>
-      ) : layout === "quiet" ? (
-        // Minimal: title and status; the rest waits in the card the tree opens on hover.
-        <>
-          {title}
-          <View style={{ flex: 1 }} />
-          {end}
-        </>
-      ) : (
-        <View style={{ flex: 1, minWidth: 0, gap: g.lineGap }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-            {title}
-            {settings.worktreeBadgeMode === "icon" ? badge : null}
-            <View style={{ flex: 1 }} />
-            {end}
-          </View>
-          {chip || terminalChip || diff || branchText ? (
-            <SubLine
-              height={subHeight}
-              left={
-                <>
-                  {chip}
-                  {branchText}
-                </>
-              }
-              right={
-                <>
-                  {terminalChip}
-                  {diff}
-                </>
-              }
-            />
-          ) : null}
-        </View>
-      )}
-    </View>
-  );
-}
-
-function WorktreeBadge({ mode, fontSize, p }: { mode: SidebarSettings["worktreeBadgeMode"]; fontSize: number; p: Palette }): ReactNode {
-  if (mode === "hidden") return null;
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-      <Icon name="FolderGit2" size={12} color={p.worktrees[0]} />
-      {mode === "full" ? <Text style={{ color: p.worktrees[0], fontSize }}>feat/ui</Text> : null}
+      {renderSessionContent({
+        layout, g, p, title,
+        status: row.status,
+        actions: row.hovered ? <HoverButtons settings={settings} g={g} p={p} /> : null,
+        capsule: row.capsule ? <SessionCapsule {...row.capsule} fontSize={subFont} p={p} /> : null,
+        project: chip,
+        worktree: row.badge && settings.worktreeBadgeMode !== "hidden"
+          ? { ...PREVIEW_WORKTREE, iconOnly: settings.worktreeBadgeMode === "icon" }
+          : null,
+        terminals: terminalChips,
+        diff: row.diff,
+      })}
     </View>
   );
 }
@@ -566,44 +440,6 @@ function HoverButtons({ settings, g, p }: { settings: SidebarSettings; g: Sideba
           <Icon name={HOVER_ICON[id]} size={13} color={p.muted} />
         </View>
       ))}
-    </View>
-  );
-}
-
-/** The tree's capsule (see `RowCapsule`), without its press. */
-function PreviewCapsule({ capsule, fontSize, p }: { capsule: Capsule; fontSize: number; p: Palette }) {
-  const needs = capsule.needs ?? 0;
-  const busy = capsule.busy ?? 0;
-  const tone = !capsule.open && needs > 0;
-  const muted = tone ? p.warning : p.muted;
-  const lead = needs > 0 ? { n: needs, color: p.warning } : busy > 0 ? { n: busy, color: p.running } : null;
-  const num = { fontSize, lineHeight: fontSize + 3, fontVariant: ["tabular-nums" as const] };
-  return (
-    <View
-      style={{
-        height: 20,
-        paddingLeft: 7,
-        paddingRight: 5,
-        borderRadius: 10,
-        backgroundColor: tone ? p.warningTint : p.hover,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 3,
-      }}
-    >
-      {lead ? (
-        <>
-          {needs > 0 ? (
-            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: lead.color }} />
-          ) : (
-            <StatusRing color={lead.color} hollow />
-          )}
-          <Text style={{ ...num, color: lead.color, fontWeight: "600" }}>{lead.n}</Text>
-          <Text style={{ ...num, color: p.muted, opacity: 0.55 }}>/</Text>
-        </>
-      ) : null}
-      <Text style={{ ...num, color: lead ? p.muted : muted, fontWeight: lead ? "500" : "600" }}>{capsule.total}</Text>
-      <Icon name={capsule.open ? "ChevronDown" : "ChevronRight"} size={11} color={muted} />
     </View>
   );
 }

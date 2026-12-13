@@ -6,6 +6,8 @@ A [Paseo](https://paseo.sh) sidebar for running many coding agents at once. Sub-
 
 ## What it does
 
+- **Focus a branch.** Right-click or long-press a session to focus it, search its descendants or start a child. Return with the breadcrumb to restore your previous view.
+- **Review closed branches.** Closed child sessions fold into their own group. Review and confirm an archive by last activity across each branch.
 - **A tree by who started what.** Nested sessions, provider sub-agents, shells and heartbeats show under their parent. Work that lives in another project leaves a pointer row there.
 - **Tabs for sub-agents and background work.** Press a provider sub-agent (Paseo 0.19+) or a background task on this host to open its own tab (or side pane), with live output logs for Claude Code shells and monitors and run history for heartbeats.
 - **Quiet unless something needs you.** A finished sub-agent is not unread; its parent takes the result. One capsule per row counts what is busy below it and turns amber or red when something waits or failed.
@@ -19,7 +21,7 @@ English, Simplified Chinese, and Korean. The full description is in [OVERVIEW.md
 
 ## Install
 
-Needs Paseo 0.16.1 or later, and `git` on the daemon host for worktree badges.
+Needs Paseo 0.21.0 or later, and `git` on the daemon host for worktree badges.
 
 ```bash
 paseo plugin add git:https://github.com/NightWatcher314/paseo-tree-sidebar.git

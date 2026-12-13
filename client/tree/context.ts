@@ -1,4 +1,5 @@
 // Shared pieces of the tree sidebar: the context every row reads (`Ctx`), drag and trail state, constants.
+import type { ClosedPartition } from "../../shared/closed-sessions";
 import { type ReactNode, createContext } from "react";
 import { View } from "react-native";
 import {
@@ -93,6 +94,10 @@ export interface ProjectIndexEntry {
 }
 
 export interface Ctx {
+  readonly focusedKey?: string;
+  focusSession(key: string, label: string): void;
+  closedPartitions: KeyedStore<ClosedPartition>;
+  archiveClosedRows(keys: readonly string[], parentKey: string, beforeMs?: number): void;
   /** Stable getter returning the latest PluginSidebarViewProps for event handlers (navigation, dismiss, active check). */
   getView(): PluginSidebarViewProps;
   /** Opens a workspace row with immediate optimistic active highlight, prompt mobile dismiss, and lightweight cross-workspace navigation. */

@@ -1,17 +1,30 @@
 import { findAll, loadClient } from "./helpers/client-sandbox.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
-import { join } from "node:path";
-import ts from "typescript";
+import {
+  agentBucket, agentStatusKey, capsuleCounts, isAgentTurnActive, parseAgentStatusKey,
+} from "../shared/session-status.ts";
 
-// Node cannot parse React Native's Flow sources. Compile the actual module and stub its UI-only imports.
-const source = readFileSync(join(process.cwd(), "client/marks.tsx"), "utf8");
-const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-const exports: typeof import("../client/marks.tsx") = {} as never;
-runInNewContext(js, { exports, require: () => ({}), Object });
-const { agentBucket, isAgentTurnActive } = exports;
+test("closed and idle are distinct, and only the closed key includes last activity", () => {
+  const idle = { status: "idle", requiresAttention: false, attentionReason: null, parentAgent: null, lastActivityAt: "2026-12-12T00:00:00Z" } as const;
+  const key = agentStatusKey(idle);
+  assert.equal(key, agentStatusKey({ ...idle, lastActivityAt: "2026-12-13T00:00:00Z" }));
+  assert.equal(parseAgentStatusKey(key).closed, false);
+  const closed = parseAgentStatusKey(agentStatusKey({ ...idle, status: "closed" }));
+  assert.equal(closed.closed, true);
+  assert.equal(closed.bucket, "done");
+  assert.equal(closed.lastActivityMs, Date.parse(idle.lastActivityAt));
+  const missing = parseAgentStatusKey(agentStatusKey({ ...idle, status: "closed", lastActivityAt: "" }));
+  assert.equal(missing.closed, true);
+  assert.equal(missing.lastActivityMs, undefined);
+  const permission = parseAgentStatusKey(agentStatusKey({ ...idle, status: "running" }, "needs_input"));
+  assert.equal(permission.bucket, "needs_input");
+  assert.equal(permission.activeTurn, true);
+  assert.equal(permission.pendingPermission, true);
+  const finished = parseAgentStatusKey(agentStatusKey({ ...idle, requiresAttention: true, attentionReason: "finished", parentAgent: "parent" }));
+  assert.equal(finished.bucket, "done");
+  assert.equal(finished.unread, true, "mark-as-read still sees a finished subagent");
+});
 
 test("permission waiting has priority over active status", () => {
   const permission = { status: "running", requiresAttention: true, attentionReason: "permission", parentAgent: null } as const;
@@ -48,16 +61,25 @@ test("finish notifications and background work show waiting only outside an acti
   assert.equal(agentBucket({ ...idle, requiresAttention: true, attentionReason: "permission" }, "waiting"), "needs_input");
 });
 
+test("capsule totals combine descendants and local work without counting the parent", () => {
+  assert.deepEqual(
+    capsuleCounts({ totalCount: 13, runningCount: 2, needsCount: 1, failedCount: 1 }, { count: 3, active: 1, failedCount: 1 }),
+    { total: 16, busy: 3, needs: 1, failed: 2 },
+  );
+  assert.deepEqual(capsuleCounts(), { total: 0, busy: 0, needs: 0, failed: 0 });
+});
+
 test("the capsule spins only for active work and preserves input and failure alerts", () => {
-  const { RowCapsule } = loadClient("client/tree/row.tsx", [], {
+  const { SessionCapsule } = loadClient("client/tree/row.tsx", [], {
     modules: {
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (_key: string, values: unknown) => values }) },
       "../marks": { StatusRing: "StatusRing" },
+      "../../shared/session-status": { capsuleCounts },
     },
   });
-  const ctx = { p: { running: "blue", warning: "amber", dangerTint: "red" }, g: {} };
+  const p = { running: "blue", warning: "amber", dangerTint: "red" };
   const render = (open: boolean, summary: object, running?: object) =>
-    RowCapsule({ node: { key: "parent" }, open, summary: { totalCount: 13, ...summary }, running, ctx });
+    SessionCapsule({ open, summary: { totalCount: 13, ...summary }, running, p, fontSize: 11, onPress() {} });
   const rings = (tree: unknown) => findAll(tree, (el) => el.type === "StatusRing");
   for (const open of [true, false]) {
     const busy = render(open, { runningCount: 2 });
@@ -108,7 +130,8 @@ test("waiting uses a static muted hourglass and retains its accessible label", (
   for (const muted of ["#737681", "#b5b7bf"]) {
     const mark = StatusMark({ bucket: "waiting", p: { muted, running: "#268ae0" } });
     assert.equal(mark.props.accessibilityLabel, "statusWaiting");
-    const icon = mark.props.children;
+    const glyph = mark.props.children;
+    const icon = glyph.type(glyph.props);
     assert.equal(icon.type, "Icon");
     assert.equal(icon.props.name, "Hourglass");
     assert.equal(icon.props.size, 14);

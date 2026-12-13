@@ -2,7 +2,8 @@
 // per-group session folding thresholds, and timestamp/manual sorting.
 import type { TreeNode, ProjectTree } from "./tree";
 import type { SidebarSortMode } from "./sidebar-settings";
-import type { AgentStatusEntry, NodeDescendantSummary } from "./sidebar-perf";
+import { matchesStatusFilter, type AgentStatusEntry, type FilterStatusBucket, type NodeDescendantSummary } from "./session-status";
+export { FILTER_STATUS_BUCKETS, type FilterStatusBucket } from "./session-status";
 
 export interface NodeMeta {
   readonly lastPromptMs: number;
@@ -189,9 +190,6 @@ export function sortProjectBlocksByMode<T extends ProjectTree>(
   return scored.map((entry) => entry.block);
 }
 
-export const FILTER_STATUS_BUCKETS = ["running", "waiting", "needs_input", "attention", "failed"] as const;
-export type FilterStatusBucket = (typeof FILTER_STATUS_BUCKETS)[number];
-
 export interface SidebarFilter {
   readonly query: string;
   readonly statuses: readonly FilterStatusBucket[];
@@ -236,19 +234,6 @@ export interface FilteredTreeResult<T extends ProjectTree> {
   readonly blocks: readonly T[];
   readonly matchedNodeKeys: ReadonlySet<string>;
   readonly matchedCount: number;
-}
-
-function matchesStatusFilter(
-  status: AgentStatusEntry | undefined,
-  statuses: ReadonlySet<FilterStatusBucket>,
-): boolean {
-  if (!status) return false;
-  if (statuses.has("running") && (status.bucket === "running" || status.activeTurn)) return true;
-  if (statuses.has("waiting") && status.bucket === "waiting") return true;
-  if (statuses.has("needs_input") && (status.bucket === "needs_input" || status.pendingPermission)) return true;
-  if (statuses.has("attention") && status.bucket === "attention") return true;
-  if (statuses.has("failed") && status.bucket === "failed") return true;
-  return false;
 }
 
 function matchesTokens(haystack: string, tokens: readonly string[]): boolean {

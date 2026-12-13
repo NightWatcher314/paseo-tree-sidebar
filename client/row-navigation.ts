@@ -36,7 +36,7 @@ export interface FrameScheduler {
   cancel(id: number): void;
 }
 
-function defaultFrameScheduler(): FrameScheduler | null {
+export function defaultFrameScheduler(): FrameScheduler | null {
   const g = globalThis as {
     requestAnimationFrame?: (cb: () => void) => number;
     cancelAnimationFrame?: (id: number) => void;

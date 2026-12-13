@@ -7,7 +7,19 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Focus a session and its descendants, search that branch and create a child from the focus bar.
+  Back restores each level's folds, filter, batch limits and scroll offset (#13).
+- Group closed child branches separately with an optional, confirmed archive by last activity.
+  A running or protected descendant keeps its branch visible (#13).
+
 ### Changed
+
+- Filters and session marks share status rules and icons. A turn awaiting approval appears in
+  the input filter and still blocks archival. The settings preview uses the live layout and capsule.
+- Separate tree data, status, visibility, selection, navigation and drag handling. Drag frames
+  update only the affected row keys. See [list sizing measurements](docs/sidebar-benchmark.md).
 
 - Session marks show the agent's own activity even when folded. A gray hourglass indicates pending
   finish notifications or active background work. The count capsule shows a smaller hollow spinner

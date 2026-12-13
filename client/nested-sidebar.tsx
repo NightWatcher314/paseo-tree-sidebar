@@ -1,75 +1,46 @@
 import { Fragment, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PanResponder, Platform, ScrollView, View, type ViewStyle } from "react-native";
+import { Platform, ScrollView, View, type ViewStyle } from "react-native";
+import { useSidebarDrag } from "./sidebar/use-sidebar-drag";
 import {
   useActionHandler,
   useAgents,
   useHosts,
-  useProjects,
   useTranslation,
   useWorkspaces,
   type AgentRef,
   type PluginSidebarViewProps,
-  type ProjectRef,
-  type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { checkoutKey, worktreeKey } from "../shared/project-rpc";
 import {
   branchesBelow,
-  buildTree,
   checkoutLanes,
   hoistLevelPins,
-  worktreeProjectAliases,
   type Lane,
-  type ProjectRoot,
   type ProjectTree,
   type TreeNode,
 } from "../shared/tree";
 import { computeGeometry, type SidebarSortMode } from "../shared/sidebar-settings";
 import {
   EMPTY_SIDEBAR_FILTER,
-  capSessionNodes,
   computeActivePath,
   filterProjectBlocks,
-  isNodeUnreadForCap,
-  isNodeUrgentForCap,
   isSidebarFilterActive,
   latestActivityDay,
-  nextSessionBatchLimit,
   parseTimestampMs,
   sortProjectBlocksByMode,
   sortTreeNodesByMode,
-  type CappedSessionsResult,
   type SidebarFilter,
 } from "../shared/sidebar-logic";
 import {
-  PROJECT_INDICATOR_SEP,
-  compareCreatedAsc,
-  compareCreatedDesc,
-  compareDisplayNameAsc,
-  computeDescendantSummaries,
-  computeProjectIndex,
-  computeProjectPendingPermissions,
-  computeProjectUrgency,
-  mergeProjectUrgency,
   sameBranchList,
-  sameCappedSessions,
-  sameDescendantSummary,
-  sameDragItemState,
   sameGitWorktree,
   sameLane,
-  sameProjectIndex,
-  sameProjectPartition,
   sameTerminalBucket,
   shareUnchanged,
-  type AgentStatusEntry,
-  type DragItemState,
-  type NodeDescendantSummary,
 } from "../shared/sidebar-perf";
 import { useStablePalette, worktreeBadge } from "./look";
-import { agentBucket, isAgentTurnActive } from "./marks";
 import { useMarkReadFromSet } from "./mark-read";
-import type { Bucket } from "./look";
 import { GeneralPlaceholder, useChatDir } from "./chat";
 import { chatText } from "./chat-strings";
 import { RetitleBridge, createRetitleAvailabilityStore } from "./retitle";
@@ -77,19 +48,14 @@ import { HiddenProjects } from "./hide-project";
 import { ReorderBar, useProjectOrder } from "./project-order";
 import {
   applyOrder,
-  dropIndex,
-  move,
   nodesFor,
   orderTree,
-  placeAt,
   projectOrderKey,
   rootsGroup,
   sectionByHost,
   staleNodeOrderGroups,
   upgradeOrder,
-  type BlockLayout,
 } from "../shared/project-order";
-import { useAgentActivity } from "./agent-activity";
 import { useProviderSubagents, useSyncOwnHostSubagents, useSyncRemoteHostSubagents } from "./running-items";
 import {
   EMPTY_KEYED_STORE,
@@ -111,10 +77,7 @@ import {
   BatchActionBar,
   BatchArchiveModal,
   BatchBroadcastModal,
-  useBatchController,
-  type SelectedRowDescriptor,
 } from "./sidebar/batch-actions";
-import { extText } from "./sidebar/ext-strings";
 import { PinnedSection } from "./sidebar/pinned-section";
 import { SidebarFilterEmptyState, SidebarHeader } from "./sidebar/sidebar-header";
 import { useSidebarIndex, useSidebarSearchIndex } from "./sidebar/use-sidebar-index";
@@ -124,64 +87,41 @@ import {
   isNodeExplicitlyOpen,
   isProjectExplicitlyOpen,
 } from "../shared/sidebar-state";
-import {
-  EMPTY_SELECTION,
-  applyRowSelectionClick,
-  flattenVisibleRowKeys,
-  pruneSelection,
-  shouldCommitSelectionState,
-  toggleRowSelection,
-  type SelectionModifiers,
-  type SelectionState,
-} from "../shared/sidebar-selection";
 import { useOwnHost } from "./own-host";
-import { createRowNavigationController } from "./row-navigation";
+import { useSidebarNavigation } from "./sidebar/use-sidebar-navigation";
+import { useSidebarSelection } from "./sidebar/use-sidebar-selection";
 import { TerminalIndexWatcher, type WorkspaceTerminals } from "./terminal-index";
 import { WorktreeBridge, type GitWorktree } from "./worktrees";
 import {
   displayedOrder,
   hiddenKeySet,
   isHiddenProject,
-  reorderSection,
-  sectionSaved,
   unsavedLast,
   visibleProjectBlocks,
 } from "./sidebar-visibility";
 import {
-  ROOT,
   FLASH_MS,
   NEVER,
   DAY_MS,
   EMPTY_KEYS,
-  projectsGroup,
-  isProjectsGroup,
-  dragItemKey,
+  EMPTY_LAST_TRAIL,
   type DragTarget,
-  type Drag,
-  type DropMark,
   type BranchBelow,
   type Ctx,
-  type ProjectIndexEntry,
-  type ProjectPartition,
 } from "./tree/context";
-import { PinnedTreeRow } from "./tree/node";
+import { useSubtreeFocus, useFocusNavigation, FocusBar } from "./sidebar/subtree-focus";
+import { focusSubtree } from "../shared/subtree-focus";
+import { useClosedArchive, ClosedArchive } from "./sidebar/closed-archive";
+import { useSessionVisibility } from "./sidebar/use-session-visibility";
+import { useTreeData, visibleAgent, visibleWorkspace } from "./sidebar/use-tree-data";
+import { useSessionStatus } from "./sidebar/use-session-status";
+import { Node, PinnedTreeRow } from "./tree/node";
 import { HostHeader, ProjectBlock } from "./tree/project";
-import { markToggle } from "./tree/reveal";
-
-const STRUCT_SEP = "\u001f";
-/** Upper bound per group while filtering so broad single-letter queries never mount hundreds of rows at once. */
-const FILTER_BATCH_CAP = 25;
 
 const runTransition = (fn: () => void) => {
   if (typeof startTransition === "function") startTransition(fn);
   else fn();
 };
-
-const visibleWorkspace = (w: PluginWorkspaceSnapshot) => !w.background && !w.archivingAt;
-
-// "closed" only means the agent's process is down (after a daemon restart, for instance); the
-// session is still there and Paseo's own sidebar keeps it. Archived agents never reach here.
-const visibleAgent = (a: PluginAgentSnapshot) => !a.background;
 
 export function NestedSidebar(
   view: PluginSidebarViewProps & { workspaceLayout?: WorkspaceLayoutGetter },
@@ -231,116 +171,14 @@ export function NestedSidebar(
     [patchSetting],
   );
   const chatDir = useChatDir(settings.showGeneral);
-  const activity = useAgentActivity();
-  const inTree = visibleWorkspace;
-  // Agents only reach the tree through their workspace, so filtering workspaces is enough.
-  // Ordered lists use fast ISO-8601 comparators (no `localeCompare`), and immutable structural
-  // relations are packed into one workspace query + one agent query to minimize per-update scans.
-  const workspaceOrder = useWorkspaces({ where: inTree, orderBy: compareCreatedDesc });
-  const agentOrder = useAgents({ where: visibleAgent, orderBy: compareCreatedAsc });
-  const workspacesStructure = useWorkspaces({
-    where: inTree,
-    groupBy: (w) => `${w.project.key}${STRUCT_SEP}${w.parentAgent?.key ?? ROOT}${STRUCT_SEP}${w.directory}`,
-  });
-  const agentsStructure = useAgents({
-    where: visibleAgent,
-    groupBy: (a) => `${a.workspace.key}${STRUCT_SEP}${a.parentAgent?.key ?? ROOT}${STRUCT_SEP}${a.cwd}`,
-  });
-  // Every project, empty ones included: a project whose sessions are all archived keeps its block.
-  const projects = useProjects({ orderBy: compareDisplayNameAsc });
-  const byRoot = useProjects({ groupBy: (pr) => pr.rootPath });
   const ownHost = useOwnHost();
-
+  const inTree = visibleWorkspace;
+  const worktreesStore = useRef(createKeyedStore<GitWorktree>(new Map(), sameGitWorktree)).current;
+  const [worktrees, setWorktrees] = useState<ReadonlyMap<string, GitWorktree>>(() => new Map());
   const {
-    rawWorkspaceProject,
-    workspaceParentAgent,
-    workspaceRefs,
-    workspaceDirs,
-    workspaceAgentCount,
-    agentWorkspace,
-    agentParent,
-    agentRefs,
-    agentCwds,
-  } = useMemo(() => {
-    const rawWorkspaceProject = new Map<string, string>();
-    const workspaceParentAgent = new Map<string, string | null>();
-    const workspaceRefs = new Map<string, (typeof workspaceOrder)[number]>();
-    const workspaceDirs: Array<{ readonly key: string; readonly hostId: string; readonly dir: string }> = [];
-    for (const group of workspacesStructure) {
-      const firstSep = group.key.indexOf(STRUCT_SEP);
-      const secondSep = firstSep >= 0 ? group.key.indexOf(STRUCT_SEP, firstSep + 1) : -1;
-      if (firstSep < 0 || secondSep < 0) continue;
-      const projectKey = group.key.slice(0, firstSep);
-      const creatorKey = group.key.slice(firstSep + 1, secondSep);
-      const dir = group.key.slice(secondSep + 1);
-      const parent = creatorKey === ROOT ? null : creatorKey;
-      for (const ref of group.items) {
-        if (projectKey) rawWorkspaceProject.set(ref.key, projectKey);
-        workspaceParentAgent.set(ref.key, parent);
-        workspaceRefs.set(ref.key, ref);
-        if (dir.length > 0) workspaceDirs.push({ key: ref.key, hostId: ref.hostId, dir });
-      }
-    }
-
-    const agentWorkspace = new Map<string, string>();
-    const workspaceAgentCount = new Map<string, number>();
-    const agentParent = new Map<string, string | null>();
-    const agentRefs = new Map<string, (typeof agentOrder)[number]>();
-    const agentCwds: Array<{ readonly key: string; readonly hostId: string; readonly dir: string }> = [];
-    for (const group of agentsStructure) {
-      const firstSep = group.key.indexOf(STRUCT_SEP);
-      const secondSep = firstSep >= 0 ? group.key.indexOf(STRUCT_SEP, firstSep + 1) : -1;
-      if (firstSep < 0 || secondSep < 0) continue;
-      const wsKey = group.key.slice(0, firstSep);
-      const parentKey = group.key.slice(firstSep + 1, secondSep);
-      const cwd = group.key.slice(secondSep + 1);
-      const parent = parentKey === ROOT ? null : parentKey;
-      for (const ref of group.items) {
-        if (wsKey) {
-          agentWorkspace.set(ref.key, wsKey);
-          workspaceAgentCount.set(wsKey, (workspaceAgentCount.get(wsKey) ?? 0) + 1);
-        }
-        agentParent.set(ref.key, parent);
-        agentRefs.set(ref.key, ref);
-        if (cwd.length > 0) agentCwds.push({ key: ref.key, hostId: ref.hostId, dir: cwd });
-      }
-    }
-
-    return {
-      rawWorkspaceProject,
-      workspaceParentAgent,
-      workspaceRefs,
-      workspaceDirs,
-      workspaceAgentCount,
-      agentWorkspace,
-      agentParent,
-      agentRefs,
-      agentCwds,
-    };
-  }, [workspacesStructure, agentsStructure]);
-
-  const { ownHostCwds, ownEntityCwds } = useMemo(() => {
-    if (ownHost === null) return { ownHostCwds: [] as readonly string[], ownEntityCwds: new Map<string, string>() };
-    const set = new Set<string>();
-    const byEntity = new Map<string, string>();
-    for (const entry of agentCwds) {
-      if (entry.hostId === ownHost) {
-        set.add(entry.dir);
-        byEntity.set(entry.key, entry.dir);
-      }
-    }
-    for (const entry of workspaceDirs) {
-      if (entry.hostId === ownHost) {
-        set.add(entry.dir);
-        byEntity.set(entry.key, entry.dir);
-      }
-    }
-    // Project roots too: a project opened on a linked worktree folder is drawn in its main project.
-    for (const group of byRoot) {
-      if (group.key.length > 0 && group.items.some((r) => r.hostId === ownHost)) set.add(group.key);
-    }
-    return { ownHostCwds: [...set].sort(), ownEntityCwds: byEntity };
-  }, [ownHost, agentCwds, workspaceDirs, byRoot]);
+    projects, byRoot, agentRefs, workspaceRefs, workspaceAgentCount, agentWorkspace, workspaceProject,
+    tree, agentCwds, workspaceDirs, projectAlias, ownHostCwds, ownEntityCwds, rowAgentByWorkspace, resolveRootAgent,
+  } = useTreeData(ownHost, worktrees);
   const [turnWatch, setTurnWatch] = useState<{ count: number; cwds: readonly string[] }>({ count: 0, cwds: [] });
   const activeAgentKeyForWatch = view.active.agent?.key ?? null;
   const activeWsKeyForWatch = view.active.workspace?.key ?? null;
@@ -359,32 +197,6 @@ export function NestedSidebar(
     }
     return out;
   }, [activeAgentKeyForWatch, activeWsKeyForWatch, ownEntityCwds, turnWatch.cwds]);
-  // Worktree polling runs in `<WorktreeBridge>` so 60s no-op refetches never re-render `NestedSidebar`.
-  const worktreesStore = useRef(createKeyedStore<GitWorktree>(new Map(), sameGitWorktree)).current;
-  const [worktrees, setWorktrees] = useState<ReadonlyMap<string, GitWorktree>>(() => new Map());
-  // Projects opened on a linked worktree folder, drawn inside their main checkout's project.
-  const projectAlias = useMemo(() => {
-    const roots: ProjectRoot[] = [];
-    for (const group of byRoot) for (const ref of group.items) roots.push({ key: ref.key, hostId: ref.hostId, rootPath: group.key });
-    return worktreeProjectAliases(roots, (hostId, rootPath) => worktrees.get(worktreeKey(hostId, rootPath))?.mainWorktreePath ?? null);
-  }, [byRoot, worktrees]);
-
-  const { tree, workspaceProject } = useMemo(() => {
-    const workspaceProject = new Map<string, string>();
-    for (const [ws, pr] of rawWorkspaceProject) workspaceProject.set(ws, projectAlias.get(pr) ?? pr);
-    return {
-      tree: buildTree({
-        workspaces: workspaceOrder.map((r) => r.key),
-        agents: agentOrder.map((r) => r.key),
-        workspaceProject,
-        workspaceParentAgent,
-        agentWorkspace,
-        agentParent,
-      }),
-      workspaceProject,
-    };
-  }, [workspaceOrder, agentOrder, rawWorkspaceProject, workspaceParentAgent, agentWorkspace, agentParent, projectAlias]);
-
   const focusedRunningRaw = useFocusedRunningTabKey(workspaceLayout, view.active.workspace, ownHost);
   const focusedRunning = useMemo(() => parseFocusedRunningTab(focusedRunningRaw), [focusedRunningRaw]);
   const activeSubagentMap = useMemo(
@@ -413,76 +225,10 @@ export function NestedSidebar(
     [settings.densityPreset, settings.fontScale, hostBaseFontSize],
   );
 
-  // Top-level aggregated status queries replace 7-9 per-row/per-project collection subscriptions
-  // and also supply the unread set for `useMarkReadFromSet` (avoiding a separate `useAgents` scan).
-  const agentsByStatus = useAgents({
-    where: visibleAgent,
-    groupBy: (a) => {
-      const own = activity.get(a.ref.hostId)?.get(a.ref.id);
-      const unreadFlag = a.requiresAttention && a.attentionReason === "finished" ? "1" : "0";
-      return `${agentBucket(a, own)}|${isAgentTurnActive(a.status) ? "1" : "0"}|${own === "needs_input" ? "1" : "0"}|${unreadFlag}`;
-    },
-  });
-  const { descendantSummary, projectPendingPermissions, agentStatus, unreadAgents } = useMemo(() => {
-    const statusMap = new Map<string, AgentStatusEntry>();
-    const unread = new Set<string>();
-    for (const group of agentsByStatus) {
-      const [bucket = "done", activeFlag = "0", permFlag = "0", unreadFlag = "0"] = String(group.key).split("|");
-      const entry: AgentStatusEntry = {
-        bucket: bucket as Bucket,
-        activeTurn: activeFlag === "1",
-        pendingPermission: permFlag === "1",
-      };
-      const isUnreadGroup = unreadFlag === "1";
-      for (const ref of group.items) {
-        statusMap.set(ref.key, entry);
-        if (isUnreadGroup) unread.add(ref.key);
-      }
-    }
-    const summary = computeDescendantSummaries(tree, statusMap);
-    const pendingProjects = computeProjectPendingPermissions(tree, summary, statusMap);
-    return {
-      descendantSummary: summary,
-      projectPendingPermissions: pendingProjects,
-      agentStatus: statusMap,
-      unreadAgents: unread,
-    };
-  }, [tree, agentsByStatus]);
-  // Unchanged values keep their object so only the rows whose numbers moved re-render.
-  const sharedSummary = useRef<ReadonlyMap<string, NodeDescendantSummary>>(new Map());
-  sharedSummary.current = shareUnchanged(sharedSummary.current, descendantSummary, sameDescendantSummary);
-  const summaryStore = useKeyedStore(sharedSummary.current);
-  const pendingMap = useMemo(
-    () => new Map([...projectPendingPermissions].map((key) => [key, true] as const)),
-    [projectPendingPermissions],
-  );
-  const sharedPending = useRef<ReadonlyMap<string, boolean>>(new Map());
-  sharedPending.current = shareUnchanged(sharedPending.current, pendingMap, (a, b) => a === b);
-  const pendingStore = useKeyedStore(sharedPending.current);
-
-  const workspacesByProjectIndicator = useWorkspaces({
-    where: inTree,
-    groupBy: (w) => `${w.project.key}${PROJECT_INDICATOR_SEP}${w.indicator}`,
-  });
-  const projectUrgent = useMemo(
-    () =>
-      mergeProjectUrgency(
-        computeProjectUrgency(
-          workspacesByProjectIndicator.map((group) => {
-            const sep = group.key.lastIndexOf(PROJECT_INDICATOR_SEP);
-            const alias = sep > 0 ? projectAlias.get(group.key.slice(0, sep)) : undefined;
-            return alias ? { ...group, key: alias + group.key.slice(sep) } : group;
-          }),
-        ),
-        tree,
-        agentStatus,
-        descendantSummary,
-      ),
-    [workspacesByProjectIndicator, projectAlias, tree, agentStatus, descendantSummary],
-  );
-  const sharedUrgent = useRef<ReadonlyMap<string, Bucket>>(new Map());
-  sharedUrgent.current = shareUnchanged(sharedUrgent.current, projectUrgent, (a, b) => a === b);
-  const urgentStore = useKeyedStore(sharedUrgent.current);
+  const {
+    agentStatus, descendantSummary, unreadAgents, summaryStore, pendingStore, urgentStore, agentBuckets,
+    backgroundWorkAgentsStore, backgroundWorkMap,
+  } = useSessionStatus(tree, projectAlias);
 
   // Refresh a session folder's git branch promptly when an agent turn on this host completes.
   const prevActiveAgentsRef = useRef<Set<string> | null>(null);
@@ -509,44 +255,6 @@ export function NestedSidebar(
   // Terminals and scripts are not rows: the row that carries their workspace counts them. The
   // watcher writes straight into `terminalsStore` so terminal churn never re-renders `NestedSidebar`.
   const terminalsStore = useRef(createKeyedStore<WorkspaceTerminals>(new Map(), sameTerminalBucket)).current;
-  // The agent each workspace row stands for: pinned rows open it rather than the workspace.
-  const rowAgentByWorkspace = useMemo(() => {
-    const map = new Map<string, string>();
-    const walk = (nodes: readonly TreeNode[]) => {
-      for (const n of nodes) {
-        if (n.kind === "workspace" && n.agentKey) map.set(n.key, n.agentKey);
-        walk(n.children);
-      }
-    };
-    for (const block of tree) walk(block.roots);
-    return map;
-  }, [tree]);
-  const resolveRootAgent = useCallback(
-    (workspaceKey: string): AgentRef | null => {
-      const key = rowAgentByWorkspace.get(workspaceKey);
-      return key ? (agentRefs.get(key) ?? null) : null;
-    },
-    [rowAgentByWorkspace, agentRefs],
-  );
-
-  // One top-level query replaces a per-Node `useAgent(ref, a => a.backgroundWork.count)` subscription.
-  const hasBackgroundWork = useCallback(
-    (a: PluginAgentSnapshot) => visibleAgent(a) && a.backgroundWork.count > 0,
-    [],
-  );
-  const bgWorkAgents = useAgents({
-    where: settings.showRunningItems ? hasBackgroundWork : NEVER,
-  });
-  const backgroundWorkMap = useMemo(
-    () => new Map(bgWorkAgents.map((r) => [r.key, true] as const)),
-    [bgWorkAgents],
-  );
-  const sharedBackgroundWork = useRef<ReadonlyMap<string, boolean>>(new Map());
-  sharedBackgroundWork.current = shareUnchanged(sharedBackgroundWork.current, backgroundWorkMap, (a, b) => a === b);
-  const backgroundWorkAgentsStore = useKeyedStore(sharedBackgroundWork.current);
-
-  const agentBuckets = useDerivedKeyedStore(agentStatus, (map, key) => map.get(key)?.bucket ?? "done");
-
   // Retitle availability polling runs in `<RetitleBridge>` so 30s refetches never re-render `NestedSidebar`.
   const retitleStore = useRef(createRetitleAvailabilityStore()).current;
   const retitleAvailable = useCallback((hostId: string) => retitleStore.isAvailable(hostId), [retitleStore]);
@@ -632,14 +340,14 @@ export function NestedSidebar(
     [order.nodes, rootGroup, projectRoot],
   );
 
-  const collapse = useSidebarCollapse(settings.defaultCollapseSubagents);
+  const savedCollapse = useSidebarCollapse(settings.defaultCollapseSubagents);
+  const focus = useSubtreeFocus(savedCollapse, settings.defaultCollapseSubagents);
+  const focusedKey = focus.current?.key;
+  const focused = focusedKey !== undefined;
+  const collapse = focus.collapse;
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-  const canDragProjects = settings.projectSortMode === "manual" && !filtering;
-  const canDragProjectsRef = useRef(canDragProjects);
-  canDragProjectsRef.current = canDragProjects;
-  const canDragSessions = settings.sortMode === "manual" && !filtering;
-  const canDragSessionsRef = useRef(canDragSessions);
-  canDragSessionsRef.current = canDragSessions;
+  const canDragProjects = settings.projectSortMode === "manual" && !filtering && !focused;
+  const canDragSessions = settings.sortMode === "manual" && !filtering && !focused;
 
   // With one host every project is on it, so it goes unsaid. With more, host section headers
   // are shown only when enabled; menus and remove dialogs still name the host to disambiguate.
@@ -706,7 +414,7 @@ export function NestedSidebar(
   const isLevelPinned = useCallback((key: string) => levelPinOrder.has(key), [levelPinOrder]);
   const topPinSet = useMemo(() => new Set(collapse.state.topPins), [collapse.state.topPins]);
   const isTopPinned = useCallback((key: string) => topPinSet.has(key), [topPinSet]);
-  const fullBlocks = useMemo(() => {
+  const forest = useMemo(() => {
     // Hidden from this sidebar (project.hide): by host and id, since ids can repeat across hosts.
     // With General turned off its folder's project is left out, like a hidden project.
     const shown = visibleProjectBlocks(allBlocks, projectRefs, hiddenKeys).filter((b) => settings.showGeneral || !isChatProject(b.projectKey));
@@ -727,13 +435,21 @@ export function NestedSidebar(
     return sectionByHost(ordered, (b) => hostOf(b.projectKey), hosts.map((h) => h.serverId));
   }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, rootGroup, nodeOrders, hostSections, hosts, hostOf, settings.sortMode, settings.projectSortMode, nodeMeta, levelPinOrder, chatOrderKeys, settings.showGeneral, isChatProject]);
 
+  const fullBlocks = useMemo(
+    () => focusedKey ? focusSubtree(forest, focusedKey) : forest,
+    [forest, focusedKey],
+  );
+  const focusNode = focused ? fullBlocks[0]?.roots[0] : undefined;
+  const focusAgentKey = focusNode?.kind === "agent" ? focusNode.key : focusNode?.agentKey;
+
   // A project's top row pinned to the pinned section is drawn only there (with its nested rows);
   // nested rows stay under their parent, where the lineage is. `fullBlocks` keeps every row for the
   // pinned section, branch summaries, selection and the active path.
   const isPinnedWorkspace = useCallback((w: PluginWorkspaceSnapshot) => inTree(w) && w.pinnedAt !== null, [inTree]);
-  const pinnedWorkspaces = useWorkspaces({ where: settings.showPinnedSection && settings.pinnedLeaveProject ? isPinnedWorkspace : NEVER });
+  const pinnedWorkspaces = useWorkspaces({ where: isPinnedWorkspace });
   const blocks = useMemo(() => {
-    const agents = settings.showPinnedSection && settings.pinnedLeaveProject ? topPinSet : EMPTY_KEYS;
+    if (focused || !settings.showPinnedSection || !settings.pinnedLeaveProject) return fullBlocks;
+    const agents = topPinSet;
     if (agents.size === 0 && pinnedWorkspaces.length === 0) return fullBlocks;
     const workspaces = new Set(pinnedWorkspaces.map((r) => r.key));
     const moved = (node: TreeNode) =>
@@ -742,7 +458,7 @@ export function NestedSidebar(
       const roots = b.roots.filter((node) => !moved(node));
       return roots.length === b.roots.length ? b : { ...b, roots, movedOut: b.roots.length - roots.length };
     });
-  }, [fullBlocks, topPinSet, pinnedWorkspaces, settings.showPinnedSection, settings.pinnedLeaveProject]);
+  }, [fullBlocks, topPinSet, pinnedWorkspaces, settings.showPinnedSection, settings.pinnedLeaveProject, focused]);
 
   const filteredTree = useMemo(() => {
     if (!filtering) return { blocks, matchedNodeKeys: EMPTY_KEYS, matchedCount: 0 };
@@ -787,235 +503,18 @@ export function NestedSidebar(
   useEffect(() => {
     if (!canDragProjects && reordering) setReordering(false);
   }, [canDragProjects, reordering]);
-  // A project moves among its own host's projects: a place in another host's section would not show.
-  const sectionOf = useCallback(
-    (key: string) => blocks.filter((b) => hostOf(b.projectKey) === hostOf(key)),
-    [blocks, hostOf],
-  );
-  const projectIndexMap = useMemo(() => computeProjectIndex(blocks, hostOf), [blocks, hostOf]);
-  const sharedProjectIndex = useRef<ReadonlyMap<string, ProjectIndexEntry>>(new Map());
-  sharedProjectIndex.current = shareUnchanged(sharedProjectIndex.current, projectIndexMap, sameProjectIndex);
-  const projectIndexStore = useKeyedStore(sharedProjectIndex.current);
-  const moveProject = useCallback(
-    (key: string, delta: -1 | 1) => {
-      const shown = sectionOf(key).map((b) => rootOf(b.projectKey));
-      const host = hostOf(key);
-      order.save(reorderSection(baseOrder, move(shown, sectionSaved(baseOrder, host), rootOf(key), delta), host, hiddenRoots));
-    },
-    [sectionOf, hostOf, order, baseOrder, rootOf, hiddenRoots],
-  );
-  const projectsGroupOf = useCallback((projectKey: string) => projectsGroup(hostOf(projectKey)), [hostOf]);
-
-  // Desktop drag. The pressed item's siblings are measured when the press begins, on the page, so
-  // the measures are fresh (react-native-web reports layout only when a size changes, not when a
-  // row moves) and taken before the dragged item starts to move.
-  const registry = useRef(new Map<string, Map<string, { item: View | null; head: View | null }>>());
-  const measured = useRef<{ group: string; blocks: Map<string, BlockLayout> } | null>(null);
-  const [drag, setDrag] = useState<Drag | null>(null);
-  const dragEndedAt = useRef(0);
-  const register = useCallback(({ group, key }: DragTarget, part: "item" | "head", node: View | null) => {
-    let byKey = registry.current.get(group);
-    if (!byKey) registry.current.set(group, (byKey = new Map()));
-    const entry = byKey.get(key) ?? { item: null, head: null };
-    entry[part] = node;
-    if (entry.item || entry.head) byKey.set(key, entry);
-    else byKey.delete(key);
-  }, []);
-  const measureGroup = useCallback((group: string) => {
-    const blocks = new Map<string, BlockLayout>();
-    measured.current = { group, blocks };
-    for (const [key, { item, head }] of registry.current.get(group) ?? []) {
-      item?.measureInWindow((_x, y, _w, height) => {
-        const prev = blocks.get(key);
-        blocks.set(key, { key, y, height, head: prev?.head });
-      });
-      head?.measureInWindow((_x, _y, _w, height) => {
-        const prev = blocks.get(key);
-        blocks.set(key, { key, y: prev?.y ?? 0, height: prev?.height ?? height, head: height });
-      });
-    }
-  }, []);
-  const groupBlocks = useCallback(
-    (group: string) =>
-      measured.current?.group === group
-        ? [...measured.current.blocks.values()].filter((b) => b.height > 0).sort((x, y) => x.y - y.y)
-        : [],
-    [],
-  );
-
-  // Auto-scroll: while the pointer rests near the top or bottom edge of the list, the list scrolls,
-  // so an item can be dragged past a project or session too long to fit on screen. The dragged
-  // item's offset counts the scroll as well as the pointer's move, so it stays under the pointer.
-  const scrollRef = useRef<ScrollView>(null);
-  /** The scroll view's frame, measured for where its edges are on the page. */
-  const frameRef = useRef<View>(null);
-  const scroll = useRef({ y: 0, top: 0, height: 0, content: 0 });
-  const active = useRef<{ target: DragTarget; dy: number; pageY: number; startScroll: number } | null>(null);
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stopTimer = useCallback(() => {
-    if (timer.current) clearInterval(timer.current);
-    timer.current = null;
-  }, []);
-  useEffect(() => stopTimer, [stopTimer]);
-  const offset = (a: NonNullable<typeof active.current>) => a.dy + scroll.current.y - a.startScroll;
-  const tick = useCallback(() => {
-    const a = active.current;
-    const { y, top, height, content } = scroll.current;
-    if (!a || height <= 0) return;
-    const edge = Math.min(64, height / 4);
-    let step = 0;
-    if (a.pageY < top + edge) step = -Math.ceil(((top + edge - a.pageY) / edge) * 18);
-    else if (a.pageY > top + height - edge) step = Math.ceil(((a.pageY - (top + height - edge)) / edge) * 18);
-    if (step === 0) return;
-    const next = Math.max(0, Math.min(Math.max(0, content - height), y + Math.max(-18, Math.min(18, step))));
-    if (next === y) return;
-    scroll.current.y = next;
-    scrollRef.current?.scrollTo({ y: next, animated: false });
-    setDrag({ group: a.target.group, key: a.target.key, dy: offset(a) });
-  }, []);
-  const pressedRef = useRef<DragTarget | null>(null);
-  const compactRef = useRef(view.layout.compact);
-  compactRef.current = view.layout.compact;
-  const measureGroupRef = useRef(measureGroup);
-  measureGroupRef.current = measureGroup;
-  const pressed = useCallback((target: DragTarget) => {
-    pressedRef.current = target;
-  }, []);
-  const dragMove = useCallback(
-    (target: DragTarget, dy: number, pageY: number) => {
-      const a = active.current;
-      if (!a || a.target.group !== target.group || a.target.key !== target.key) {
-        active.current = { target, dy, pageY, startScroll: scroll.current.y };
-        frameRef.current?.measureInWindow((_x, top, _w, height) => {
-          scroll.current.top = top;
-          scroll.current.height = height;
-        });
-        stopTimer();
-        timer.current = setInterval(tick, 16);
-      } else {
-        a.dy = dy;
-        a.pageY = pageY;
-      }
-      setDrag({ group: target.group, key: target.key, dy: offset(active.current!) });
-    },
-    [stopTimer, tick],
-  );
-  /** The index the dragged item would land at among the others; null when it would stay put. */
-  const landing = useCallback(
-    ({ group, key }: DragTarget, dy: number) => {
-      const all = groupBlocks(group);
-      const at = dropIndex(all, key, dy);
-      if (at < 0 || at === all.findIndex((b) => b.key === key)) return null;
-      return { all, at };
-    },
-    [groupBlocks],
-  );
-  const dragEnd = useCallback(
-    (target: DragTarget, rawDy: number | null) => {
-      stopTimer();
-      const a = active.current;
-      active.current = null;
-      setDrag(null);
-      dragEndedAt.current = Date.now();
-      if (rawDy === null) return;
-      const dy = a ? rawDy + scroll.current.y - a.startScroll : rawDy;
-      const land = landing(target, dy);
-      if (!land) return;
-      const shown = land.all.map((b) => b.key);
-      if (isProjectsGroup(target.group)) {
-        // Within the dragged project's host section; other hosts' places are left as they are.
-        const host = hostOf(target.key);
-        const next = placeAt(shown.map(rootOf), sectionSaved(baseOrder, host), rootOf(target.key), land.at);
-        order.save(reorderSection(baseOrder, next, host, hiddenRoots));
-      } else {
-        // Only the children shown now: archived sessions do not come back, so they need no place.
-        order.saveNodes(target.group, placeAt(shown, [], target.key, land.at));
-      }
-    },
-    [landing, hostOf, order, baseOrder, rootOf, hiddenRoots, stopTimer],
-  );
-  const dropMark = useMemo((): DropMark | null => {
-    if (!drag) return null;
-    const land = landing(drag, drag.dy);
-    if (!land) return null;
-    const others = land.all.filter((b) => b.key !== drag.key);
-    if (others.length === 0) return null;
-    return land.at < others.length
-      ? { group: drag.group, key: others[land.at].key, edge: "top" }
-      : { group: drag.group, key: others[others.length - 1].key, edge: "bottom" };
-  }, [drag, landing]);
-  const guard = useCallback(
-    <A extends unknown[]>(fn: (...args: A) => void) =>
-      (...args: A) => {
-        if (Date.now() - dragEndedAt.current > 400) fn(...args);
-      },
-    [],
-  );
-
-  // The one drag handler, on the list's frame: an ancestor of every row, so react-native-web always
-  // asks it, however fast the pointer leaves the pressed row. It moves the item the press began on.
-  /** Where the press began on the page. Offsets count from here: PanResponder's own `dy` starts at
-   *  the moment the drag is granted, which drops the move that started it (all of it, after a quick
-   *  flick), so the item would land short of the pointer. */
-  const pressY = useRef(0);
-  const lastY = useRef(0);
-  const latestDrag = useRef({ dragMove, dragEnd });
-  latestDrag.current = { dragMove, dragEnd };
-  const step = (target: DragTarget) => latestDrag.current.dragMove(target, lastY.current - pressY.current, lastY.current);
-  const stepRef = useRef(step);
-  stepRef.current = step;
-  const listResponder = useMemo(
-    () =>
-      PanResponder.create({
-        // Runs first on every press in the list (capture goes from the top down), before a row
-        // records itself, so a press outside any row leaves nothing to drag.
-        onStartShouldSetPanResponderCapture: (e) => {
-          pressedRef.current = null;
-          pressY.current = lastY.current = e.nativeEvent.pageY;
-          return false;
-        },
-        onMoveShouldSetPanResponderCapture: (_, gesture) => {
-          const target = pressedRef.current;
-          if (compactRef.current || target === null) return false;
-          const isProject = isProjectsGroup(target.group);
-          if (Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx)) {
-            return isProject ? canDragProjectsRef.current : canDragSessionsRef.current;
-          }
-          return false;
-        },
-        onPanResponderGrant: (e) => {
-          lastY.current = e.nativeEvent.pageY;
-          const target = pressedRef.current;
-          if (target) {
-            // Measure right before the first drag frame moves the item, so plain clicks never
-            // pay for batch `measureInWindow` reflows.
-            measureGroupRef.current(target.group);
-            stepRef.current(target);
-          }
-        },
-        onPanResponderMove: (e) => {
-          lastY.current = e.nativeEvent.pageY;
-          if (pressedRef.current) stepRef.current(pressedRef.current);
-        },
-        onPanResponderRelease: () => {
-          const target = pressedRef.current;
-          pressedRef.current = null;
-          // The release lands where the last move left the pointer.
-          if (target) latestDrag.current.dragEnd(target, lastY.current - pressY.current);
-        },
-        onPanResponderTerminate: () => {
-          const target = pressedRef.current;
-          pressedRef.current = null;
-          if (target) latestDrag.current.dragEnd(target, null);
-        },
-        onPanResponderTerminationRequest: () => false,
-      }).panHandlers,
-    [],
-  );
+  const {
+    scroll, scrollRef, frameRef, scrollToRow, listResponder,
+    moveProject, projectsGroupOf, projectIndexStore,
+    register, pressed, guard, dragMove, dragEnd, dragItemsStore,
+  } = useSidebarDrag({
+    compact: view.layout.compact, canDragProjects, canDragSessions,
+    blocks, hostOf, rootOf, baseOrder, hiddenRoots, order,
+  });
 
   const isProjectOpen = useCallback(
-    (projectKey: string) => collapse.isProjectOpen(rootOf(projectKey)),
-    [collapse, rootOf],
+    (projectKey: string) => focused || collapse.isProjectOpen(rootOf(projectKey)),
+    [focused, collapse, rootOf],
   );
   const toggleProject = useCallback(
     (projectKey: string) => collapse.toggleProject(rootOf(projectKey)),
@@ -1146,167 +645,23 @@ export function NestedSidebar(
   sharedBranchesBelow.current = shareUnchanged(sharedBranchesBelow.current, summaries, sameBranchList);
   const branchesBelowStore = useKeyedStore(sharedBranchesBelow.current);
 
-  const { t: te } = useTranslation(extText);
-  const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
-  const selectionRef = useRef(selection);
-  selectionRef.current = selection;
-  const anchorRef = useRef<string | null>(null);
-  const rowDescriptorsRef = useRef(new Map<string, SelectedRowDescriptor>());
-  const [descriptorTick, setDescriptorTick] = useState(0);
-
   const [batchLimits, setBatchLimits] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const previousCap = useRef({ max: settings.maxVisibleSessions, filtering, focusedKey });
   useEffect(() => {
-    setBatchLimits(new Map());
-  }, [settings.maxVisibleSessions, filtering]);
-
-  const { projectPartitionsMap, groupCapsMap } = useMemo(() => {
-    const partitions = new Map<string, ProjectPartition>();
-    const map = new Map<string, CappedSessionsResult>();
-    const threshold = filtering ? FILTER_BATCH_CAP : settings.maxVisibleSessions;
-    const isActiveNode = (nodeKey: string) =>
-      nodeKey === activePath.activeNodeKey || activePath.ancestorNodes.has(nodeKey);
-    const isUrgentNode = (node: TreeNode) => isNodeUrgentForCap(node, agentStatus, descendantSummary);
-    const isUnreadNode = (node: TreeNode) => isNodeUnreadForCap(node, agentStatus, descendantSummary);
-
-    const cap = (groupKey: string, nodes: readonly TreeNode[]) =>
-      capSessionNodes(nodes, {
-        threshold,
-        limit: batchLimits.get(groupKey) ?? threshold,
-        isLevelPinned,
-        isActive: isActiveNode,
-        isUrgent: isUrgentNode,
-        isUnread: isUnreadNode,
-      });
-
-    for (const block of displayBlocks) {
-      if (filtering) {
-        partitions.set(block.projectKey, { activeRoots: block.roots, inactive: [] });
-        map.set(`proj:${block.projectKey}`, cap(`proj:${block.projectKey}`, block.roots));
-        continue;
-      }
-      const older: TreeNode[] = [];
-      const activeRoots: TreeNode[] = [];
-      for (const node of block.roots) {
-        if (isOlderRoot(node.key) && !isActiveNode(node.key) && !isLevelPinned(node.key)) {
-          older.push(node);
-        } else {
-          activeRoots.push(node);
-        }
-      }
-      const chat = isChatProject(block.projectKey);
-      const idle = !chat ? (block.idle ?? []) : [];
-      const inactive = older.length > 0 && idle.length > 0 ? [...older, ...idle] : older.length > 0 ? older : idle;
-      partitions.set(block.projectKey, { activeRoots, inactive });
-      map.set(`proj:${block.projectKey}`, cap(`proj:${block.projectKey}`, activeRoots));
-      if (inactive.length > 0) {
-        map.set(`inactive:${block.projectKey}`, cap(`inactive:${block.projectKey}`, inactive));
-      }
+    if (previousCap.current.focusedKey === focusedKey &&
+        (previousCap.current.max !== settings.maxVisibleSessions || previousCap.current.filtering !== filtering)) {
+      setBatchLimits(new Map());
     }
-    const walkChildren = (nodes: readonly TreeNode[]) => {
-      for (const node of nodes) {
-        if (node.children.length > 0) {
-          const key = `node:${node.key}`;
-          map.set(key, cap(key, node.children));
-          if (!filtering && settings.showPinnedSection) {
-            const pinKey = `pin:${key}`;
-            map.set(pinKey, cap(pinKey, node.children));
-          }
-          walkChildren(node.children);
-        }
-      }
-    };
-    for (const block of filtering ? displayBlocks : fullBlocks) walkChildren(block.roots);
-    return { projectPartitionsMap: partitions, groupCapsMap: map };
-  }, [
-    displayBlocks,
-    fullBlocks,
-    filtering,
-    settings.maxVisibleSessions,
-    settings.showPinnedSection,
-    batchLimits,
-    activePath,
-    agentStatus,
-    descendantSummary,
-    isOlderRoot,
-    isLevelPinned,
-    isChatProject,
-  ]);
-  const sharedProjectPartitions = useRef<ReadonlyMap<string, ProjectPartition>>(new Map());
-  sharedProjectPartitions.current = shareUnchanged(
-    sharedProjectPartitions.current,
-    projectPartitionsMap,
-    sameProjectPartition,
-  );
-  const projectPartitionsStore = useKeyedStore(sharedProjectPartitions.current);
-  const sharedGroupCaps = useRef<ReadonlyMap<string, CappedSessionsResult>>(new Map());
-  sharedGroupCaps.current = shareUnchanged(sharedGroupCaps.current, groupCapsMap, sameCappedSessions);
-  const groupCapsStore = useKeyedStore(sharedGroupCaps.current);
+    previousCap.current = { max: settings.maxVisibleSessions, filtering, focusedKey };
+  }, [settings.maxVisibleSessions, filtering, focusedKey]);
 
-  const expandGroupBatchDeps = useRef({ threshold: settings.maxVisibleSessions, isLevelPinned });
-  expandGroupBatchDeps.current = { threshold: settings.maxVisibleSessions, isLevelPinned };
-  const expandGroupBatch = useCallback(
-    (groupKey: string, nodes: readonly TreeNode[], visibleKeys: ReadonlySet<string>) => {
-      markToggle();
-      setBatchLimits((prev) => {
-        const { threshold, isLevelPinned: pinned } = expandGroupBatchDeps.current;
-        if (threshold <= 0) return prev;
-        const current = prev.get(groupKey) ?? threshold;
-        const nextLimit = nextSessionBatchLimit(nodes, visibleKeys, current, threshold, pinned);
-        const next = new Map(prev);
-        next.set(groupKey, nextLimit);
-        return next;
-      });
-    },
-    [],
-  );
-  const expandGroupAll = useCallback((groupKey: string, count: number) => {
-    setBatchLimits((prev) => {
-      const current = prev.get(groupKey) ?? 0;
-      if (count <= current) return prev;
-      const next = new Map(prev);
-      next.set(groupKey, count);
-      return next;
-    });
-  }, []);
-  const collapseGroupBatch = useCallback((groupKey: string) => {
-    markToggle();
-    setBatchLimits((prev) => {
-      if (!prev.has(groupKey)) return prev;
-      const next = new Map(prev);
-      next.delete(groupKey);
-      return next;
-    });
-  }, []);
-
-  const visibleRowKeys = useMemo(
-    () =>
-      reordering
-        ? []
-        : flattenVisibleRowKeys(
-            displayBlocks,
-            filtering ? () => true : isProjectOpen,
-            filtering ? () => true : collapse.isNodeOpen,
-            activePath,
-            settings.keepActiveVisibleWhenCollapsed,
-            (groupKey, nodes) => groupCapsMap.get(groupKey)?.visible ?? nodes,
-          ),
-    [reordering, displayBlocks, filtering, isProjectOpen, collapse.isNodeOpen, activePath, settings.keepActiveVisibleWhenCollapsed, groupCapsMap],
-  );
-  const visibleRowKeysRef = useRef(visibleRowKeys);
-  visibleRowKeysRef.current = visibleRowKeys;
-
-  const allTreeKeys = useMemo(() => {
-    const keys = new Set<string>();
-    const collect = (nodes: readonly TreeNode[]) => {
-      for (const node of nodes) {
-        keys.add(node.key);
-        collect(node.children);
-      }
-    };
-    for (const block of fullBlocks) collect(block.roots);
-    return keys;
-  }, [fullBlocks]);
-
+  const { projectPartitionsStore, groupCapsStore, closedStore, visibleRowKeys,
+    expandGroupBatch, expandGroupAll, collapseGroupBatch } = useSessionVisibility({
+    displayBlocks, fullBlocks, filtering, focused, settings, batchLimits, setBatchLimits,
+    activePath, agentStatus, descendantSummary, isOlderRoot, isLevelPinned, isChatProject,
+    isTopPinned, pinnedWorkspaces, backgroundWorkMap, reordering, isProjectOpen, collapse,
+  });
+  const { request: closedRequest, archiveClosedRows, cancel: cancelClosedArchive } = useClosedArchive(closedStore);
   const allLiveSessionKeys = useMemo(() => {
     const keys = new Set<string>();
     const collect = (nodes: readonly TreeNode[]) => {
@@ -1328,325 +683,43 @@ export function NestedSidebar(
   const pruneNodes = order.pruneNodes;
   useEffect(() => {
     if (onlineHostsSet.size === 0) return;
-    if (projects.length === 0 && workspaceOrder.length === 0 && agentOrder.length === 0) return;
+    if (projects.length === 0 && workspaceRefs.size === 0 && agentRefs.size === 0) return;
     const stale = staleNodeOrderGroups(order.nodes, onlineHostsSet, allLiveSessionKeys);
     if (stale.length > 0) pruneNodes(stale);
-  }, [order.nodes, onlineHostsSet, allLiveSessionKeys, projects.length, workspaceOrder.length, agentOrder.length, pruneNodes]);
-
-  useEffect(() => {
-    if (anchorRef.current !== null && !allTreeKeys.has(anchorRef.current)) {
-      anchorRef.current = null;
-    }
-    setSelection((prev) => pruneSelection(prev, allTreeKeys));
-  }, [allTreeKeys]);
-
-  const setRowDescriptor = useCallback((key: string, descriptor: SelectedRowDescriptor | null) => {
-    const map = rowDescriptorsRef.current;
-    const prev = map.get(key) ?? null;
-    if (descriptor) {
-      map.set(key, descriptor);
-    } else {
-      map.delete(key);
-    }
-    const changed =
-      (prev === null) !== (descriptor === null) ||
-      (prev !== null &&
-        descriptor !== null &&
-        (prev.label !== descriptor.label ||
-          prev.pinned !== descriptor.pinned ||
-          prev.canArchive !== descriptor.canArchive ||
-          prev.worktree !== descriptor.worktree ||
-          prev.hasChanges !== descriptor.hasChanges ||
-          prev.activeTurn !== descriptor.activeTurn ||
-          prev.copyRefId !== descriptor.copyRefId ||
-          prev.workspaceRef?.key !== descriptor.workspaceRef?.key ||
-          prev.agentRef?.key !== descriptor.agentRef?.key));
-    if (changed && selectionRef.current.selected.has(key)) {
-      setDescriptorTick((n) => n + 1);
-    }
-  }, []);
-
-  const clearSelection = useCallback(() => {
-    anchorRef.current = null;
-    setSelection(EMPTY_SELECTION);
-  }, []);
-
-  const removeSelectedKeys = useCallback((keys: readonly string[]) => {
-    if (keys.length === 0) return;
-    const drop = new Set(keys);
-    if (anchorRef.current && drop.has(anchorRef.current)) anchorRef.current = null;
-    setSelection((prev) => {
-      const nextSelected = new Set<string>();
-      for (const k of prev.selected) {
-        if (!drop.has(k)) nextSelected.add(k);
-      }
-      return {
-        selected: nextSelected,
-        anchor: prev.anchor && !drop.has(prev.anchor) ? prev.anchor : null,
-        mode: nextSelected.size > 0 ? prev.mode : false,
-      };
-    });
-  }, []);
-
-  const selectAllVisible = useCallback(() => {
-    const keys = visibleRowKeysRef.current;
-    anchorRef.current = keys[0] ?? null;
-    setSelection({
-      selected: new Set(keys),
-      anchor: keys[0] ?? null,
-      mode: selectionRef.current.mode,
-    });
-  }, []);
-
-  const handleRowSelect = useCallback((key: string, modifiers: SelectionModifiers): boolean => {
-    const prev: SelectionState = { ...selectionRef.current, anchor: anchorRef.current };
-    const { next, shouldOpen } = applyRowSelectionClick(
-      prev,
-      key,
-      visibleRowKeysRef.current,
-      modifiers,
-    );
-    anchorRef.current = next.anchor;
-    if (shouldCommitSelectionState(prev, next)) {
-      selectionRef.current = next;
-      setSelection(next);
-    }
-    return shouldOpen;
-  }, []);
-
-  const toggleSelectRow = useCallback((key: string, enterMode = false) => {
-    setSelection((prev) => {
-      const next = toggleRowSelection({ ...prev, anchor: anchorRef.current }, key, enterMode);
-      anchorRef.current = next.anchor;
-      selectionRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const selectedMap = useMemo(
-    () => new Map([...selection.selected].map((k) => [k, true] as const)),
-    [selection.selected],
-  );
-  const sharedSelected = useRef<ReadonlyMap<string, boolean>>(new Map());
-  sharedSelected.current = shareUnchanged(sharedSelected.current, selectedMap, (a, b) => a === b);
-  const selectedStore = useKeyedStore(sharedSelected.current);
-  const selectionActive = selection.selected.size > 0 || selection.mode;
-
-  const selectedItems = useMemo(() => {
-    void descriptorTick;
-    if (selection.selected.size === 0) return [];
-    const ordered: SelectedRowDescriptor[] = [];
-    const seen = new Set<string>();
-    for (const key of visibleRowKeys) {
-      if (!selection.selected.has(key)) continue;
-      const desc = rowDescriptorsRef.current.get(key);
-      if (desc) {
-        ordered.push(desc);
-        seen.add(key);
-      }
-    }
-    for (const key of selection.selected) {
-      if (seen.has(key)) continue;
-      const desc = rowDescriptorsRef.current.get(key);
-      if (desc) ordered.push(desc);
-    }
-    return ordered;
-  }, [selection.selected, visibleRowKeys, descriptorTick]);
-
-  const batch = useBatchController({
-    selectedItems,
-    retitleAvailable,
-    setTopPinned: collapse.setTopPinned,
-    clearSelection,
-    removeKeys: removeSelectedKeys,
-  });
+  }, [order.nodes, onlineHostsSet, allLiveSessionKeys, projects.length, workspaceRefs.size, agentRefs.size, pruneNodes]);
 
   const { unreadUnder, unreadInProject, markRead } = useMarkReadFromSet(fullBlocks, agentRefs, unreadAgents);
 
-  // Archiving a whole group: select its rows, wait until each has drawn and registered what
-  // archiving it takes, then open the batch dialog. Cancelling it drops the selection again.
-  const [groupArchive, setGroupArchive] = useState<readonly string[] | null>(null);
-  const groupArchiveOpen = useRef(false);
-  const archiveRows = useCallback((keys: readonly string[]) => {
-    if (keys.length === 0) return;
-    const next: SelectionState = { selected: new Set(keys), anchor: keys[0] ?? null, mode: true };
-    anchorRef.current = next.anchor;
-    selectionRef.current = next;
-    setSelection(next);
-    setGroupArchive(keys);
-  }, []);
-  const { openArchive, closeArchive } = batch;
-  const openArchiveRef = useRef(openArchive);
-  openArchiveRef.current = openArchive;
-  useEffect(() => {
-    if (!groupArchive) return;
-    const started = Date.now();
-    let timer: ReturnType<typeof setTimeout>;
-    const check = () => {
-      // A row that never draws (its data gone meanwhile) must not hold the dialog back for long.
-      const ready = groupArchive.every((key) => rowDescriptorsRef.current.has(key));
-      if (!ready && Date.now() - started < 1000) {
-        timer = setTimeout(check, 50);
-        return;
-      }
-      setGroupArchive(null);
-      groupArchiveOpen.current = true;
-      openArchiveRef.current();
-    };
-    timer = setTimeout(check, 0);
-    return () => clearTimeout(timer);
-  }, [groupArchive]);
-  const closeBatchArchive = useCallback(() => {
-    closeArchive();
-    if (groupArchiveOpen.current) {
-      groupArchiveOpen.current = false;
-      clearSelection();
-    }
-  }, [closeArchive, clearSelection]);
-
-  const batchRef = useRef(batch);
-  batchRef.current = batch;
-  const openBatchContextMenu = useCallback(
-    (x: number, y: number) => {
-      const count = selectionRef.current.selected.size;
-      if (count === 0) return;
-      openContextMenu(te("batchMenuTitle", { n: count }), x, y, batchRef.current.buildBatchMenuItems());
-    },
-    [openContextMenu, te],
-  );
-
-  // Escape clears multiselect on web/Electron when no modal or context menu is open.
-  useEffect(() => {
-    if (!selectionActive || batch.archiveOpen || batch.broadcastOpen || contextMenu) return;
-    const target = globalThis as unknown as {
-      addEventListener?: (type: string, fn: (e: { key?: string }) => void) => void;
-      removeEventListener?: (type: string, fn: (e: { key?: string }) => void) => void;
-    };
-    const onKey = (e: { key?: string }) => {
-      if (e.key === "Escape") clearSelection();
-    };
-    target.addEventListener?.("keydown", onKey);
-    return () => target.removeEventListener?.("keydown", onKey);
-  }, [selectionActive, batch.archiveOpen, batch.broadcastOpen, contextMenu, clearSelection]);
+  const {
+    selection, selectionActive, selectedStore, selectedItems, setRowDescriptor, clearSelection, removeSelectedKeys,
+    selectAllVisible, handleRowSelect, toggleSelectRow, batch, archiveRows, closeBatchArchive, openBatchContextMenu,
+  } = useSidebarSelection({
+    visibleRowKeys, fullBlocks, retitleAvailable, setTopPinned: collapse.setTopPinned, openContextMenu, contextMenu,
+  });
 
   const startReorder = useCallback(() => {
     clearSelection();
     clearFilter();
     setReordering(true);
   }, [clearSelection, clearFilter]);
+  const { enter: focusSession, back: leaveFocus } = useFocusNavigation(focus, fullBlocks, {
+    scroll, scrollRef, filter, limits: batchLimits,
+    restore(nextFilter, limits) {
+      clearSelection();
+      setFilter(nextFilter);
+      setBatchLimits(limits);
+      setFilterPopoverOpen(false);
+      setSearchFocused(false);
+    },
+  });
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
-  const viewRef = useRef(view);
-  viewRef.current = view;
-  const getView = useCallback(() => viewRef.current, []);
-  const openProject = useCallback((ref: ProjectRef) => viewRef.current.navigation.openProject(ref), []);
-  const hasOpenProviderSubagent =
-    typeof (view.navigation as typeof view.navigation & { openProviderSubagent?: unknown }).openProviderSubagent === "function";
-
-  const activeAgentKey = view.active.agent?.key ?? null;
-  const activeWorkspaceKey = view.active.workspace?.key ?? null;
-  const activeRowMap = useMemo(() => {
-    const map = new Map<string, boolean>();
-    if (activeAgentKey) {
-      map.set(activeAgentKey, true);
-    } else if (activeWorkspaceKey && !hasFocusedSubagentTab) {
-      map.set(activeWorkspaceKey, true);
-    }
-    return map;
-  }, [activeAgentKey, activeWorkspaceKey, hasFocusedSubagentTab]);
-  const sharedActiveRow = useRef<ReadonlyMap<string, boolean>>(new Map());
-  sharedActiveRow.current = shareUnchanged(sharedActiveRow.current, activeRowMap, (a, b) => a === b);
-  const activeRowStoreRef = useRef<ReturnType<typeof createKeyedStore<boolean>> | null>(null);
-  if (activeRowStoreRef.current === null) {
-    activeRowStoreRef.current = createKeyedStore<boolean>(sharedActiveRow.current, (a, b) => a === b);
-  }
-  const activeRowStore = activeRowStoreRef.current;
-  const workspaceAgentCountRef = useRef(workspaceAgentCount);
-  workspaceAgentCountRef.current = workspaceAgentCount;
-  const rowNavRef = useRef<ReturnType<typeof createRowNavigationController> | null>(null);
-  if (rowNavRef.current === null) {
-    rowNavRef.current = createRowNavigationController({
-      getView,
-      activeRowStore,
-      getWorkspaceAgentCount: (workspaceKey) => workspaceAgentCountRef.current.get(workspaceKey) ?? 0,
-      getHostActiveMap: () => sharedActiveRow.current,
-    });
-  }
-  const rowNav = rowNavRef.current;
-  const reconciledActiveRow = sharedActiveRow.current;
-  useEffect(() => {
-    rowNav.reconcileHostActive(reconciledActiveRow);
-  }, [rowNav, reconciledActiveRow]);
-  useEffect(() => () => rowNav.dispose(), [rowNav]);
-  const openWorkspaceRow = useCallback(
-    (workspace: WorkspaceRef, rootAgent?: AgentRef | null, options?: { readonly allowLightweight?: boolean }) =>
-      rowNav.openWorkspaceRow(workspace, rootAgent, options),
-    [rowNav],
-  );
-  const openAgentRow = useCallback((agent: AgentRef) => rowNav.openAgentRow(agent), [rowNav]);
-
-  const activeWorkspaceProjectMap = useMemo(() => {
-    const map = new Map<string, boolean>();
-    if (activeWorkspaceKey) {
-      const proj = workspaceProject.get(activeWorkspaceKey);
-      if (proj) map.set(proj, true);
-    }
-    return map;
-  }, [activeWorkspaceKey, workspaceProject]);
-  const sharedActiveWorkspaceProject = useRef<ReadonlyMap<string, boolean>>(new Map());
-  sharedActiveWorkspaceProject.current = shareUnchanged(sharedActiveWorkspaceProject.current, activeWorkspaceProjectMap, (a, b) => a === b);
-  const activeWorkspaceProjectStore = useKeyedStore(sharedActiveWorkspaceProject.current);
-
-  const { activeProjectRootMap, activeNodeChildMap } = useMemo(() => {
-    const projRoot = new Map<string, string>();
-    const nodeChild = new Map<string, string>();
-    if (activePath.ancestorProjects.size === 0) return { activeProjectRootMap: projRoot, activeNodeChildMap: nodeChild };
-    const onPath = (key: string) => key === activePath.activeNodeKey || activePath.ancestorNodes.has(key);
-    for (const block of fullBlocks) {
-      if (!activePath.ancestorProjects.has(block.projectKey)) continue;
-      const root = block.roots.find((r) => onPath(r.key));
-      if (!root) continue;
-      projRoot.set(block.projectKey, root.key);
-      let cur: TreeNode | undefined = root;
-      while (cur && activePath.ancestorNodes.has(cur.key)) {
-        const next: TreeNode | undefined = cur.children.find((c) => onPath(c.key));
-        if (!next) break;
-        nodeChild.set(cur.key, next.key);
-        cur = next;
-      }
-    }
-    return { activeProjectRootMap: projRoot, activeNodeChildMap: nodeChild };
-  }, [fullBlocks, activePath]);
-  const sharedActiveProjectRoot = useRef<ReadonlyMap<string, string>>(new Map());
-  sharedActiveProjectRoot.current = shareUnchanged(sharedActiveProjectRoot.current, activeProjectRootMap, (a, b) => a === b);
-  const activeProjectRootStore = useKeyedStore(sharedActiveProjectRoot.current);
-  const sharedActiveNodeChild = useRef<ReadonlyMap<string, string>>(new Map());
-  sharedActiveNodeChild.current = shareUnchanged(sharedActiveNodeChild.current, activeNodeChildMap, (a, b) => a === b);
-  const activeNodeChildStore = useKeyedStore(sharedActiveNodeChild.current);
-
-  const focusedSubagentEntryMap = useMemo(() => {
-    const map = new Map<string, string>();
-    if (focusedSubagentParentKey && focusedSubagentEntryKey) {
-      map.set(focusedSubagentParentKey, focusedSubagentEntryKey);
-    }
-    return map;
-  }, [focusedSubagentParentKey, focusedSubagentEntryKey]);
-  const sharedFocusedSubagentEntry = useRef<ReadonlyMap<string, string>>(new Map());
-  sharedFocusedSubagentEntry.current = shareUnchanged(sharedFocusedSubagentEntry.current, focusedSubagentEntryMap, (a, b) => a === b);
-  const focusedSubagentEntryStore = useKeyedStore(sharedFocusedSubagentEntry.current);
-
-  const dragItemsMap = useMemo(() => {
-    const map = new Map<string, DragItemState>();
-    if (drag) map.set(dragItemKey(drag), { dy: drag.dy, mark: null });
-    if (dropMark) {
-      const key = dragItemKey(dropMark);
-      const prev = map.get(key);
-      map.set(key, { dy: prev?.dy ?? null, mark: dropMark.edge });
-    }
-    return map;
-  }, [drag, dropMark]);
-  const sharedDragItems = useRef<ReadonlyMap<string, DragItemState>>(new Map());
-  sharedDragItems.current = shareUnchanged(sharedDragItems.current, dragItemsMap, sameDragItemState);
-  const dragItemsStore = useKeyedStore(sharedDragItems.current);
+  const {
+    getView, openProject, hasOpenProviderSubagent, openWorkspaceRow, openAgentRow, activeRowStore,
+    activeWorkspaceProjectStore, activeProjectRootStore, activeNodeChildStore, focusedSubagentEntryStore,
+  } = useSidebarNavigation({
+    view, hasFocusedSubagentTab, workspaceAgentCount, workspaceProject, activePath, fullBlocks,
+    focusedSubagentParentKey, focusedSubagentEntryKey,
+  });
 
   const p = useStablePalette(view.theme.colors);
   const terminalInTree = useCallback((workspaceKey: string) => workspaceRefs.has(workspaceKey), [workspaceRefs]);
@@ -1770,24 +843,6 @@ export function NestedSidebar(
     if (flashTimer.current) clearTimeout(flashTimer.current);
     flashTimer.current = setTimeout(() => setFlashKey(null), FLASH_MS);
   }, []);
-  const scrollToRow = useCallback((key: string) => {
-    let head: View | null = null;
-    for (const byKey of registry.current.values()) {
-      head = byKey.get(key)?.head ?? null;
-      if (head) break;
-    }
-    const frame = frameRef.current;
-    if (!head || !frame) return;
-    head.measureInWindow((_x, y, _w, h) => {
-      frame.measureInWindow((_fx, top, _fw, height) => {
-        if (height <= 0 || (y >= top && y + h <= top + height)) return;
-        const next = Math.max(0, scroll.current.y + (y - top) - height / 3);
-        scroll.current.y = next;
-        scrollRef.current?.scrollTo({ y: next, animated: true });
-      });
-    });
-  }, []);
-
   const ctx: Ctx = useMemo(
     () => ({
       getView,
@@ -1838,6 +893,10 @@ export function NestedSidebar(
       isChatProject: stableIsChatProject,
       projectPartitions: projectPartitionsStore,
       groupCaps: groupCapsStore,
+      closedPartitions: closedStore,
+      archiveClosedRows,
+      focusSession,
+      focusedKey,
       expandGroupBatch,
       expandGroupAll,
       collapseGroupBatch,
@@ -1920,6 +979,10 @@ export function NestedSidebar(
       stableIsChatProject,
       projectPartitionsStore,
       groupCapsStore,
+      closedStore,
+      archiveClosedRows,
+      focusSession,
+      focusedKey,
       expandGroupBatch,
       expandGroupAll,
       collapseGroupBatch,
@@ -2014,7 +1077,7 @@ export function NestedSidebar(
   const handleOpenSettings = useCallback(() => {
     const open = openSettingsRef.current;
     if (!open) return;
-    if (viewRef.current.layout.compact) viewRef.current.dismiss();
+    if (getView().layout.compact) getView().dismiss();
     open("tree-sidebar-settings");
   }, []);
   const handleFocusSearch = useCallback(() => {
@@ -2043,6 +1106,16 @@ export function NestedSidebar(
       onChange={setWorktrees}
     />
     <RetitleBridge ownHost={ownHost} store={retitleStore} />
+    {focus.current ? (
+      <FocusBar stack={focus.stack} back={leaveFocus} p={p}
+        parent={focusAgentKey ? agentRefs.get(focusAgentKey) : undefined}
+        onCreated={(ref) => {
+          if (filtering) clearFilter();
+          if (focusedKey) collapse.setNodeOpen(focusedKey, true);
+          openAgentRow(ref);
+        }}
+      />
+    ) : null}
     <View ref={frameRef} style={{ flex: 1 }} {...(compact ? undefined : listResponder)}>
     <ScrollView
       ref={scrollRef}
@@ -2087,6 +1160,8 @@ export function NestedSidebar(
     >
       {showHeader ? (
         <SidebarHeader
+          key={focusedKey ?? "all"}
+          focused={focused}
           filter={filter}
           onChangeFilter={handleChangeFilter}
           onCommitQuery={handleCommitQuery}
@@ -2123,7 +1198,7 @@ export function NestedSidebar(
           onDone={() => setReordering(false)}
         />
       ) : null}
-      {!reordering && !filtering ? (
+      {!reordering && !filtering && !focused ? (
         <PinnedSection
           getView={getView}
           openWorkspaceRow={openWorkspaceRow}
@@ -2145,7 +1220,10 @@ export function NestedSidebar(
       {filtering && displayBlocks.length === 0 ? (
         <SidebarFilterEmptyState onClear={clearFilter} p={p} />
       ) : (
-        displayBlocks.map((project, i) => {
+        focused ? displayBlocks.flatMap((project) => project.roots.map((node) => (
+          <Node key={node.key} node={node} group="focus" depth={0} place={null}
+            trailContinues={EMPTY_LAST_TRAIL.continues} trailLast ctx={ctx} />
+        ))) : displayBlocks.map((project, i) => {
           const host = hostOf(project.projectKey);
           const first = host !== null && (i === 0 || hostOf(displayBlocks[i - 1].projectKey) !== host);
           return (
@@ -2156,10 +1234,10 @@ export function NestedSidebar(
           );
         })
       )}
-      {reordering || filtering || !settings.showGeneral || hasChatProject ? null : (
+      {focused || reordering || filtering || !settings.showGeneral || hasChatProject ? null : (
         <GeneralPlaceholder chatDir={chatDir} openProject={openProject} p={p} g={g} />
       )}
-      {reordering || filtering || order.hidden.length === 0 ? null : <HiddenProjects hidden={order.hidden} p={p} />}
+      {focused || reordering || filtering || order.hidden.length === 0 ? null : <HiddenProjects hidden={order.hidden} p={p} />}
     </ScrollView>
     </View>
     {selectionActive && !reordering ? (
@@ -2171,6 +1249,9 @@ export function NestedSidebar(
         onClear={clearSelection}
         p={p}
       />
+    ) : null}
+    {closedRequest ? (
+      <ClosedArchive request={closedRequest} onClose={cancelClosedArchive} agentRefs={agentRefs} p={p} />
     ) : null}
     {batch.archiveOpen ? (
       <BatchArchiveModal

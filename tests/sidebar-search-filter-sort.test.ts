@@ -6,6 +6,7 @@ import {
 } from "../shared/sidebar-settings.ts";
 import {
   EMPTY_SIDEBAR_FILTER,
+  FILTER_STATUS_BUCKETS,
   activeSidebarFilterCount,
   filterProjectBlocks,
   isSidebarFilterActive,
@@ -168,7 +169,7 @@ describe("filterProjectBlocks and sidebar filter helpers", () => {
     assert.equal(res.blocks[0].idle, undefined);
   });
 
-  test("status filter honors activeTurn and pendingPermission alongside bucket", () => {
+  test("status filter includes pending permissions and failures", () => {
     const res = filterProjectBlocks(
       blocks,
       { ...EMPTY_SIDEBAR_FILTER, statuses: ["needs_input", "failed"] },
@@ -178,6 +179,19 @@ describe("filterProjectBlocks and sidebar filter helpers", () => {
     assert.equal(res.matchedNodeKeys.has("w2"), true);
     assert.equal(res.matchedNodeKeys.has("w3"), true);
     assert.deepEqual(res.blocks.map((b) => b.projectKey), ["p1", "p2"]);
+  });
+
+  test("an active turn blocked on permission matches only the input filter", () => {
+    const pending = new Map(agentStatus);
+    pending.set("a1-sub", { bucket: "needs_input", activeTurn: true, pendingPermission: true });
+    const filter = (statuses: SidebarFilter["statuses"]) => filterProjectBlocks(
+      blocks,
+      { ...EMPTY_SIDEBAR_FILTER, statuses },
+      { projectMeta, rowMeta, agentStatus: pending },
+    );
+    assert.equal(filter(["running"]).matchedCount, 0);
+    assert.equal(filter(["needs_input"]).matchedNodeKeys.has("a1-sub"), true);
+    assert.equal(filter(["running", "needs_input"]).matchedCount, 2);
   });
 
   test("host and provider filters combine cleanly, and empty projects only match text-only queries", () => {
@@ -366,7 +380,7 @@ describe("SidebarHeader UI and compact invariants", () => {
             TextInput: "TextInput",
           },
           "../../shared/sidebar-logic": {
-            FILTER_STATUS_BUCKETS: ["running", "needs_input", "attention", "failed"],
+            FILTER_STATUS_BUCKETS,
             activeSidebarFilterCount,
             isSidebarFilterActive,
           },
@@ -374,7 +388,12 @@ describe("SidebarHeader UI and compact invariants", () => {
             isDark: (bg: string) => bg.toLowerCase() !== "#ffffff",
             withAlpha: (c: string, a: number) => `${c}@${a}`,
           },
-          "../marks": { ProviderMark: "ProviderMark" },
+          "../marks": {
+            ProviderMark: "ProviderMark",
+            StatusGlyph: loadClient("client/marks.tsx", [], {
+              modules: { "@getpaseo/plugin/client/ui": { Icon: "Icon" } },
+            }).StatusGlyph,
+          },
           "./ext-strings": { extText: {} },
         },
       },
@@ -464,6 +483,15 @@ describe("SidebarHeader UI and compact invariants", () => {
     assert.deepEqual(active.events, [["clear"]]);
   });
 
+  test("waiting chips use the same muted hourglass in the filter picker and active strip", () => {
+    const view = mountHeader({ filter: { ...EMPTY_SIDEBAR_FILTER, statuses: ["waiting"] } });
+    const hourglasses = () => findAll(view.rendered.tree(), (n) => n.type === "Icon" && n.props.name === "Hourglass");
+    assert.equal(hourglasses().length, 1);
+    findAll(view.rendered.tree(), (n) => n.props?.testID === "sidebar-filter-button")[0]!.props.onPress();
+    assert.equal(hourglasses().length, 2);
+    assert.ok(hourglasses().every((mark) => mark.props.color === palette.muted));
+  });
+
   test("opens dedicated filter and sort popovers independently and syncs projectSortMode", () => {
     const view = mountHeader();
     const filterBtn = findAll(view.rendered.tree(), (n) => n.props?.testID === "sidebar-filter-button")[0];
@@ -480,6 +508,18 @@ describe("SidebarHeader UI and compact invariants", () => {
     assert.equal(radios.length, 6, "3 project sort options + 3 session sort options");
     radios[2].props.onPress(); // projectSortMode = last_activity
     assert.deepEqual(view.events[2], ["projectSort", "last_activity"]);
+  });
+
+  test("subtree focus keeps session sorting and hides controls that change other projects", () => {
+    const view = mountHeader({ focused: true, hasProjects: true, onToggleAllProjects() {} });
+    findAll(view.rendered.tree(), (n) => n.props?.testID === "sidebar-sort-button")[0]!.props.onPress();
+    const menu = view.rendered.tree();
+    assert.doesNotMatch(textOf(menu), /sortProjectsGroup|sortReorderProjects|sortCollapseAllProjects/);
+    assert.match(textOf(menu), /sortSessionsGroup/);
+    const radios = findAll(menu, (n) => n.props?.accessibilityRole === "radio");
+    assert.equal(radios.length, 3);
+    radios[1]!.props.onPress();
+    assert.deepEqual(view.events[1], ["sortMode", "last_activity"]);
   });
 
   test("disables desktop hover handlers in compact mode", () => {

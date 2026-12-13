@@ -4,6 +4,8 @@ Tree Sidebar is for people who run many coding agents at once in Paseo, such as 
 
 Turn it on under Settings, Sidebar, Sidebar view, Tree Sidebar. Lineage comes first: sub-agents show under the agent that started them, at any depth, even when they run in another worktree or another project. Rows show the provider and whether an agent is running, waiting for permission or failed.
 
+- Right-click a session or long-press on mobile and choose **Focus this session**. Focus again inside the branch to go deeper. Search stays within the branch. The back arrow restores the previous view, including filters, expanded batches, folds and scroll position. **All sessions** exits focus. Use **+** to enter a task and explicitly create a child with the parent's workspace and model.
+- **Closed** groups child branches whose processes have all stopped. A restart can also close a process. Check the work before archiving. Selected, pinned, failed and active branches stay outside the group. Search includes closed rows. Open the group menu to review all closed branches or those last active more than 1, 7 or 30 days ago. The cutoff applies to the newest activity anywhere in each branch. Archiving requires confirmation.
 - A workspace row stands for the first agent in it; any other top-level agent in the same workspace gets its own row. Rows count the workspace's open terminals and scripts (press one to open it) and show its diff.
 - When a project's sessions sit under another project's agent, the project shows a pointer row instead ("2 in acme-web · Ship the checkout redesign"). Press it to jump to that agent's row, which lights up for a moment; its chevron lists the sessions here.
 - Each project and expanded parent session shows up to 5 sessions by default (configurable in settings, or set to Off). Extra rows fold into one "N more" row that expands in batches and offers "Show less" to collapse back to the threshold; temporary batch expansion resets on reload. Active, running, waiting, failed and level-pinned rows stay visible (level-pinned rows do not count toward the quota), and a single overflow row is shown directly instead of folding into "1 more".
@@ -26,7 +28,7 @@ Turn it on under Settings, Sidebar, Sidebar view, Tree Sidebar. Lineage comes fi
 
 ## Setup
 
-Requires Paseo 0.16.1 or later. Only the tree needs to be turned on (see above).
+Requires Paseo 0.21.0 or later. Only the tree needs to be turned on (see above).
 
 - Worktree badges need `git` on the daemon host and are left out without it.
 - To switch from Atrium, install Tree Sidebar, choose it as the sidebar view, then disable Atrium.
