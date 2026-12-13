@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { defineRpc } from "@getpaseo/plugin";
+import { editGroups, isWorkspacePin, normalizePinGroups, pinGroupActionSchema, pinGroupSchema } from "./pin-groups";
 
 export const MAX_SAVED_NODE_OVERRIDES = 500;
 
@@ -14,6 +15,8 @@ export const SidebarCollapseStateSchema = z.object({
   levelPins: z.array(z.string()).default([]),
   /** Agent ref keys pinned to the pinned section, oldest pin first. */
   topPins: z.array(z.string()).default([]),
+  /** Optional so a write from an older client can be distinguished from deleting the last group. */
+  pinGroups: z.array(pinGroupSchema).optional().catch(undefined),
   /** Set once the server moved pins saved in agent metadata (before 0.8.2) into `topPins`. */
   agentPinsMigrated: z.boolean().default(false),
 });
@@ -41,6 +44,49 @@ export const setSidebarState = defineRpc({
   output: SidebarCollapseStateSchema,
 });
 
+// Apply each gesture to the daemon's current state. A stale phone can fold a row without
+// replacing groups or pins edited on a different client.
+const sidebarActionSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("toggle-project"), key: z.string() }),
+  z.object({ type: z.literal("set-projects"), keys: z.array(z.string()), collapsed: z.boolean() }),
+  z.object({ type: z.literal("toggle-node"), key: z.string(), hasChildren: z.boolean(), defaultClosed: z.boolean() }),
+  z.object({ type: z.literal("set-node"), key: z.string(), open: z.boolean(), defaultClosed: z.boolean() }),
+  z.object({ type: z.literal("toggle-group"), key: z.string() }),
+  z.object({ type: z.literal("toggle-level-pin"), key: z.string() }),
+  z.object({ type: z.literal("set-top-pins"), keys: z.array(z.string()), pinned: z.boolean() }),
+  z.object({ type: z.literal("pin-group"), action: pinGroupActionSchema }),
+]);
+
+export type SidebarAction = z.infer<typeof sidebarActionSchema>;
+
+export const changeSidebarState = defineRpc({
+  name: "sidebar.state.change",
+  input: sidebarActionSchema,
+  output: SidebarCollapseStateSchema,
+});
+
+export function applySidebarAction(state: SidebarCollapseState, change: SidebarAction): SidebarCollapseState {
+  switch (change.type) {
+    case "toggle-project": return toggleProjectCollapsed(state, change.key);
+    case "set-projects": return setProjectsCollapsed(state, change.keys, change.collapsed);
+    case "toggle-node": return toggleNodeOpenState(state, change.key, change.hasChildren, change.defaultClosed);
+    case "set-node": return setNodeOpenState(state, change.key, change.open, change.defaultClosed);
+    case "toggle-group": return toggleGroupOpen(state, change.key);
+    case "toggle-level-pin": return toggleLevelPin(state, change.key);
+    case "set-top-pins": return setTopPins(state, change.keys, change.pinned);
+    case "pin-group": {
+      const { action } = change;
+      const groups = state.pinGroups ?? [];
+      const pinGroups = editGroups(groups, action);
+      if (pinGroups === groups) return state;
+      const key = action.type === "create" || (action.type === "move-pin" && action.groupId !== null) ? action.key : null;
+      // Grouping an unpinned session atomically pins it. Reordering never changes the original pin order.
+      const topPins = key && !isWorkspacePin(key) && !state.topPins.includes(key) ? [...state.topPins, key] : state.topPins;
+      return normalizeCollapseState({ ...state, pinGroups, topPins });
+    }
+  }
+}
+
 function dedupeCap(items: readonly string[], cap: number): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -58,12 +104,14 @@ export function normalizeCollapseState(state: SidebarCollapseState): SidebarColl
   const expanded = new Set(state.expandedNodes);
   // A key cannot be both expanded and collapsed; collapsed list is filtered against expanded.
   const collapsedNodes = state.collapsedNodes.filter((k) => !expanded.has(k));
+  const topPins = dedupeCap(state.topPins ?? [], MAX_SAVED_NODE_OVERRIDES);
   return {
     collapsedProjects: dedupeCap(state.collapsedProjects, MAX_SAVED_NODE_OVERRIDES),
     expandedNodes: dedupeCap(state.expandedNodes, MAX_SAVED_NODE_OVERRIDES),
     collapsedNodes: dedupeCap(collapsedNodes, MAX_SAVED_NODE_OVERRIDES),
     levelPins: dedupeCap(state.levelPins ?? [], MAX_SAVED_NODE_OVERRIDES),
-    topPins: dedupeCap(state.topPins ?? [], MAX_SAVED_NODE_OVERRIDES),
+    topPins,
+    ...(state.pinGroups ? { pinGroups: normalizePinGroups(state.pinGroups, topPins) } : {}),
     agentPinsMigrated: state.agentPinsMigrated ?? false,
   };
 }

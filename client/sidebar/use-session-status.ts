@@ -4,13 +4,14 @@ import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { agentStatusKey, parseAgentStatusKey, computeDescendantSummaries, sameDescendantSummary, type AgentStatusEntry, type NodeDescendantSummary } from "../../shared/session-status";
 import { PROJECT_INDICATOR_SEP, computeProjectPendingPermissions, computeProjectUrgency, mergeProjectUrgency, shareUnchanged } from "../../shared/sidebar-perf";
 import type { ProjectTree } from "../../shared/tree";
-import { useAgentActivity } from "../agent-activity";
-import { useKeyedStore, useDerivedKeyedStore } from "../keyed-store";
+import { useAgentActivity, type AgentDetails } from "../agent-activity";
+import { createKeyedStore, useKeyedStore, useDerivedKeyedStore } from "../keyed-store";
 import type { Bucket } from "../look";
 import { visibleAgent, visibleWorkspace } from "./use-tree-data";
 
 export function useSessionStatus(tree: readonly ProjectTree[], projectAlias: ReadonlyMap<string, string>) {
-  const activity = useAgentActivity();
+  const agentDetails = useMemo(() => createKeyedStore<AgentDetails>(), []);
+  const activity = useAgentActivity(agentDetails);
   const inTree = visibleWorkspace;
   // Top-level aggregated status queries replace 7-9 per-row/per-project collection subscriptions
   // and also supply the unread set for `useMarkReadFromSet` (avoiding a separate `useAgents` scan).
@@ -89,10 +90,11 @@ export function useSessionStatus(tree: readonly ProjectTree[], projectAlias: Rea
   sharedBackgroundWork.current = shareUnchanged(sharedBackgroundWork.current, backgroundWorkMap, (a, b) => a === b);
   const backgroundWorkAgentsStore = useKeyedStore(sharedBackgroundWork.current);
 
+  const agentClosed = useDerivedKeyedStore(agentStatus, (map, key) => map.get(key)?.closed === true);
   const agentBuckets = useDerivedKeyedStore(agentStatus, (map, key) => map.get(key)?.bucket ?? "done");
 
   return {
     agentStatus, descendantSummary, unreadAgents, summaryStore, pendingStore, urgentStore, agentBuckets,
-    backgroundWorkAgentsStore, backgroundWorkMap,
+    backgroundWorkAgentsStore, backgroundWorkMap, agentClosed, agentDetails,
   };
 }

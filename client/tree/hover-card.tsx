@@ -34,9 +34,12 @@ export function useRowCard(enabled: boolean) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [anchor, setAnchor] = useState<CardAnchor | null>(null);
   const shown = useRef(false);
+  const measureGeneration = useRef(0);
   const on = enabled && Platform.OS === "web";
 
   const close = useCallback(() => {
+    // A capsule can take over while measureInWindow is still resolving.
+    measureGeneration.current++;
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     if (shown.current) lastClosedAt = Date.now();
@@ -47,10 +50,12 @@ export function useRowCard(enabled: boolean) {
   const open = useCallback(() => {
     if (!on) return;
     if (timer.current) clearTimeout(timer.current);
+    const generation = ++measureGeneration.current;
     const delay = Date.now() - lastClosedAt < WARM_MS ? 0 : OPEN_DELAY_MS;
     timer.current = setTimeout(() => {
       timer.current = null;
       ref.current?.measureInWindow((x, y, width, height) => {
+        if (generation !== measureGeneration.current) return;
         shown.current = true;
         setAnchor({ x, y, width, height });
       });
@@ -75,6 +80,7 @@ export function useRowCard(enabled: boolean) {
     if (!on) close();
   }, [on, close]);
   useEffect(() => () => {
+    measureGeneration.current++;
     if (timer.current) clearTimeout(timer.current);
   }, []);
 

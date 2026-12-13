@@ -12,6 +12,7 @@ import {
   TrailContext,
   DragTargetContext,
   type Ctx,
+  type DragTarget,
   PINNED_GROUP,
   type RunningBadge,
 } from "./context";
@@ -30,6 +31,7 @@ export const Node = memo(function Node({
   place,
   trailContinues,
   trailLast,
+  pinDrag,
   ctx,
 }: {
   node: TreeNode;
@@ -39,6 +41,7 @@ export const Node = memo(function Node({
   place: string | null;
   trailContinues: readonly boolean[];
   trailLast: boolean;
+  pinDrag?: PinDrag;
   ctx: Ctx;
 }) {
   const hasChildren = node.children.length > 0;
@@ -57,7 +60,11 @@ export const Node = memo(function Node({
   const here = node.kind === "workspace" ? node.key : (ctx.agentWorkspace.get(node.key) ?? place);
   const trail = useMemo<Trail>(() => ({ continues: trailContinues, last: trailLast }), [trailContinues, trailLast]);
   const childContinues = useMemo(() => [...trailContinues, !trailLast], [trailContinues, trailLast]);
-  const target = useMemo(() => ({ group, key: node.key }), [group, node.key]);
+  const target = useMemo(() => pinDrag?.target ?? { group, key: node.key }, [pinDrag, group, node.key]);
+  // Only this pin's own header initiates dragging. Children keep the inert pinned context.
+  const rowCtx = useMemo(() => pinDrag ? {
+    ...ctx, register: pinDrag.ctx.register, pressed: pinDrag.ctx.pressed, dragItems: pinDrag.ctx.dragItems,
+  } : ctx, [pinDrag, ctx]);
   const runningRef = node.kind === "agent" ? ctx.agentRefs.get(node.key) : node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
   const running = useRunning(runningRef ?? null, ctx);
   const [showAllRunning, setShowAllRunning] = useState(false);
@@ -120,23 +127,25 @@ export const Node = memo(function Node({
       ownItemCount > 0
         ? {
             count: ownItemCount,
+            entries: running,
+            terminals: terminalItems,
             active: running.filter((e) => !isWaitingEntry(e) && !(e.type === "subagent" && e.subagent.status === "failed")).length,
             failedCount: running.filter((e) => e.type === "subagent" && e.subagent.status === "failed").length,
             open: runningShown || terminalsShown,
             toggle: hasChildren ? () => ctx.toggleNode(node.key, true) : toggleOwn,
           }
         : null,
-    [ownItemCount, running, runningShown, terminalsShown, hasChildren, toggleOwn, ctx, node.key],
+    [ownItemCount, running, terminalItems, runningShown, terminalsShown, hasChildren, toggleOwn, ctx, node.key],
   );
   // The row and everything under it move as one.
   return (
-    <DragItem target={target} inset={ctx.g.slotX(depth) - 6} ctx={ctx}>
+    <DragItem target={target} inset={ctx.g.slotX(depth) - 6} ctx={rowCtx}>
       <TrailContext.Provider value={trail}>
         <DragTargetContext.Provider value={target}>
           {node.kind === "workspace" ? (
-            <WorkspaceRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} ctx={ctx} />
+            <WorkspaceRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} ctx={rowCtx} />
           ) : (
-            <AgentRow node={node} depth={depth} open={open} away={here !== place ? here : null} lane={lane} runningBadge={runningBadge} ctx={ctx} />
+            <AgentRow node={node} depth={depth} open={open} away={here !== place ? here : null} lane={lane} runningBadge={runningBadge} ctx={rowCtx} />
           )}
         </DragTargetContext.Provider>
       </TrailContext.Provider>
@@ -277,12 +286,15 @@ const ClosedGroup = memo(function ClosedGroup({
   );
 });
 
+export interface PinDrag { target: DragTarget; ctx: Ctx }
+
 /** A pinned row from the tree, with the rows under it, in the pinned section (see `pinnedCtx`). */
-export function PinnedTreeRow({ node, ctx }: { node: TreeNode; ctx: Ctx }) {
+export function PinnedTreeRow({ node, ctx, pinDrag }: { node: TreeNode; ctx: Ctx; pinDrag?: PinDrag }) {
   return (
     <Node
       node={node}
       group={PINNED_GROUP}
+      pinDrag={pinDrag}
       depth={0}
       place={null}
       trailContinues={EMPTY_LAST_TRAIL.continues}

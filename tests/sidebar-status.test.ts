@@ -108,7 +108,7 @@ test("fallback pins use the pinned agent's mark and empty workspaces keep their 
   });
   for (const id of ["parent", "child", null]) {
     const row = PinnedRowBody({
-      reference: { key: "workspace" },
+      reference: { key: "workspace" }, guard: (fn: unknown) => fn,
       rootRef: id ? { key: id } : null,
       rootAgent: id ? { title: id, provider: "codex" } : null,
       agentBuckets: new Map([["parent", "waiting"], ["child", "done"]]),

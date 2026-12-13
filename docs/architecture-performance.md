@@ -78,3 +78,18 @@ Before merging any client change:
   `renderSessionContent` and `SessionCapsule` are shared by real rows and the settings preview.
 
 See [list sizing and virtualization](sidebar-benchmark.md) for the benchmark and its limits.
+
+## 6. Pinned groups and capsule details
+
+- `shared/pin-layout.ts` projects saved member keys onto the complete tree. Agent ref keys
+  are host-scoped. Legacy workspace pins have a separate `ws:` prefix. Missing hosts leave
+  their keys in storage. Each group's activity counts a shared descendant once. Manual group
+  and member ordering uses separate drag targets and never writes project or sibling order.
+- `sidebar.state.change` applies gestures to the latest daemon state. The client serializes
+  its pending gestures and reapplies them after each acknowledgement. The older whole-state
+  RPC preserves group definitions when the payload omits them.
+- Capsule details subscribe to descendant status keys only while open. The existing agent
+  directory subscription keeps start times, wait counts and recognized failure categories
+  in a keyed store. Elapsed timers belong to the current detail page. The desktop popover
+  uses the browser top layer to retain React handlers outside the clipped sidebar. Compact
+  layouts and browsers without that facility use a long-press sheet.

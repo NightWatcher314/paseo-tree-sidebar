@@ -3,6 +3,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, ty
 import { Animated, Pressable, Text, View, type GestureResponderEvent } from "react-native";
 import { useReveal } from "./reveal";
 import { RowCard, useRowCard } from "./hover-card";
+import { DismissRowCard, useCapsulePopover, type CapsuleSource } from "./capsule-popover";
 import { useProject, useTranslation, type ProjectRef } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type TreeNode } from "../../shared/tree";
@@ -474,7 +475,9 @@ export function Row({
           />
         </Pressable>
       ) : null}
-      {children(hovered)}
+      {card && !ctx.compact ? (
+        <DismissRowCard.Provider value={details.close}>{children(hovered)}</DismissRowCard.Provider>
+      ) : children(hovered)}
     </Pressable>
     </View>
   );
@@ -511,6 +514,7 @@ export function RowCapsule({
   const toggle = nested ? () => ctx.toggleNode(node.key, true) : running?.toggle;
   return (
     <SessionCapsule
+      source={{ node, ctx, running }}
       summary={summary}
       running={running}
       open={nested ? open : (running?.open ?? false)}
@@ -524,6 +528,7 @@ export function RowCapsule({
 
 /** Both the real fold control and the non-interactive settings sample use the same counts and marks. */
 export function SessionCapsule({
+  source,
   summary,
   running = null,
   open,
@@ -532,6 +537,7 @@ export function SessionCapsule({
   onPress,
   compact,
 }: {
+  source?: CapsuleSource;
   summary: Parameters<typeof capsuleCounts>[0];
   running?: Parameters<typeof capsuleCounts>[1];
   open: boolean;
@@ -542,6 +548,7 @@ export function SessionCapsule({
 }) {
   const { t } = useTranslation(extText);
   const { total, busy, needs, failed } = capsuleCounts(summary, running);
+  const details = useCapsulePopover(source, () => t("capsuleDetailsTitle", { n: total }));
   if (!total) return null;
   const tone = open ? null : needs > 0 ? "needs" : failed > 0 ? "failed" : null;
   const bg = tone === "needs" ? p.warningTint : tone === "failed" ? p.dangerTint : p.hover;
@@ -577,14 +584,16 @@ export function SessionCapsule({
     </>
   );
   if (!onPress) return <View style={style}>{content}</View>;
-  return (
+  const button = (
     <Pressable
+      {...details?.trigger}
       accessibilityRole="button"
       accessibilityLabel={t("subagentCapsuleLabel", { n: total, running: busy, waiting: needs })}
       accessibilityState={{ expanded: open }}
       hitSlop={compact ? 10 : 6}
       onPress={(e) => {
         e.stopPropagation();
+        details?.close();
         onPress();
       }}
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
@@ -595,6 +604,7 @@ export function SessionCapsule({
       {content}
     </Pressable>
   );
+  return details ? <>{button}{details.popover}</> : button;
 }
 
 export const HOVER_ICON: Record<HoverAction, string> = {

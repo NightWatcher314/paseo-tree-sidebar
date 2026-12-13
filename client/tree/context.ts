@@ -1,4 +1,7 @@
 // Shared pieces of the tree sidebar: the context every row reads (`Ctx`), drag and trail state, constants.
+import type { AgentDetails } from "../agent-activity";
+import type { RunningEntry } from "../../shared/running-items";
+import type { WorkspaceTerminalRowItem } from "./terminal-rows";
 import type { ClosedPartition } from "../../shared/closed-sessions";
 import { type ReactNode, createContext } from "react";
 import { View } from "react-native";
@@ -95,6 +98,11 @@ export interface ProjectIndexEntry {
 
 export interface Ctx {
   readonly focusedKey?: string;
+  fullNodes: KeyedStore<TreeNode>;
+  agentClosed: KeyedStore<boolean>;
+  agentDetails: KeyedStore<AgentDetails>;
+  choosePinGroup(key: string, label: string): void;
+  forgetWorkspacePin(workspaceKey: string): void;
   focusSession(key: string, label: string): void;
   closedPartitions: KeyedStore<ClosedPartition>;
   archiveClosedRows(keys: readonly string[], parentKey: string, beforeMs?: number): void;
@@ -244,7 +252,7 @@ export interface Ctx {
   /** True while at least one row is selected or explicit multi-select mode is active. */
   selectionActive: boolean;
   /** True for the copy of a pinned row (and its nested rows) drawn in the pinned section: it folds
-   *  on its own, is not dragged, and names its project. */
+   *  on its own, can move inside a custom pin group, and names its project. */
   pinnedScope: boolean;
   /** Selected row keys (`true` when selected); toggling one row re-renders only that row. */
   selectedRows: KeyedStore<boolean>;
@@ -280,6 +288,8 @@ export const PINNED_GROUP = "pinned";
 
 export interface RunningBadge {
   readonly count: number;
+  readonly entries: readonly RunningEntry[];
+  readonly terminals: readonly WorkspaceTerminalRowItem[];
   /** Items doing something now: shells, monitors, running provider sub-agents (not waiting heartbeats). */
   readonly active: number;
   /** Provider sub-agents that failed. */

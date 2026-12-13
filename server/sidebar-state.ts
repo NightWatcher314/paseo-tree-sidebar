@@ -7,6 +7,8 @@ import { agentPinnedAt, AGENT_PINNED_AT, LEGACY_AGENT_PINNED_AT } from "../share
 import { ownHostId } from "./core/host-id.ts";
 import {
   EMPTY_COLLAPSE_STATE,
+  applySidebarAction,
+  changeSidebarState,
   mergeMigratedPins,
   SidebarCollapseStateSchema,
   getSidebarState,
@@ -63,9 +65,16 @@ export function createSidebarStateStore(
     return next;
   }
 
-  // A client that loaded the state before the pin move cannot clear its mark.
+  // Older clients omit pinGroups. Preserve groups while honoring explicit unpins and the migration flag.
   const write = (next: SidebarCollapseState) =>
-    queued(async () => writeNow({ ...next, agentPinsMigrated: next.agentPinsMigrated || (await read()).agentPinsMigrated }));
+    queued(async () => {
+      const current = await read();
+      return writeNow({
+        ...next,
+        pinGroups: next.pinGroups ?? current.pinGroups,
+        agentPinsMigrated: next.agentPinsMigrated || current.agentPinsMigrated,
+      });
+    });
 
   const update = (change: (current: SidebarCollapseState) => Promise<SidebarCollapseState | null>) =>
     queued(async () => {
@@ -140,4 +149,7 @@ export function registerSidebarState(server: PluginServerContext, filePath = DEF
     moveAgentMetadataPins(store, context?.paseo).catch(() => store.read()),
   );
   server.handle(setSidebarState, async (input) => store.write(input));
+  server.handle(changeSidebarState, async (change) =>
+    store.update(async (current) => applySidebarAction(current, change)),
+  );
 }

@@ -1,10 +1,29 @@
 import { useEffect, useState } from "react";
 import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
 import { directoryActivity, type AgentActivity } from "../shared/session-status";
+import { failureCategory } from "../shared/capsule-details";
+import type { MutableKeyedStore } from "./keyed-store";
+
+export interface AgentDetails {
+  readonly startedAt: string | null;
+  readonly waitingOn: number;
+  readonly failure: ReturnType<typeof failureCategory>;
+  readonly failedAt: string | null;
+}
+
+type DirectoryAgent = {
+  id: string;
+  status: string;
+  activeTurn?: { startedAt: string | null } | null;
+  waitingOn?: number;
+  lastError?: string;
+  attentionReason?: string | null;
+  attentionTimestamp?: string | null;
+};
 
 type HostActivity = ReadonlyMap<string, AgentActivity>;
 
-export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
+export function useAgentActivity(details: MutableKeyedStore<AgentDetails>): ReadonlyMap<string, HostActivity> {
   const hosts = useHosts();
   const onlineHosts = JSON.stringify(hosts.filter((host) => host.status === "online").map((host) => host.serverId).sort());
   const [byHost, setByHost] = useState<ReadonlyMap<string, HostActivity>>(new Map());
@@ -12,7 +31,41 @@ export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
   useEffect(() => {
     const lifetime = new AbortController();
     setByHost(new Map());
+    // Raw directory snapshots stay out of React state. Only open detail rows observe this store.
+    const cache = new Map<string, AgentDetails>();
+    details.setMap(new Map());
     for (const hostId of JSON.parse(onlineHosts) as string[]) {
+      const detailKeys = new Set<string>();
+      let dirty = false;
+      function remember(id: string, agent?: DirectoryAgent) {
+        const key = JSON.stringify([hostId, id]);
+        const previous = cache.get(key);
+        const failed = agent?.status === "error" || agent?.attentionReason === "error";
+        const startedAt = agent?.activeTurn?.startedAt ?? null;
+        const waitingOn = agent?.waitingOn ?? 0;
+        const failure = failed ? failureCategory(agent?.lastError) : null;
+        const failedAt = agent?.attentionReason === "error" ? agent.attentionTimestamp ?? null : null;
+        if (!startedAt && !waitingOn && !failure && !failedAt) {
+          if (!previous) return;
+          detailKeys.delete(key);
+          cache.delete(key);
+        } else {
+          if (previous?.startedAt === startedAt && previous.waitingOn === waitingOn &&
+              previous.failure === failure && previous.failedAt === failedAt) return;
+          cache.set(key, { startedAt, waitingOn, failure, failedAt });
+          detailKeys.add(key);
+        }
+        dirty = true;
+      }
+      function clearDetails() {
+        for (const key of detailKeys) cache.delete(key);
+        if (detailKeys.size) dirty = true;
+        detailKeys.clear();
+      }
+      function flushDetails() {
+        if (dirty && !lifetime.signal.aborted) details.setMap(new Map(cache));
+        dirty = false;
+      }
       const publish = (change: (previous: HostActivity) => HostActivity) => {
         if (lifetime.signal.aborted) return;
         setByHost((current) => {
@@ -30,7 +83,7 @@ export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
       async function observe() {
         const agents = getPaseoClient(hostId).agents;
         const options = {
-          filter: { statuses: ["running", "initializing", "idle"] },
+          filter: { statuses: ["running", "initializing", "idle", "error"] },
           signal: lifetime.signal,
         } satisfies Parameters<typeof agents.list>[0];
         const { subscription } = await agents.list({ ...options, subscribe: {} });
@@ -42,14 +95,17 @@ export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
         let changed: Set<string> | undefined;
         subscription.subscribe({
           snapshot({ entries, pageInfo }) {
+            clearDetails();
             const seen = pageInfo?.nextCursor ? new Set<string>() : undefined;
             changed = seen;
             const initial = new Map<string, AgentActivity>();
             for (const { agent } of entries) {
+              remember(agent.id, agent);
               const value = directoryActivity(agent);
               if (value) initial.set(agent.id, value);
               seen?.add(agent.id);
             }
+            flushDetails();
             publish(() => initial);
             if (!seen) return;
             async function loadMore(seen: Set<string>) {
@@ -59,10 +115,13 @@ export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
                 if (changed !== seen || lifetime.signal.aborted) return;
                 const extra = new Map<string, AgentActivity>();
                 for (const { agent } of page.entries) {
+                  if (seen.has(agent.id)) continue;
+                  remember(agent.id, agent);
                   const value = directoryActivity(agent);
-                  if (value && !seen.has(agent.id)) extra.set(agent.id, value);
+                  if (value) extra.set(agent.id, value);
                   seen.add(agent.id);
                 }
+                flushDetails();
                 if (extra.size) publish((previous) => new Map([...previous, ...extra]));
                 cursor = page.pageInfo.nextCursor;
               }
@@ -77,6 +136,8 @@ export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
             const id = update.kind === "upsert" ? update.agent.id : update.agentId;
             const value = update.kind === "upsert" ? directoryActivity(update.agent) : undefined;
             changed?.add(id);
+            remember(id, update.kind === "upsert" ? update.agent : undefined);
+            flushDetails();
             publish((previous) => {
               if (previous.get(id) === value) return previous;
               const next = new Map(previous);
@@ -87,6 +148,8 @@ export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
           },
           error() {
             changed = undefined;
+            clearDetails();
+            flushDetails();
             publish(() => new Map());
           },
         });
@@ -95,7 +158,7 @@ export function useAgentActivity(): ReadonlyMap<string, HostActivity> {
     }
 
     return () => lifetime.abort();
-  }, [onlineHosts]);
+  }, [onlineHosts, details]);
 
   return byHost;
 }

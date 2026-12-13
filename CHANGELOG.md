@@ -9,6 +9,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Added
 
+- Inspect the tasks in a count capsule on hover or long-press and jump to a session or running
+  task. Session time and failure details use the existing host directory subscription (#15).
+- Create named groups in the pinned section. Fold, rename or reorder groups, move pins between
+  them and see activity across their branches. Removing a group keeps its pins (#15).
+
 - Focus a session and its descendants, search that branch and create a child from the focus bar.
   Back restores each level's folds, filter, batch limits and scroll offset (#13).
 - Group closed child branches separately with an optional, confirmed archive by last activity.

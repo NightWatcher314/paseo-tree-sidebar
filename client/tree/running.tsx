@@ -67,7 +67,7 @@ export function runningDisplayLabel(entry: RunningEntry, t: (key: string) => str
 }
 
 /** Ticks once a second only while mounted inside an open hover card or inspect popover/sheet. */
-function useLiveElapsed(startedAt: string, ticking: boolean): string | null {
+export function useLiveElapsed(startedAt: string, ticking: boolean): string | null {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());
@@ -147,6 +147,25 @@ function RunningDetailLines({
   );
 }
 
+/** Shared by tree rows and capsule details. Remote background work may need the parent fallback. */
+export function openRunningTab(entry: RunningEntry, parent: AgentRef, ctx: Ctx, placement?: WorkspaceTabPlacement): boolean {
+  const view = ctx.getView();
+  const workspace = ctx.agentWorkspace.get(parent.key);
+  const options = {
+    parent,
+    placement,
+    ownHost: ctx.ownHost,
+    workspaceRef: workspace ? ctx.workspaceRefs.get(workspace) ?? null : null,
+    activeWorkspaceKey: view.active.workspace?.key ?? null,
+    workspaceLayout: ctx.workspaceLayout,
+    navigation: view.navigation,
+    dismiss: view.dismiss,
+  };
+  return entry.type === "subagent"
+    ? openProviderSubagentTab({ ...options, subagentId: entry.subagent.id })
+    : openBackgroundWorkTab({ ...options, item: entry.item });
+}
+
 export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry; parent: AgentRef; depth: number; ctx: Ctx }) {
   const { t } = useTranslation(extText);
   const toast = useToast();
@@ -174,37 +193,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
       : backgroundWorkTabKey(parent.hostId, parent.id, entry.item.id);
   const active = useKeyed(ctx.activeSubagent, activeKey) === true;
 
-  const openSubagent = (placement?: WorkspaceTabPlacement) => {
-    if (entry.type !== "subagent") return;
-    const view = ctx.getView();
-    openProviderSubagentTab({
-      parent,
-      subagentId: entry.subagent.id,
-      placement,
-      ownHost: ctx.ownHost,
-      workspaceRef,
-      activeWorkspaceKey: view.active.workspace?.key ?? null,
-      workspaceLayout: ctx.workspaceLayout,
-      navigation: view.navigation,
-      dismiss: view.dismiss,
-    });
-  };
-
-  const openBackground = (placement?: WorkspaceTabPlacement): boolean => {
-    if (entry.type !== "background") return false;
-    const view = ctx.getView();
-    return openBackgroundWorkTab({
-      parent,
-      item: entry.item,
-      placement,
-      ownHost: ctx.ownHost,
-      workspaceRef,
-      activeWorkspaceKey: view.active.workspace?.key ?? null,
-      workspaceLayout: ctx.workspaceLayout,
-      navigation: view.navigation,
-      dismiss: view.dismiss,
-    });
-  };
+  const openTab = (placement?: WorkspaceTabPlacement) => openRunningTab(entry, parent, ctx, placement);
 
   const stop = () => {
     if (entry.type !== "background" || !stoppable || stopping) return;
@@ -231,7 +220,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
           id: "open-subagent",
           label: t("runningOpenSubagent"),
           icon: "MessageSquare",
-          onPress: () => openSubagent(),
+          onPress: () => openTab(),
         });
       }
       if (canOpenBeside) {
@@ -239,7 +228,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
           id: "open-beside",
           label: t("runningOpenBeside"),
           icon: "PanelRight",
-          onPress: () => openSubagent({ type: "beside" }),
+          onPress: () => openTab({ type: "beside" }),
         });
       }
       items.push(
@@ -278,7 +267,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
         label: t("runningOpenBackground"),
         icon: "Terminal",
         onPress: () => {
-          openBackground();
+          openTab();
         },
       });
     }
@@ -288,7 +277,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
         label: t("runningOpenBeside"),
         icon: "PanelRight",
         onPress: () => {
-          openBackground({ type: "beside" });
+          openTab({ type: "beside" });
         },
       });
     }
@@ -338,10 +327,10 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
 
   const handlePress = (event?: GestureResponderEvent) => {
     if (entry.type === "subagent") {
-      openSubagent();
+      openTab();
       return;
     }
-    if (canOpenBgTab && openBackground()) {
+    if (canOpenBgTab && openTab()) {
       return;
     }
     const view = ctx.getView();
@@ -416,8 +405,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
                     onPress={(e) => {
                       e.stopPropagation();
                       ctx.guard(() => {
-                        if (entry.type === "subagent") openSubagent({ type: "beside" });
-                        else openBackground({ type: "beside" });
+                        openTab({ type: "beside" });
                       })();
                     }}
                     style={{ width: 16, height: g.titleLine, alignItems: "center", justifyContent: "center" }}
