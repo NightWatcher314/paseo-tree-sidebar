@@ -1,6 +1,7 @@
 // Row marks shared by the tree and the free chat section.
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
+import type { AgentActivity } from "./agent-activity";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
@@ -73,8 +74,8 @@ export function useReduceMotion(): boolean {
   return useSyncExternalStore(subscribeReduceMotion, getReduceMotionSnapshot, getReduceMotionServerSnapshot);
 }
 
-/** Running: a dot with a quarter arc turning on a faint track, one turn per 900ms. */
-function StatusRing({ color }: { color: string }) {
+/** The capsule uses a smaller ring without the session mark’s center dot. */
+export function StatusRing({ color, hollow = false }: { color: string; hollow?: boolean }) {
   const reduceMotion = useReduceMotion();
   const shared = sharedSpin();
   useEffect(() => {
@@ -96,14 +97,15 @@ function StatusRing({ color }: { color: string }) {
     };
   }, [reduceMotion, shared]);
   const rotate = reduceMotion ? sharedStillRotate() : shared.rotate;
-  const circle = { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5 } as const;
+  const size = hollow ? 10 : 12;
+  const circle = { width: size, height: size, borderRadius: size / 2, borderWidth: 1.5 } as const;
   return (
-    <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
+    <View style={{ width: size + 2, height: size + 2, alignItems: "center", justifyContent: "center" }}>
       <View style={{ ...circle, position: "absolute", borderColor: color, opacity: 0.3 }} />
-      <Animated.View style={{ position: "absolute", width: 12, height: 12, transform: [{ rotate }] }}>
+      <Animated.View style={{ position: "absolute", width: size, height: size, transform: [{ rotate }] }}>
         <View style={{ ...circle, borderColor: "transparent", borderTopColor: color, opacity: 0.9 }} />
       </Animated.View>
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
+      {!hollow && <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
     </View>
   );
 }
@@ -164,33 +166,17 @@ export function isAgentTurnActive(status: PluginAgentSnapshot["status"]) {
   return status === "running" || status === "initializing";
 }
 
-/**
- * A row's state. A sub-agent's "finished" is not unread: the agent that started it takes its
- * result, so only failures, questions, running turns, and waiting work surface from below.
- */
+/** Work below a row belongs to its capsule. Only this agent can change its own mark. */
 export function agentBucket(
-  a: Pick<PluginAgentSnapshot, "status" | "requiresAttention" | "attentionReason"> & {
-    readonly parentAgent: unknown;
-    readonly backgroundWork?: { readonly count: number } | null;
-  },
-  hasPendingPermission = false,
+  a: Pick<PluginAgentSnapshot, "status" | "requiresAttention" | "attentionReason"> & { readonly parentAgent: unknown },
+  activity?: AgentActivity,
 ): Bucket {
   if (a.status === "error" || a.attentionReason === "error") return "failed";
-  if (hasPendingPermission || (a.requiresAttention && a.attentionReason === "permission")) return "needs_input";
+  if (activity === "needs_input" || (a.requiresAttention && a.attentionReason === "permission")) return "needs_input";
   if (isAgentTurnActive(a.status)) return "running";
-  if ((a.backgroundWork?.count ?? 0) > 0) return "waiting";
+  if (activity === "waiting") return "waiting";
   if (a.requiresAttention && a.attentionReason === "finished" && a.parentAgent === null) return "attention";
   return "done";
-}
-
-/**
- * Paseo's workspace indicator with its "attention" kept only when the row's own agent is unread:
- * Paseo also raises it for a finished sub-agent there, which `agentBucket` leaves quiet. Unread
- * rows further down still show through the folded row's own summary.
- */
-export function workspaceIndicator(indicator: Bucket | null | undefined, rootBucket: Bucket | null | undefined): Bucket | null {
-  if (indicator === "attention") return rootBucket === "attention" ? "attention" : null;
-  return indicator ?? null;
 }
 
 /** The provider's own mark, delegated to Paseo's native ProviderIcon with optional brand tint. */
@@ -204,15 +190,6 @@ export function ProviderMark({ provider, hostId, p }: { provider: string; hostId
       <ProviderIcon provider={provider} hostId={hostId} size={15} color={providerColor(provider) ?? p.muted} />
     </View>
   );
-}
-
-/** States worth surfacing on a folded row, most urgent first. "done" is never surfaced. */
-export const URGENT: readonly Bucket[] = ["needs_input", "failed", "running", "waiting", "attention"];
-
-/** The most urgent of several states; "done" when none is urgent. */
-export function mostUrgent(...buckets: readonly (Bucket | null | undefined)[]): Bucket {
-  for (const level of URGENT) if (buckets.includes(level)) return level;
-  return "done";
 }
 
 // ── Worktree badge ─────────────────────────────────────────────────────

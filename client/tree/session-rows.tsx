@@ -17,12 +17,8 @@ import {
   WorktreeBar,
   WorktreeBranchText,
   WorktreeMark,
-  agentBucket,
   isAgentTurnActive,
-  mostUrgent,
-  workspaceIndicator,
 } from "../marks";
-import type { Bucket } from "../look";
 import { ArchiveModal, useArchive, type ArchiveTarget } from "../archive";
 import { RenameModal, renameFallback, useAgentRename, useCarrierRename } from "../rename";
 import { runAiRetitle } from "../retitle";
@@ -90,7 +86,6 @@ interface RootAgentSnapshot {
   readonly provider: string;
   readonly title: string | null;
   readonly activeTurn: boolean;
-  readonly bucket: Bucket;
 }
 
 /** Empty workspaces skip `useAgent` completely so they never subscribe to Paseo's global state source for an agent. */
@@ -101,12 +96,10 @@ export const WorkspaceRow = memo(function WorkspaceRow(props: WorkspaceRowProps)
 });
 
 function WorkspaceRowWithAgent(props: WorkspaceRowProps & { rootAgent: AgentRef }) {
-  const rootPendingPerm = useKeyed(props.ctx.pendingPermissions, props.rootAgent.key) === true;
   const root = useAgent(props.rootAgent, (a) => ({
     provider: a.provider,
     title: a.title,
     activeTurn: isAgentTurnActive(a.status),
-    bucket: agentBucket(a, rootPendingPerm),
   }));
   return <WorkspaceRowBody {...props} root={root} />;
 }
@@ -140,9 +133,9 @@ function WorkspaceRowBody({
   const { t: te } = useTranslation(extText);
   const summary = useKeyed(ctx.descendantSummary, node.key);
   const hasActiveDescendants = summary?.hasActiveDescendants ?? false;
-  const below: Bucket = !open ? (summary?.urgentBelow ?? "done") : "done";
   const activeSelf = useKeyed(ctx.activeRow, node.key) === true;
   const activeRoot = useKeyed(ctx.activeRow, rootAgent?.key ?? "") === true;
+  const ownBucket = useKeyed(ctx.agentBuckets, rootAgent?.key ?? "");
   const active = activeRoot || activeSelf;
   const topPinned = useKeyed(ctx.topPinned, rootAgent?.key ?? "") === true;
   const levelPinned = useKeyed(ctx.levelPinned, node.key) === true;
@@ -249,7 +242,7 @@ function WorkspaceRowBody({
   if (!ws || !reference || label === undefined) return null;
   const { p, g, settings } = ctx;
   const totalChildren = summary?.totalCount ?? 0;
-  const bucket = mostUrgent(workspaceIndicator(ws.indicator, root?.bucket), root?.bucket === "needs_input" ? root.bucket : null, below);
+  const bucket = rootAgent ? (ownBucket ?? "done") : ws.indicator;
   const modal = archive.confirming && target ? (
     <ArchiveModal
       state={archive}
@@ -644,20 +637,15 @@ function AgentRowBody({
     title: a.title,
     provider: a.provider,
     status: a.status,
-    backgroundWork: a.backgroundWork,
-    requiresAttention: a.requiresAttention,
-    attentionReason: a.attentionReason,
-    parentAgent: a.parentAgent?.key ?? null,
     cwd: a.cwd,
   }));
   const active = useKeyed(ctx.activeRow, node.key) === true;
-  const pendingPerm = useKeyed(ctx.pendingPermissions, reference?.key ?? "") === true;
+  const bucket = useKeyed(ctx.agentBuckets, reference?.key ?? "") ?? "done";
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
   const { t: te } = useTranslation(extText);
   const summary = useKeyed(ctx.descendantSummary, node.key);
   const hasActiveDescendants = summary?.hasActiveDescendants ?? false;
-  const below: Bucket = !open ? (summary?.urgentBelow ?? "done") : "done";
   const target: ArchiveTarget | null = useMemo(
     () => (reference ? { kind: "agent", ref: reference } : null),
     [reference],
@@ -853,7 +841,6 @@ function AgentRowBody({
     return items;
   };
 
-  const bucket = mostUrgent(agentBucket(agent, pendingPerm), below);
   const detailLines = (
     <>
       <CardProject projectKey={pinnedProject(node, depth, ctx) ?? node.foreignProject} ctx={ctx} />

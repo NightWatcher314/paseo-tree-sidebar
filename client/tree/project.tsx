@@ -6,7 +6,7 @@ import { Icon, ProjectIcon, copyText, useToast } from "@getpaseo/plugin/client/u
 import { type ProjectTree, type TreePointer } from "../../shared/tree";
 import { worktreeKey } from "../../shared/project-rpc";
 import { worktreeBadge, type Bucket } from "../look";
-import { ProviderMark, StatusMark, agentBucket } from "../marks";
+import { ProviderMark, StatusMark } from "../marks";
 import { CardDiff, CardLine, CardTitle } from "./hover-card";
 import { CardBranch, CardProject, CardTerminals } from "./session-rows";
 import { chatText } from "../chat-strings";
@@ -444,18 +444,13 @@ function PointedAgentRowBody({
   const agent = useAgent(reference ?? agentKey, (a) => ({
     title: a.title,
     provider: a.provider,
-    status: a.status,
-    backgroundWork: a.backgroundWork,
-    requiresAttention: a.requiresAttention,
-    attentionReason: a.attentionReason,
-    parentAgent: a.parentAgent?.key ?? null,
     cwd: a.cwd,
   }));
   const worktree = useKeyed(ctx.worktrees, reference && agent ? worktreeKey(reference.hostId, agent.cwd) : "") ?? null;
   const badge = worktreeBadge(worktree);
   const title = agent?.title || agent?.provider || agentKey;
   const active = useKeyed(ctx.activeRow, agentKey) === true;
-  const pendingPerm = useKeyed(ctx.pendingPermissions, reference?.key ?? "") === true;
+  const bucket = useKeyed(ctx.agentBuckets, reference?.key ?? "") ?? "done";
   const diff = wsKey && ws && ws.additions !== null && ws.deletions !== null ? { additions: ws.additions, deletions: ws.deletions } : null;
 
   const buildMenuItems = (): ContextMenuItem[] => {
@@ -543,7 +538,7 @@ function PointedAgentRowBody({
           <Text numberOfLines={1} style={titleStyle(ctx, hovered, active)}>
             {title}
           </Text>
-          {agent && reference ? <StatusMark bucket={agentBucket(agent, pendingPerm)} p={p} /> : null}
+          {agent && reference ? <StatusMark bucket={bucket} p={p} /> : null}
         </>
       )}
     </Row>

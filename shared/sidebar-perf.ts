@@ -4,7 +4,7 @@ import type { WorktreeInfo } from "./project-rpc";
 
 export type SidebarBucket = "needs_input" | "failed" | "running" | "waiting" | "attention" | "done";
 
-/** States worth surfacing on a folded row, most urgent first. Mirrors `URGENT` in `client/marks.tsx`. */
+/** Priority for aggregated project and descendant summaries. */
 export const URGENT_BUCKETS: readonly SidebarBucket[] = [
   "needs_input",
   "failed",
