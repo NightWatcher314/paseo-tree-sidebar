@@ -9,7 +9,7 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Changed
 
-- Session marks show the agent's own activity even when folded. A dashed ring indicates pending
+- Session marks show the agent's own activity even when folded. A gray hourglass indicates pending
   finish notifications or active background work. The count capsule shows a smaller hollow spinner
   for work below the row and keeps input requests visible first (#10).
 
