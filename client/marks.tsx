@@ -110,12 +110,6 @@ export function StatusRing({ color, hollow = false }: { color: string; hollow?: 
   );
 }
 
-// Paseo 0.21 waiting mark: a still 10px circle stroked with eight equal dashes (no center dot).
-const WAITING_RING_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none">' +
-  '<circle cx="6" cy="6" r="4.25" stroke="currentColor" stroke-width="1.5" stroke-dasharray="1.669 1.669" transform="rotate(-90 6 6)"/>' +
-  "</svg>";
-
 const STATUS_LABEL = {
   needs_input: "statusNeedsInput",
   failed: "statusFailed",
@@ -130,13 +124,8 @@ export function StatusMark({ bucket, p }: { bucket: Bucket; p: Palette }) {
   const { t } = useTranslation(sidebarText);
   let mark: ReactNode;
   if (bucket === "running") mark = <StatusRing color={p.running} />;
-  else if (bucket === "waiting") {
-    mark = (
-      <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
-        <Icon icon={{ svg: WAITING_RING_SVG }} size={12} color={p.running} />
-      </View>
-    );
-  } else if (bucket === "needs_input") mark = <Icon name="CircleAlert" size={12} color={p.warning} />;
+  else if (bucket === "waiting") mark = <Icon name="Hourglass" size={14} color={p.muted} />;
+  else if (bucket === "needs_input") mark = <Icon name="CircleAlert" size={12} color={p.warning} />;
   else {
     const color = bucket === "failed" ? p.danger : bucket === "attention" ? p.success : p.idle;
     mark = (

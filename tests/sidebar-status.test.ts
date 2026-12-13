@@ -97,3 +97,21 @@ test("fallback pins use the pinned agent's mark and empty workspaces keep their 
     assert.equal(mark.props.bucket, id === "parent" ? "waiting" : id === "child" ? "done" : "running");
   }
 });
+
+test("waiting uses a static muted hourglass and retains its accessible label", () => {
+  const { StatusMark } = loadClient("client/marks.tsx", [], {
+    modules: {
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+    },
+  });
+  for (const muted of ["#737681", "#b5b7bf"]) {
+    const mark = StatusMark({ bucket: "waiting", p: { muted, running: "#268ae0" } });
+    assert.equal(mark.props.accessibilityLabel, "statusWaiting");
+    const icon = mark.props.children;
+    assert.equal(icon.type, "Icon");
+    assert.equal(icon.props.name, "Hourglass");
+    assert.equal(icon.props.size, 14);
+    assert.equal(icon.props.color, muted);
+  }
+});
