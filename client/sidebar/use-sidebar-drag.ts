@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { PanResponder, type ScrollView, type View } from "react-native";
+import type { PinGroup, PinGroupAction } from "../../shared/pin-groups";
 import { dropIndex, move, placeAt, type BlockLayout } from "../../shared/project-order";
 import {
   computeProjectIndex,
@@ -13,10 +14,19 @@ import type { ProjectOrder } from "../project-order";
 import { reorderSection, sectionSaved } from "../sidebar-visibility";
 import { dragItemKey, isProjectsGroup, projectsGroup, type DragTarget, type ProjectIndexEntry } from "../tree/context";
 
+// Separate sibling lists for the groups themselves and for each group's visible members.
+export const PIN_GROUPS = "__pin_groups__";
+const PIN_MEMBERS = "__pin_members__:";
+export const pinMembersGroup = (id: string) => PIN_MEMBERS + id;
+const isPinList = (group: string) => group === PIN_GROUPS || group.startsWith(PIN_MEMBERS);
+
 interface SidebarDragOptions {
   compact: boolean;
   canDragProjects: boolean;
   canDragSessions: boolean;
+  /** Present only when the pinned section is available for reordering. */
+  pinGroups?: readonly PinGroup[];
+  editPinGroups?(action: PinGroupAction): void;
   blocks: readonly { readonly projectKey: string }[];
   hostOf(key: string): string | null;
   rootOf(key: string): string;
@@ -27,12 +37,15 @@ interface SidebarDragOptions {
 
 /** Owns list geometry, manual ordering and desktop gestures. Drag frames update only affected rows. */
 export function useSidebarDrag({
-  compact, canDragProjects, canDragSessions, blocks, hostOf, rootOf, baseOrder, hiddenRoots, order,
+  compact, canDragProjects, canDragSessions, pinGroups, editPinGroups, blocks, hostOf, rootOf, baseOrder, hiddenRoots, order,
 }: SidebarDragOptions) {
   const canDragProjectsRef = useRef(canDragProjects);
   canDragProjectsRef.current = canDragProjects;
   const canDragSessionsRef = useRef(canDragSessions);
   canDragSessionsRef.current = canDragSessions;
+  const canDragPins = !compact && !!editPinGroups && !!pinGroups;
+  const canDragPinsRef = useRef(canDragPins);
+  canDragPinsRef.current = canDragPins;
   // A project moves among its own host's projects: a place in another host's section would not show.
   const sectionOf = useCallback(
     (key: string) => blocks.filter((b) => hostOf(b.projectKey) === hostOf(key)),
@@ -94,8 +107,9 @@ export function useSidebarDrag({
     ({ group, key }: DragTarget, dy: number) => {
       const all = groupBlocks(group);
       const at = dropIndex(all, key, dy);
-      if (at < 0 || at === all.findIndex((b) => b.key === key)) return null;
-      return { all, at };
+      const from = all.findIndex((b) => b.key === key);
+      if (at < 0 || at === from) return null;
+      return { all, at, from };
     },
     [groupBlocks],
   );
@@ -186,6 +200,23 @@ export function useSidebarDrag({
       const dy = a ? rawDy + scroll.current.y - a.startScroll : rawDy;
       const land = landing(target, dy);
       if (!land) return;
+      if (isPinList(target.group)) {
+        const rows = registry.current.get(target.group);
+        if (!canDragPins || !rows?.get(target.key)?.item) return;
+        const groupId = target.group === PIN_GROUPS ? null : target.group.slice(PIN_MEMBERS.length);
+        const keys = groupId === null ? pinGroups.map((g) => g.id) : pinGroups.find((g) => g.id === groupId)?.keys;
+        if (!keys?.includes(target.key)) return;
+        // Move next to the crossed sibling. A downward drop at the end of a visible
+        // batch belongs before its first hidden member, not at the end of the saved list.
+        const sibling = land.all[land.at]!.key;
+        const index = keys.indexOf(sibling);
+        if (index < 0 || !rows.get(sibling)?.item) return;
+        const before = land.at > land.from ? keys[index + 1] ?? null : sibling;
+        editPinGroups(groupId === null
+          ? { type: "move-group", id: target.key, beforeId: before }
+          : { type: "move-pin", key: target.key, groupId, beforeKey: before });
+        return;
+      }
       const shown = land.all.map((b) => b.key);
       if (isProjectsGroup(target.group)) {
         // Within the dragged project's host section; other hosts' places are left as they are.
@@ -197,8 +228,16 @@ export function useSidebarDrag({
         order.saveNodes(target.group, placeAt(shown, [], target.key, land.at));
       }
     },
-    [dragItemsStore, landing, hostOf, order, baseOrder, rootOf, hiddenRoots, stopTimer],
+    [dragItemsStore, landing, hostOf, order, baseOrder, rootOf, hiddenRoots, stopTimer, canDragPins, pinGroups, editPinGroups],
   );
+  useEffect(() => {
+    // Changing views may unmount the pin rows before a pointer-release event arrives.
+    const target = pressedRef.current;
+    if (!canDragPins && target && isPinList(target.group)) {
+      pressedRef.current = null;
+      if (active.current) dragEnd(target, null);
+    }
+  }, [canDragPins, dragEnd]);
   const guard = useCallback(
     <A extends unknown[]>(fn: (...args: A) => void) =>
       (...args: A) => {
@@ -234,6 +273,7 @@ export function useSidebarDrag({
           if (compactRef.current || target === null) return false;
           const isProject = isProjectsGroup(target.group);
           if (Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx)) {
+            if (isPinList(target.group)) return canDragPinsRef.current && (registry.current.get(target.group)?.size ?? 0) > 1;
             return isProject ? canDragProjectsRef.current : canDragSessionsRef.current;
           }
           return false;
@@ -270,7 +310,8 @@ export function useSidebarDrag({
 
   const scrollToRow = useCallback((key: string) => {
     let head: View | null = null;
-    for (const byKey of registry.current.values()) {
+    for (const [group, byKey] of registry.current) {
+      if (isPinList(group)) continue; // A jump targets the flashed tree row, not a pinned copy.
       head = byKey.get(key)?.head ?? null;
       if (head) break;
     }

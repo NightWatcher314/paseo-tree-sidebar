@@ -6,6 +6,7 @@ import type { PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { worktreeKey, type WorktreeInfo } from "../../shared/project-rpc";
 import { type Lane, type TreeNode } from "../../shared/tree";
+import { workspacePinKey } from "../../shared/pin-groups";
 import { shownBranches } from "../../shared/sidebar-perf";
 import { worktreeBadge, worktreeColor, type Palette, type WorktreeBadgeSpec } from "../look";
 import { renderSessionContent, TerminalCount } from "./session-content";
@@ -166,7 +167,9 @@ function WorkspaceRowBody({
     } else {
       work.push(paseo.workspaces.ref(reference).setPinned(!rowPinned));
     }
-    Promise.all(work).catch(() => toast.error(te("pinFailed")));
+    Promise.all(work).then(() => {
+      if (rowPinned && ws?.pinned) ctx.forgetWorkspacePin(reference.key);
+    }).catch(() => toast.error(te("pinFailed")));
   };
   const open_ = () => {
     if (reference) {
@@ -286,6 +289,13 @@ function WorkspaceRowBody({
       },
       levelPinItem(node.key, ctx, te),
     ];
+    if (settings.showPinnedSection && (rootAgent || ws.pinned)) {
+      const key = rootAgent && (topPinned || !ws.pinned) ? rootAgent.key : workspacePinKey(reference.key);
+      items.push({
+        id: "pin-group", label: te(rowPinned ? "pinGroupChoose" : "pinGroupAdd"), icon: "FolderInput",
+        onPress: () => ctx.choosePinGroup(key, label),
+      });
+    }
     if (rootAgent && ctx.focusedKey !== node.key) {
       items.unshift({ id: "focus-session", label: te("focusSession"), icon: "Focus", onPress: () => ctx.focusSession(node.key, label) });
     }
@@ -691,6 +701,12 @@ function AgentRowBody({
       },
       levelPinItem(node.key, ctx, te),
     ];
+    if (settings.showPinnedSection) {
+      items.push({
+        id: "pin-group", label: te(pinned ? "pinGroupChoose" : "pinGroupAdd"), icon: "FolderInput",
+        onPress: () => ctx.choosePinGroup(reference.key, agent.label),
+      });
+    }
     if (ctx.focusedKey !== node.key) {
       items.unshift({ id: "focus-session", label: te("focusSession"), icon: "Focus", onPress: () => ctx.focusSession(node.key, agent.label) });
     }

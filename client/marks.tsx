@@ -110,7 +110,7 @@ export function StatusRing({ color, hollow = false }: { color: string; hollow?: 
   );
 }
 
-const STATUS_LABEL = {
+export const STATUS_LABEL = {
   needs_input: "statusNeedsInput",
   failed: "statusFailed",
   running: "statusRunning",

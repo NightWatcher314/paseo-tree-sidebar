@@ -6,6 +6,8 @@ A [Paseo](https://paseo.sh) sidebar for running many coding agents at once. Sub-
 
 ## What it does
 
+- **Inspect a count capsule.** Hover or long-press to see active tasks, then select one to open it. Click the capsule to fold as usual.
+- **Group your pins.** Choose **Pin to group…** in a session menu. Each named group has its own order, activity summary and fold state. Removing a group keeps the sessions pinned.
 - **Focus a branch.** Right-click or long-press a session to focus it, search its descendants or start a child. Return with the breadcrumb to restore your previous view.
 - **Review closed branches.** Closed child sessions fold into their own group. Review and confirm an archive by last activity across each branch.
 - **A tree by who started what.** Nested sessions, provider sub-agents, shells and heartbeats show under their parent. Work that lives in another project leaves a pointer row there.

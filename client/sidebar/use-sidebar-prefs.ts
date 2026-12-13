@@ -11,20 +11,16 @@ import {
 } from "../../shared/sidebar-settings";
 import {
   EMPTY_COLLAPSE_STATE,
+  applySidebarAction,
+  changeSidebarState,
   getSidebarState,
   isNodeExplicitlyOpen,
   isProjectExplicitlyOpen,
-  setNodeOpenState,
-  setProjectsCollapsed as setProjectsCollapsedIn,
-  setSidebarState,
-  toggleNodeOpenState,
-  toggleProjectCollapsed,
+  type SidebarAction,
   type SidebarCollapseState,
   isGroupOpen as isGroupOpenIn,
-  toggleGroupOpen,
-  toggleLevelPin as toggleLevelPinIn,
-  setTopPins,
 } from "../../shared/sidebar-state";
+import type { PinGroupAction } from "../../shared/pin-groups";
 import { extText } from "./ext-strings";
 import { markToggle } from "../tree/reveal";
 
@@ -239,11 +235,12 @@ export interface SidebarCollapseController {
   toggleLevelPin(nodeKey: string): void;
   /** Pins agents (by ref key) to the pinned section, or unpins them. */
   setTopPinned(agentKeys: readonly string[], pinned: boolean): void;
+  editPinGroups(action: PinGroupAction): void;
 }
 
 export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCollapseController {
   const get = useRpc(getSidebarState);
-  const set = useRpc(setSidebarState);
+  const change = useRpc(changeSidebarState);
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t } = useTranslation(extText);
@@ -257,18 +254,36 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
 
   const current = query.data ?? EMPTY_COLLAPSE_STATE;
 
-  const commit = useCallback(
-    (updater: (prev: SidebarCollapseState) => SidebarCollapseState) => {
-      const previous = queryClient.getQueryData<SidebarCollapseState>(STATE_KEY) ?? EMPTY_COLLAPSE_STATE;
-      const next = updater(previous);
-      queryClient.setQueryData<SidebarCollapseState>(STATE_KEY, next);
-      set(next).catch(() => {
-        queryClient.setQueryData(STATE_KEY, previous);
-        toast.error(t("stateSaveFailed"));
-      });
-    },
-    [queryClient, set, toast, t],
-  );
+  // Publish gestures immediately. Serialize their RPCs, rebasing the remaining optimistic
+  // changes on each server response so a failed save cannot undo a later click.
+  const pending = useRef<SidebarAction[]>([]);
+  const latest = useRef({ get, change, toast, t, queryClient });
+  latest.current = { get, change, toast, t, queryClient };
+  const commit = useCallback((action: SidebarAction) => {
+    const queue = pending.current;
+    const { queryClient } = latest.current;
+    const previous = queryClient.getQueryData<SidebarCollapseState>(STATE_KEY) ?? EMPTY_COLLAPSE_STATE;
+    queue.push(action);
+    queryClient.setQueryData(STATE_KEY, applySidebarAction(previous, action));
+    if (queue.length > 1) return;
+
+    async function flush() {
+      let confirmed = previous;
+      while (queue.length) {
+        try {
+          confirmed = await latest.current.change(queue[0]!);
+        } catch {
+          const { toast, t, get } = latest.current;
+          toast.error(t("stateSaveFailed"));
+          // The daemon may have committed even when its response was lost. Never repeat a toggle.
+          confirmed = await get({}).catch(() => confirmed);
+        }
+        queue.shift();
+        queryClient.setQueryData(STATE_KEY, queue.reduce(applySidebarAction, confirmed));
+      }
+    }
+    void flush();
+  }, []);
 
   const isProjectOpen = useCallback(
     (projectStableKey: string) => isProjectExplicitlyOpen(projectStableKey, current),
@@ -284,7 +299,7 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
   const toggleProject = useCallback(
     (projectStableKey: string) => {
       markToggle();
-      commit((prev) => toggleProjectCollapsed(prev, projectStableKey));
+      commit({ type: "toggle-project", key: projectStableKey });
     },
     [commit],
   );
@@ -292,7 +307,7 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
   const setProjectsCollapsed = useCallback(
     (projectStableKeys: readonly string[], collapsed: boolean) => {
       markToggle();
-      commit((prev) => setProjectsCollapsedIn(prev, projectStableKeys, collapsed));
+      commit({ type: "set-projects", keys: [...projectStableKeys], collapsed });
     },
     [commit],
   );
@@ -300,7 +315,7 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
   const toggleNode = useCallback(
     (nodeKey: string, hasChildren: boolean) => {
       markToggle();
-      commit((prev) => toggleNodeOpenState(prev, nodeKey, hasChildren, defaultCollapseSubagents));
+      commit({ type: "toggle-node", key: nodeKey, hasChildren, defaultClosed: defaultCollapseSubagents });
     },
     [commit, defaultCollapseSubagents],
   );
@@ -308,7 +323,7 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
   const setNodeOpen = useCallback(
     (nodeKey: string, open: boolean) => {
       markToggle();
-      commit((prev) => setNodeOpenState(prev, nodeKey, open, defaultCollapseSubagents));
+      commit({ type: "set-node", key: nodeKey, open, defaultClosed: defaultCollapseSubagents });
     },
     [commit, defaultCollapseSubagents],
   );
@@ -316,16 +331,21 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
   const isGroupOpen = useCallback((key: string) => isGroupOpenIn(key, current), [current]);
   const toggleGroup = useCallback((key: string) => {
     markToggle();
-    commit((prev) => toggleGroupOpen(prev, key));
+    commit({ type: "toggle-group", key });
   }, [commit]);
-  const toggleLevelPin = useCallback((key: string) => commit((prev) => toggleLevelPinIn(prev, key)), [commit]);
+  const toggleLevelPin = useCallback((key: string) => commit({ type: "toggle-level-pin", key }), [commit]);
   const setTopPinned = useCallback(
-    (agentKeys: readonly string[], pinned: boolean) => commit((prev) => setTopPins(prev, agentKeys, pinned)),
+    (agentKeys: readonly string[], pinned: boolean) => commit({ type: "set-top-pins", keys: [...agentKeys], pinned }),
     [commit],
   );
 
+  const editPinGroups = useCallback((action: PinGroupAction) => {
+    if (action.type === "toggle") markToggle();
+    commit({ type: "pin-group", action });
+  }, [commit]);
+
   return useMemo(
-    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, toggleLevelPin, setTopPinned }),
-    [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, toggleLevelPin, setTopPinned],
+    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, toggleLevelPin, setTopPinned, editPinGroups }),
+    [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, toggleLevelPin, setTopPinned, editPinGroups],
   );
 }

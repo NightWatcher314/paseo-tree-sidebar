@@ -2,19 +2,21 @@ import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   useAgent,
-  useAgents,
   usePaseo,
   useTranslation,
   useWorkspace,
-  useWorkspaces,
   type AgentRef,
   type PluginSidebarViewProps,
   type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
-import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import type { SidebarGeometry, SidebarSettings } from "../../shared/sidebar-settings";
-import { comparePinnedDesc } from "../../shared/sidebar-perf";
+import { isWorkspacePin } from "../../shared/pin-groups";
+import type { buildPinLayout, PinItem } from "../../shared/pin-layout";
+import { PinGroupBlock, type PinGroupControls } from "./pin-group";
+import { pinMembersGroup } from "./use-sidebar-drag";
+import { PinnedTreeRow } from "../tree/node";
+import type { Ctx } from "../tree/context";
 import { useKeyed, type KeyedStore } from "../keyed-store";
 import { selectionColors, type Bucket, type Palette } from "../look";
 import { ProviderMark, StatusMark } from "../marks";
@@ -22,128 +24,67 @@ import { ContextMenuArea, type ContextMenuItem } from "./context-menu";
 import { extText } from "./ext-strings";
 import { runAiRetitle } from "../retitle";
 import { CardLine, CardTitle, RowCard, useRowCard } from "../tree/hover-card";
-import { ELBOW_PIN_HALF, ELBOW_PIN_HEIGHT, SOLID_PIN_SVG, SUB_LINE } from "../tree/row";
-
-const NEVER = () => false;
-
-const visiblePinned = (w: PluginWorkspaceSnapshot) => !w.background && !w.archivingAt && w.pinnedAt !== null;
+import { DragItem, useDragSource, ELBOW_PIN_HALF, ELBOW_PIN_HEIGHT, SOLID_PIN_SVG, SUB_LINE } from "../tree/row";
 
 export const PinnedSection = memo(function PinnedSection({
-  getView,
-  openWorkspaceRow,
-  openAgentRow,
-  compact,
-  activeRow,
-  agentBuckets,
-  retitleAvailable,
-  p,
-  g,
-  settings,
-  resolveRootAgent,
-  onOpenContextMenu,
-  renderTreeRow,
-  topPins,
-  setTopPinned,
-}: {
-  getView(): PluginSidebarViewProps;
-  openWorkspaceRow?(
-    workspace: WorkspaceRef,
-    rootAgent?: AgentRef | null,
-    options?: { readonly allowLightweight?: boolean },
-  ): void;
-  openAgentRow?(agent: AgentRef): void;
-  compact: boolean;
-  activeRow: KeyedStore<boolean>;
-  agentBuckets: KeyedStore<Bucket>;
-  retitleAvailable(hostId: string | null | undefined): boolean;
-  p: Palette;
-  g: SidebarGeometry;
-  settings: SidebarSettings;
-  resolveRootAgent(workspaceKey: string): AgentRef | null;
-  onOpenContextMenu(title: string, x: number, y: number, items: readonly ContextMenuItem[], details?: ReactNode): void;
-  /** The tree's own row for this key, with the rows under it; null when the tree does not draw it
-   *  (a hidden project, a session outside the tree), which falls back to a plain pinned row. */
-  renderTreeRow?(nodeKey: string): ReactNode | null;
-  /** Agent ref keys pinned here, oldest pin first (saved in the sidebar state). */
-  topPins: readonly string[];
-  setTopPinned(agentKeys: readonly string[], pinned: boolean): void;
+  layout, ctx, pinnedCtx, activity, showDialog, edit,
+}: PinGroupControls & {
+  layout: ReturnType<typeof buildPinLayout>;
+  pinnedCtx: Ctx;
 }) {
-  const show = settings.showPinnedSection;
-  const pinnedRefs = useWorkspaces({
-    where: show ? visiblePinned : NEVER,
-    orderBy: comparePinnedDesc,
-  });
-  // Agents pinned by this sidebar, newest pin first; a pin whose agent is gone shows nothing.
-  const pinOrder = useMemo(() => new Map(topPins.map((key, i) => [key, i] as const)), [topPins]);
-  const wherePinnedAgent = useCallback(
-    (a: PluginAgentSnapshot) => !a.background && pinOrder.has(a.ref.key),
-    [pinOrder],
-  );
-  const pinnedAgents = [...useAgents({ where: show && topPins.length > 0 ? wherePinnedAgent : NEVER })].sort(
-    (a, b) => (pinOrder.get(b.key) ?? 0) - (pinOrder.get(a.key) ?? 0),
-  );
-  const pinnedAgentKeys = new Set(pinnedAgents.map((ref) => ref.key));
-  // A workspace pinned before pins moved to agents, unless its row's agent is pinned itself.
-  const legacy = pinnedRefs.filter((ref) => {
-    const root = resolveRootAgent(ref.key);
-    return !root || !pinnedAgentKeys.has(root.key);
-  });
-
-  if (!show || (legacy.length === 0 && pinnedAgents.length === 0)) return null;
-
+  const { t } = useTranslation(extText);
+  const { sections, loose } = layout;
+  const ids = useMemo(() => sections.map(({ group }) => group.id), [sections]);
+  const renderMember = useCallback((item: PinItem, groupId?: string) =>
+    <PinMember key={item.key} item={item} groupId={groupId} ctx={ctx} pinnedCtx={pinnedCtx} />, [ctx, pinnedCtx]);
+  if (!ctx.settings.showPinnedSection || (!loose.length && !sections.length)) return null;
   return (
-    <View
-      style={{
-        paddingBottom: 6,
-        marginBottom: Math.max(4, g.projectBlockGap - 2),
-        borderBottomWidth: 1,
-        borderBottomColor: p.guide,
-      }}
-    >
-      {pinnedAgents.map((ref) => (
-        <PinnedAgentRow
-          key={ref.key}
-          renderTreeRow={renderTreeRow}
-          agentRef={ref}
-          resolveRootAgent={resolveRootAgent}
-          getView={getView}
-          openWorkspaceRow={openWorkspaceRow}
-          openAgentRow={openAgentRow}
-          compact={compact}
-          activeRow={activeRow}
-          agentBuckets={agentBuckets}
-          retitleAvailable={retitleAvailable}
-          p={p}
-          g={g}
-          settings={settings}
-          onOpenContextMenu={onOpenContextMenu}
-          setTopPinned={setTopPinned}
-        />
+    <View style={{ paddingBottom: 6, marginBottom: Math.max(4, ctx.g.projectBlockGap - 2), borderBottomWidth: 1, borderBottomColor: ctx.p.guide }}>
+      {sections.map((section) => (
+        <PinGroupBlock key={section.group.id} section={section} ids={ids} ctx={ctx} activity={activity}
+          showDialog={showDialog} edit={edit} renderMember={renderMember} />
       ))}
-      {legacy.map((ref) => renderTreeRow?.(ref.key) ?? (
-        <PinnedRow
-          key={ref.key}
-          reference={ref}
-          rootRef={resolveRootAgent(ref.key)}
-          getView={getView}
-          openWorkspaceRow={openWorkspaceRow}
-          openAgentRow={openAgentRow}
-          compact={compact}
-          activeRow={activeRow}
-          agentBuckets={agentBuckets}
-          retitleAvailable={retitleAvailable}
-          p={p}
-          g={g}
-          settings={settings}
-          onOpenContextMenu={onOpenContextMenu}
-          setTopPinned={setTopPinned}
-        />
-      ))}
+      {sections.length && loose.length ? (
+        <Text style={{ color: ctx.p.muted, fontSize: ctx.g.subFontSize, paddingHorizontal: 9, paddingVertical: 6 }}>{t("pinGroupLoose")}</Text>
+      ) : null}
+      {loose.map((item) => renderMember(item))}
     </View>
   );
 });
 
+const PinMember = memo(function PinMember({ item, groupId, ctx, pinnedCtx }: {
+  item: PinItem;
+  groupId?: string;
+  ctx: Ctx;
+  pinnedCtx: Ctx;
+}) {
+  const node = useKeyed(ctx.fullNodes, item.node.key);
+  const pinDrag = useMemo(() => groupId && !ctx.compact && !ctx.selectionActive
+    ? { ctx, target: { group: pinMembersGroup(groupId), key: item.key } }
+    : undefined, [groupId, item.key, ctx]);
+  const source = useDragSource(!node && pinDrag ? pinDrag.target : null, ctx);
+  if (node) return <PinnedTreeRow node={node} pinDrag={pinDrag} ctx={pinnedCtx} />;
+  const workspace = ctx.workspaceRefs.get(item.workspaceKey);
+  if (!workspace) return null;
+  const fallback = (
+    <PinnedRow reference={workspace}
+      rootRef={item.agentKey ? ctx.agentRefs.get(item.agentKey) ?? null : null}
+      agentPinned={isWorkspacePin(item.key) ? false : item.node.kind === "workspace" ? "carrier" : "agent"}
+      getView={ctx.getView} openWorkspaceRow={ctx.openWorkspaceRow} openAgentRow={ctx.openAgentRow}
+      compact={ctx.compact} activeRow={ctx.activeRow} agentBuckets={ctx.agentBuckets}
+      retitleAvailable={ctx.retitleAvailable} p={ctx.p} g={ctx.g} settings={ctx.settings}
+      onOpenContextMenu={ctx.openContextMenu} setTopPinned={ctx.setTopPinned} guard={ctx.guard}
+      choosePinGroup={ctx.choosePinGroup} forgetWorkspacePin={ctx.forgetWorkspacePin} pinKey={item.key}
+    />
+  );
+  return pinDrag ? <DragItem ctx={ctx} target={pinDrag.target} inset={4}><View {...source}>{fallback}</View></DragItem> : fallback;
+});
+
 type PinnedRowProps = {
+  pinKey: string;
+  guard: Ctx["guard"];
+  choosePinGroup: Ctx["choosePinGroup"];
+  forgetWorkspacePin: Ctx["forgetWorkspacePin"];
   reference: WorkspaceRef;
   rootRef: AgentRef | null;
   /** Pinned on the agent (unpinning clears the agent's pin). "agent" reads as the agent's name;
@@ -172,26 +113,6 @@ interface PinnedRootAgentSnapshot {
   readonly title: string | null;
 }
 
-/** An agent pinned by this sidebar, drawn as a pinned row of its workspace that opens it. */
-function PinnedAgentRow({
-  agentRef,
-  resolveRootAgent,
-  renderTreeRow,
-  ...rest
-}: Omit<PinnedRowProps, "reference" | "rootRef" | "agentPinned"> & {
-  agentRef: AgentRef;
-  resolveRootAgent(workspaceKey: string): AgentRef | null;
-  renderTreeRow?(nodeKey: string): ReactNode | null;
-}) {
-  const workspace = useAgent(agentRef, (a) => a.workspace);
-  if (!workspace) return null;
-  // The agent whose row carries its workspace reads as that row does: workspace title first.
-  const carrier = resolveRootAgent(workspace.key)?.key === agentRef.key;
-  const treeRow = renderTreeRow?.(carrier ? workspace.key : agentRef.key);
-  if (treeRow) return <>{treeRow}</>;
-  return <PinnedRow reference={workspace} rootRef={agentRef} agentPinned={carrier ? "carrier" : "agent"} {...rest} />;
-}
-
 const PinnedRow = memo(function PinnedRow(props: PinnedRowProps) {
   if (props.rootRef) return <PinnedRowWithAgent {...props} rootRef={props.rootRef} />;
   return <PinnedRowBody {...props} rootAgent={null} />;
@@ -209,6 +130,7 @@ function PinnedRowBody({
   reference,
   rootRef,
   agentPinned = false,
+  pinKey, choosePinGroup, forgetWorkspacePin, guard,
   getView,
   openWorkspaceRow,
   openAgentRow,
@@ -283,7 +205,9 @@ function PinnedRowBody({
     const work: Promise<unknown>[] = [];
     if (agentPinned && rootRef) setTopPinned([rootRef.key], false);
     if (!agentPinned || ws.pinned) work.push(paseo.workspaces.ref(reference).setPinned(false));
-    Promise.all(work).catch(() => toast.error(te("pinFailed")));
+    Promise.all(work).then(() => {
+      if (ws.pinned) forgetWorkspacePin(reference.key);
+    }).catch(() => toast.error(te("pinFailed")));
   };
 
   const buildMenuItems = (): ContextMenuItem[] => {
@@ -295,6 +219,7 @@ function PinnedRowBody({
         onPress: unpin,
       },
     ];
+    items.push({ id: "pin-group", label: te("pinGroupChoose"), icon: "FolderInput", onPress: () => choosePinGroup(pinKey, label) });
     if (retitleAvailable(reference.hostId)) {
       items.push({
         id: "ai-retitle",
@@ -341,7 +266,7 @@ function PinnedRowBody({
         ref={details.ref}
         accessibilityRole="button"
         accessibilityLabel={`${te("pinnedTag")}: ${label}`}
-        onPress={openRow}
+        onPress={guard(openRow)}
         onLongPress={compact ? () => onOpenContextMenu(label, 16, 16, buildMenuItems(), detailLines) : undefined}
         onPressIn={compact ? undefined : details.close}
         onPointerEnter={

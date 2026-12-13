@@ -2,14 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadClient } from "./helpers/client-sandbox.ts";
 import * as sessionStatus from "../shared/session-status.ts";
+import * as capsule from "../shared/capsule-details.ts";
+import { createKeyedStore } from "../client/keyed-store.ts";
+import type { AgentDetails } from "../client/agent-activity.ts";
 
 function observe(react: unknown, plugin: object) {
+  const store = createKeyedStore<AgentDetails>();
   const client = loadClient("client/agent-activity.ts", [], {
     react,
-    modules: { "@getpaseo/plugin/client": plugin, "../shared/session-status": sessionStatus },
+    modules: { "@getpaseo/plugin/client": plugin, "../shared/session-status": sessionStatus, "../shared/capsule-details": capsule },
     globals: { AbortController, Map, Set },
   });
-  client.useAgentActivity();
+  client.useAgentActivity(store);
+  return store;
 }
 
 test("agent activity subscription tracks snapshots and updates per host and stops after cleanup", async () => {
@@ -32,7 +37,7 @@ test("agent activity subscription tracks snapshots and updates per host and stop
       return { subscription: { subscribe: (handlers: Callbacks) => callbacks.set(id, handlers), release: async () => {} } };
     } } }),
   };
-  observe(react, plugin);
+  const details = observe(react, plugin);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual([...callbacks.keys()].sort(), ["one", "two"]);
   const one = callbacks.get("one")!;
@@ -59,6 +64,7 @@ test("agent activity subscription tracks snapshots and updates per host and stop
   assert.deepEqual([...state.get("one")!], [["parent", "waiting"], ["shell", "waiting"], ["ask", "needs_input"]]);
   const before = state;
   one.update({ type: "agent_update", payload: { kind: "upsert", agent: { ...idle, waitingOn: 1 } } });
+  assert.equal(details.get('["one","parent"]')?.waitingOn, 1);
   assert.equal(state, before, "a count change within waiting keeps the map stable");
   one.update({ type: "agent_update", payload: { kind: "upsert", agent: { ...idle, waitingOn: 0 } } });
   one.update({ type: "agent_update", payload: { kind: "remove", agentId: "gone" } });
@@ -68,7 +74,19 @@ test("agent activity subscription tracks snapshots and updates per host and stop
   ], pageInfo: { nextCursor: null } });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual([...state.get("one")!], [["shell", "waiting"], ["ask", "needs_input"], ["later", "waiting"]]);
+  assert.equal(details.get('["one","gone"]'), undefined);
+  assert.equal(details.get('["one","later"]')?.waitingOn, 1);
+  const running = { ...idle, status: "running", activeTurn: { startedAt: "2026-01-01T00:00:00Z" } };
+  one.update({ type: "agent_update", payload: { kind: "upsert", agent: running } });
+  const turn = details.get('["one","parent"]');
+  assert.equal(turn?.startedAt, running.activeTurn.startedAt);
+  one.update({ type: "agent_update", payload: { kind: "upsert", agent: running } });
+  assert.equal(details.get('["one","parent"]'), turn);
+  one.update({ type: "agent_update", payload: { kind: "upsert", agent: { ...idle, status: "error", lastError: "Timed out: secret" } } });
+  assert.equal(details.get('["one","parent"]')?.failure, "capsuleTimeout");
+  assert.doesNotMatch(JSON.stringify(details.get('["one","parent"]')), /secret/);
   one.snapshot({ entries: [] });
+  assert.equal(details.current().size, 0);
   two.error();
   assert.equal(state.size, 0);
   cleanup!();

@@ -33,6 +33,7 @@ import {
   type SidebarFilter,
 } from "../shared/sidebar-logic";
 import {
+  comparePinnedDesc,
   sameBranchList,
   sameGitWorktree,
   sameLane,
@@ -78,6 +79,9 @@ import {
   BatchArchiveModal,
   BatchBroadcastModal,
 } from "./sidebar/batch-actions";
+import { usePinDialog, PinDialog } from "./sidebar/pin-dialog";
+import { buildPinLayout } from "../shared/pin-layout";
+import { usePinActivity } from "./sidebar/pin-group";
 import { PinnedSection } from "./sidebar/pinned-section";
 import { SidebarFilterEmptyState, SidebarHeader } from "./sidebar/sidebar-header";
 import { useSidebarIndex, useSidebarSearchIndex } from "./sidebar/use-sidebar-index";
@@ -115,7 +119,7 @@ import { useClosedArchive, ClosedArchive } from "./sidebar/closed-archive";
 import { useSessionVisibility } from "./sidebar/use-session-visibility";
 import { useTreeData, visibleAgent, visibleWorkspace } from "./sidebar/use-tree-data";
 import { useSessionStatus } from "./sidebar/use-session-status";
-import { Node, PinnedTreeRow } from "./tree/node";
+import { Node } from "./tree/node";
 import { HostHeader, ProjectBlock } from "./tree/project";
 
 const runTransition = (fn: () => void) => {
@@ -177,7 +181,7 @@ export function NestedSidebar(
   const [worktrees, setWorktrees] = useState<ReadonlyMap<string, GitWorktree>>(() => new Map());
   const {
     projects, byRoot, agentRefs, workspaceRefs, workspaceAgentCount, agentWorkspace, workspaceProject,
-    tree, agentCwds, workspaceDirs, projectAlias, ownHostCwds, ownEntityCwds, rowAgentByWorkspace, resolveRootAgent,
+    tree, agentCwds, workspaceDirs, projectAlias, ownHostCwds, ownEntityCwds, rowAgentByWorkspace,
   } = useTreeData(ownHost, worktrees);
   const [turnWatch, setTurnWatch] = useState<{ count: number; cwds: readonly string[] }>({ count: 0, cwds: [] });
   const activeAgentKeyForWatch = view.active.agent?.key ?? null;
@@ -227,7 +231,7 @@ export function NestedSidebar(
 
   const {
     agentStatus, descendantSummary, unreadAgents, summaryStore, pendingStore, urgentStore, agentBuckets,
-    backgroundWorkAgentsStore, backgroundWorkMap,
+    backgroundWorkAgentsStore, backgroundWorkMap, agentClosed, agentDetails,
   } = useSessionStatus(tree, projectAlias);
 
   // Refresh a session folder's git branch promptly when an agent turn on this host completes.
@@ -446,7 +450,7 @@ export function NestedSidebar(
   // nested rows stay under their parent, where the lineage is. `fullBlocks` keeps every row for the
   // pinned section, branch summaries, selection and the active path.
   const isPinnedWorkspace = useCallback((w: PluginWorkspaceSnapshot) => inTree(w) && w.pinnedAt !== null, [inTree]);
-  const pinnedWorkspaces = useWorkspaces({ where: isPinnedWorkspace });
+  const pinnedWorkspaces = useWorkspaces({ where: isPinnedWorkspace, orderBy: comparePinnedDesc });
   const blocks = useMemo(() => {
     if (focused || !settings.showPinnedSection || !settings.pinnedLeaveProject) return fullBlocks;
     const agents = topPinSet;
@@ -510,6 +514,8 @@ export function NestedSidebar(
   } = useSidebarDrag({
     compact: view.layout.compact, canDragProjects, canDragSessions,
     blocks, hostOf, rootOf, baseOrder, hiddenRoots, order,
+    pinGroups: collapse.state.pinGroups,
+    editPinGroups: !focused && !filtering && !reordering && settings.showPinnedSection ? collapse.editPinGroups : undefined,
   });
 
   const isProjectOpen = useCallback(
@@ -843,6 +849,25 @@ export function NestedSidebar(
     if (flashTimer.current) clearTimeout(flashTimer.current);
     flashTimer.current = setTimeout(() => setFlashKey(null), FLASH_MS);
   }, []);
+  const nodeByKey = useMemo(() => {
+    const map = new Map<string, TreeNode>();
+    const walk = (nodes: readonly TreeNode[]) => {
+      for (const node of nodes) {
+        map.set(node.key, node);
+        walk(node.children);
+      }
+    };
+    for (const block of fullBlocks) walk(block.roots);
+    return map;
+  }, [fullBlocks]);
+  const fullNodes = useKeyedStore(nodeByKey);
+  const { dialog, showDialog, choosePinGroup, forgetWorkspacePin } = usePinDialog(collapse.editPinGroups);
+  const { pinGroups, topPins } = collapse.state;
+  const pinLayout = useMemo(() =>
+    buildPinLayout(pinGroups ?? [], topPins, pinnedWorkspaces, agentWorkspace, rowAgentByWorkspace, nodeByKey),
+    [pinGroups, topPins, pinnedWorkspaces, agentWorkspace, rowAgentByWorkspace, nodeByKey],
+  );
+  const pinActivityStore = usePinActivity(pinLayout.sections, agentStatus, descendantSummary, activePath);
   const ctx: Ctx = useMemo(
     () => ({
       getView,
@@ -877,6 +902,11 @@ export function NestedSidebar(
       projectUrgent: urgentStore,
       backgroundWorkAgents: backgroundWorkAgentsStore,
       agentBuckets,
+      fullNodes,
+      agentClosed,
+      agentDetails,
+      choosePinGroup,
+      forgetWorkspacePin,
       worktrees: worktreesStore,
       retitleAvailable,
       subagents,
@@ -963,6 +993,11 @@ export function NestedSidebar(
       urgentStore,
       backgroundWorkAgentsStore,
       agentBuckets,
+      fullNodes,
+      agentClosed,
+      agentDetails,
+      choosePinGroup,
+      forgetWorkspacePin,
       worktreesStore,
       retitleAvailable,
       subagents,
@@ -1019,8 +1054,8 @@ export function NestedSidebar(
 
 
   // Pinned rows are the tree's own rows, drawn again in the pinned section. They fold on their
-  // own (a saved group per row), are not dragged or measured, and leave the project's copy to
-  // carry the row's selection details and jump highlight. Keeping `ctx.g` aligns their leading
+  // own (a saved group per row). Only custom groups and their members can be reordered here.
+  // The project rows carry the row's selection details and jump highlight. Keeping `ctx.g` aligns their leading
   // elbow pin (`x = x0`) and provider mark directly with depth-0 rows in projects below.
   const pinnedCtx: Ctx = useMemo(
     () => ({
@@ -1039,25 +1074,6 @@ export function NestedSidebar(
     }),
     [ctx, pinnedNodeOpenStore],
   );
-  const nodeByKey = useMemo(() => {
-    const map = new Map<string, TreeNode>();
-    const walk = (nodes: readonly TreeNode[]) => {
-      for (const node of nodes) {
-        map.set(node.key, node);
-        walk(node.children);
-      }
-    };
-    for (const block of fullBlocks) walk(block.roots);
-    return map;
-  }, [fullBlocks]);
-  const renderPinnedTreeRow = useCallback(
-    (nodeKey: string) => {
-      const node = nodeByKey.get(nodeKey);
-      return node ? <PinnedTreeRow key={`pin:${nodeKey}`} node={node} ctx={pinnedCtx} /> : null;
-    },
-    [nodeByKey, pinnedCtx],
-  );
-
   const headerHosts = useMemo(
     () => hosts.map((h) => ({ id: h.serverId, label: h.label || h.serverId })),
     [hosts],
@@ -1200,21 +1216,8 @@ export function NestedSidebar(
       ) : null}
       {!reordering && !filtering && !focused ? (
         <PinnedSection
-          getView={getView}
-          openWorkspaceRow={openWorkspaceRow}
-          openAgentRow={openAgentRow}
-          compact={compact}
-          activeRow={activeRowStore}
-          agentBuckets={agentBuckets}
-          retitleAvailable={retitleAvailable}
-          p={p}
-          g={g}
-          settings={settings}
-          resolveRootAgent={resolveRootAgent}
-          onOpenContextMenu={openContextMenu}
-          renderTreeRow={renderPinnedTreeRow}
-          topPins={collapse.state.topPins}
-          setTopPinned={stableSetTopPinned}
+          ctx={ctx} pinnedCtx={pinnedCtx} layout={pinLayout} activity={pinActivityStore}
+          showDialog={showDialog} edit={collapse.editPinGroups}
         />
       ) : null}
       {filtering && displayBlocks.length === 0 ? (
@@ -1249,6 +1252,10 @@ export function NestedSidebar(
         onClear={clearSelection}
         p={p}
       />
+    ) : null}
+    {dialog ? (
+      <PinDialog dialog={dialog} sections={pinLayout.sections} edit={collapse.editPinGroups}
+        close={() => showDialog(null)} p={p} />
     ) : null}
     {closedRequest ? (
       <ClosedArchive request={closedRequest} onClose={cancelClosedArchive} agentRefs={agentRefs} p={p} />

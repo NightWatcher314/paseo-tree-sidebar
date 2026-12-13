@@ -1,5 +1,5 @@
-import { useCallback, useMemo } from "react";
-import { useAgents, useProjects, useWorkspaces, type AgentRef } from "@getpaseo/plugin/client";
+import { useMemo } from "react";
+import { useAgents, useProjects, useWorkspaces } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { worktreeKey } from "../../shared/project-rpc";
 import { buildTree, worktreeProjectAliases, type ProjectRoot, type TreeNode } from "../../shared/tree";
@@ -156,16 +156,8 @@ export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<strin
     for (const block of tree) walk(block.roots);
     return map;
   }, [tree]);
-  const resolveRootAgent = useCallback(
-    (workspaceKey: string): AgentRef | null => {
-      const key = rowAgentByWorkspace.get(workspaceKey);
-      return key ? (agentRefs.get(key) ?? null) : null;
-    },
-    [rowAgentByWorkspace, agentRefs],
-  );
-
   return {
     projects, byRoot, agentRefs, workspaceRefs, workspaceAgentCount, agentWorkspace, workspaceProject,
-    tree, agentCwds, workspaceDirs, projectAlias, ownHostCwds, ownEntityCwds, rowAgentByWorkspace, resolveRootAgent,
+    tree, agentCwds, workspaceDirs, projectAlias, ownHostCwds, ownEntityCwds, rowAgentByWorkspace,
   };
 }
