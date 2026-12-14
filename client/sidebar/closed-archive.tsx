@@ -50,7 +50,7 @@ export function useClosedArchive(store: KeyedStore<ClosedPartition>) {
       targets,
       eligible(key) {
         const live = store.get(parentKey);
-        if (!live) return false;
+        if (!live || key === live.viewedChildKey) return false;
         const i = live.closed.findIndex((node) => node.key === key);
         if (i < 0 || (beforeMs !== undefined && !(live.lastActivityMs[i]! < beforeMs))) return false;
         const node = live.closed[i]!;

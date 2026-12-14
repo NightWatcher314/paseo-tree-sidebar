@@ -6,6 +6,8 @@ export interface ClosedPartition {
   readonly closed: readonly TreeNode[];
   /** Latest activity in each closed subtree, aligned with closed. Unknown dates sort after every cutoff. */
   readonly lastActivityMs: readonly number[];
+  /** Viewing history protects this branch from group archive without changing its position. */
+  readonly viewedChildKey?: string;
 }
 
 export function closedGroupKey(parentKey: string, pinned: boolean): string {
@@ -13,7 +15,7 @@ export function closedGroupKey(parentKey: string, pinned: boolean): string {
 }
 
 export function sameClosedPartition(a: ClosedPartition, b: ClosedPartition): boolean {
-  return a.regular.length === b.regular.length && a.closed.length === b.closed.length &&
+  return a.viewedChildKey === b.viewedChildKey && a.regular.length === b.regular.length && a.closed.length === b.closed.length &&
     a.regular.every((node, i) => node === b.regular[i]) &&
     a.closed.every((node, i) => node === b.closed[i] && a.lastActivityMs[i] === b.lastActivityMs[i]);
 }
@@ -23,6 +25,7 @@ export function partitionClosedSessions(
   blocks: readonly ProjectTree[],
   options: {
     readonly agentStatus: ReadonlyMap<string, AgentStatusEntry>;
+    /** True for the current row and its ancestors. */
     isActive(nodeKey: string): boolean;
     isLevelPinned(nodeKey: string): boolean;
     isTopPinned(agentKey: string): boolean;
@@ -36,7 +39,7 @@ export function partitionClosedSessions(
     const key = node.kind === "agent" ? node.key : node.agentKey;
     const state = key ? options.agentStatus.get(key) : undefined;
     const eligible = key && state?.closed && state.bucket === "done" && !state.activeTurn &&
-      !state.pendingPermission && !options.isActive(node.key) && !options.isLevelPinned(node.key) &&
+      !state.pendingPermission && !options.isLevelPinned(node.key) &&
       !options.isTopPinned(key) && !options.isProtected?.(node);
     let latest = eligible ? (state.lastActivityMs ?? Infinity) : null;
     if (!node.children.length) return latest;
@@ -44,6 +47,7 @@ export function partitionClosedSessions(
     const regular: TreeNode[] = [];
     const closed: TreeNode[] = [];
     const lastActivityMs: number[] = [];
+    let viewedChildKey: string | undefined;
     for (const child of node.children) {
       const time = visit(child);
       if (time === null) {
@@ -51,11 +55,12 @@ export function partitionClosedSessions(
         latest = null;
       } else {
         closed.push(child);
+        if (options.isActive(child.key)) viewedChildKey = child.key;
         lastActivityMs.push(time);
         if (latest !== null) latest = Math.max(latest, time);
       }
     }
-    if (closed.length > 0) partitions.set(node.key, { regular, closed, lastActivityMs });
+    if (closed.length > 0) partitions.set(node.key, { regular, closed, lastActivityMs, viewedChildKey });
     return latest;
   }
 
@@ -66,6 +71,7 @@ export function partitionClosedSessions(
 /** An archive request targets direct children. Each selected branch must satisfy the cutoff in full. */
 export function closedArchiveKeys(partition: ClosedPartition, beforeMs?: number): string[] {
   return partition.closed
-    .filter((_, i) => beforeMs === undefined || partition.lastActivityMs[i]! < beforeMs)
+    .filter((node, i) => node.key !== partition.viewedChildKey &&
+      (beforeMs === undefined || partition.lastActivityMs[i]! < beforeMs))
     .map((node) => node.key);
 }

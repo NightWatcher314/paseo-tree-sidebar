@@ -84,13 +84,15 @@ test("closed archive rechecks resumed, newly nested, and recently active branche
       "@getpaseo/plugin/client/ui": { useToast: () => ({ error: assert.fail }) },
     },
   });
-  const groups = new Map([["root", {
+  const groups = new Map<string, closed.ClosedPartition>([["root", {
     regular: [], closed: [agent("a"), agent("b"), agent("c"), agent("d")], lastActivityMs: [1, 2, 3, 4],
   }]]);
   const ui = mount(() => useClosedArchive(groups), {});
   ui.tree().archiveClosedRows(["a", "b", "c", "d"], "root", 10);
   const request = ui.tree().request;
   assert.equal(request.eligible("a"), true);
+  groups.set("root", { ...groups.get("root")!, viewedChildKey: "a" });
+  assert.equal(request.eligible("a"), false, "a session opened after confirmation must be skipped");
   groups.set("root", { regular: [], closed: [agent("b", agent("new")), agent("c"), agent("d"), agent("e")], lastActivityMs: [2, 11, 4, 5] });
   for (const key of ["a", "b", "c", "e"]) assert.equal(request.eligible(key), false);
   assert.equal(request.eligible("d"), true);

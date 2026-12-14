@@ -23,7 +23,7 @@ test("only fully closed child branches are grouped, preserving sibling order and
     ["active", { ...closed(), activeTurn: true }], ["permission", { ...closed(), pendingPermission: true }],
     ...(["waiting", "running", "needs_input", "failed", "attention"] as const)
       .map((bucket) => [bucket, { ...closed(), bucket }] as const),
-    ...["current", "level", "top", "terminal"].map((key) => [key, closed()] as const),
+    ...["level", "top", "terminal"].map((key) => [key, closed()] as const),
   ]);
   const protectedChildren = [...status.keys()].slice(2).concat("unknown").map((key) => {
     const branch = "parent-" + key;
@@ -42,6 +42,28 @@ test("only fully closed child branches are grouped, preserving sibling order and
   assert.equal(sameClosedPartition(partition, { ...partition, lastActivityMs: [14, 10] }), false);
   assert.equal(sameClosedPartition(partition, { ...partition, closed: [...partition.closed].reverse() }), false);
   assert.equal(sameClosedPartition(partition, { ...partition, regular: [...partition.regular].reverse() }), false);
+});
+
+test("viewing a closed descendant preserves branch order but protects the path until focus moves", () => {
+  const root = agent("root", agent("a"), agent("branch", agent("current")), agent("b"));
+  const blocks = [{ projectKey: "p", roots: [root] }];
+  const agentStatus = new Map(["a", "branch", "current", "b"].map((k) => [k, closed(10)]));
+  const partition = (isActive: (key: string) => boolean) =>
+    partitionClosedSessions(blocks, { ...protections, agentStatus, isActive });
+  const before = partition(() => false).get("root")!;
+  const viewed = partition((key) => key === "current" || key === "branch");
+  const during = viewed.get("root")!;
+  assert.deepEqual(during.closed, before.closed);
+  assert.deepEqual(during.regular, []);
+  assert.equal(sameClosedPartition(before, during), false, "archive choices must update");
+  assert.deepEqual(closedArchiveKeys(during), ["a", "b"]);
+  assert.deepEqual(closedArchiveKeys(during, 20), ["a", "b"]);
+  assert.deepEqual(closedArchiveKeys(viewed.get("branch")!), []);
+  assert.deepEqual(closedArchiveKeys(partition(() => false).get("root")!), ["a", "branch", "b"]);
+  agentStatus.set("current", { bucket: "running", activeTurn: true, closed: false });
+  const resumed = partition(() => false).get("root")!;
+  assert.deepEqual(resumed.regular.map((node) => node.key), ["branch"]);
+  assert.deepEqual(resumed.closed.map((node) => node.key), ["a", "b"]);
 });
 
 test("archive cutoffs use the latest activity in a subtree and exclude unknown dates", () => {
@@ -145,6 +167,8 @@ test("closed groups are lazy, capped, separate from pins, and bypassed during se
   const firstTitle = (tree: unknown) => ({ ...findAll(tree, (el) => el.type === Node)[0]!.props.ctx, p: palette });
   const closedCtx = firstTitle(rows);
   assert.equal(titleStyle(closedCtx, false).color, palette.muted);
+  assert.equal(titleStyle(closedCtx, false).opacity, 0.78, "match the Closed header's muted color");
+  assert.equal(titleStyle(closedCtx, true).opacity, 1);
   assert.equal(titleStyle(closedCtx, true).color, palette.foreground, "hover restores contrast");
   assert.equal(titleStyle(closedCtx, true, true).color, palette.foreground);
   groupOpen.set("pin:closed:parent", true);
@@ -187,13 +211,20 @@ test("range selection follows regular and closed caps, restores protected rows a
     collapse: { isNodeOpen: () => true, isGroupOpen: () => false },
   };
   const folded = useSessionVisibility(options);
-  const visible = ["p", "current", "top", "withTask"];
+  const visible = ["p", "top", "withTask"];
   assert.deepEqual(folded.visibleRowKeys, visible);
-  assert.equal(folded.groupCapsStore.get("pin:closed:p").visible.length, 6);
+  assert.equal(folded.groupCapsStore.get("pin:closed:p").visible.length, 7);
   const expanded = useSessionVisibility({
     ...options, collapse: { ...options.collapse, isGroupOpen: (key: string) => key === "closed:p" },
   });
-  assert.deepEqual(expanded.visibleRowKeys, [...visible, "a", "b", "c"]);
+  assert.deepEqual(expanded.visibleRowKeys, [...visible, "a", "b", "c", "current"]);
+  const browse = (key: string | null) => useSessionVisibility({
+    ...options,
+    activePath: logic.computeActivePath(blocks, null, key),
+    collapse: { ...options.collapse, isGroupOpen: () => true },
+  });
+  assert.deepEqual(browse("b").visibleRowKeys, browse(null).visibleRowKeys, "clicking a visible row keeps its position");
+  assert.deepEqual(closedArchiveKeys(browse("b").closedStore.get("p")), ["a", "c", "d", "e", "f", "current"]);
   assert.deepEqual(useSessionVisibility({ ...options, focused: true }).visibleRowKeys, visible);
   assert.deepEqual(useSessionVisibility({ ...options, filtering: true }).visibleRowKeys, ["p", ...keys]);
 });

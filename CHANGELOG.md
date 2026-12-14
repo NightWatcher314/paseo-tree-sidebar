@@ -7,6 +7,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening history keeps a closed session and its ancestors in place. Group archive skips the
+  branch being viewed. Closed titles now match the muted group heading (#19).
+
 ## [0.18.0] - 2026-12-14
 
 Requires Paseo 0.21.0 or later. Upgrade Paseo before installing this release.
