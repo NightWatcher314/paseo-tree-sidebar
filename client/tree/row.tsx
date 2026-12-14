@@ -726,15 +726,16 @@ export function SubLine({ left, right, height = SUB_LINE }: { left: ReactNode; r
 /** The height of a two-line row's second line. */
 export const SUB_LINE = 16;
 
-export function titleStyle(ctx: Pick<Ctx, "p" | "g" | "settings">, emphasized: boolean, active = false) {
+export function titleStyle(ctx: Pick<Ctx, "p" | "g" | "settings" | "inClosedGroup">, emphasized: boolean, active = false) {
+  const muted = ctx.inClosedGroup && !emphasized && !active;
   return {
     flex: 1,
     minWidth: 0,
-    color: ctx.p.foreground,
+    color: muted ? ctx.p.muted : ctx.p.foreground,
     fontSize: ctx.g.titleFontSize,
     lineHeight: ctx.g.titleLine,
     fontWeight: active && ctx.settings.boldActiveTitle ? "600" : "400",
-    opacity: emphasized ? 1 : 0.78,
+    opacity: emphasized || muted ? 1 : 0.78,
     // The layout stays left to right in every language; without this, react-native-web aligns
     // Arabic text to the right, away from its icon.
     textAlign: "left",

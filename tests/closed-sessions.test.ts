@@ -140,6 +140,16 @@ test("closed groups are lazy, capped, separate from pins, and bypassed during se
   assert.equal(findAll(pinned, (el) => typeName(el) === "ChildRows").length, 0);
   const rows = render(render(root(), "ClosedGroup"), "ChildRows");
   assert.equal(findAll(rows, (el) => el.type === Node).length, 5);
+  const { titleStyle } = loadClient("client/tree/row.tsx");
+  const palette = { foreground: "#222", muted: "#777" };
+  const firstTitle = (tree: unknown) => ({ ...findAll(tree, (el) => el.type === Node)[0]!.props.ctx, p: palette });
+  const closedCtx = firstTitle(rows);
+  assert.equal(titleStyle(closedCtx, false).color, palette.muted);
+  assert.equal(titleStyle(closedCtx, true).color, palette.foreground, "hover restores contrast");
+  assert.equal(titleStyle(closedCtx, true, true).color, palette.foreground);
+  groupOpen.set("pin:closed:parent", true);
+  const pinnedRows = render(render(root(true), "ClosedGroup"), "ChildRows");
+  assert.equal(titleStyle(firstTitle(pinnedRows), false).color, palette.muted);
   const batch = findAll(rows, (el) => el.type === "Batch")[0]!;
   assert.equal(batch.props.hiddenCount, 80);
   batch.props.onExpand();
@@ -147,7 +157,9 @@ test("closed groups are lazy, capped, separate from pins, and bypassed during se
   groupCaps.set("node:parent", capped);
   const filtered = root(false, true);
   assert.equal(findAll(filtered, (el) => typeName(el) === "ClosedGroup").length, 0);
-  assert.equal(findAll(render(filtered, "ChildRows"), (el) => el.type === Node).length, 5);
+  const searchRows = render(filtered, "ChildRows");
+  assert.equal(findAll(searchRows, (el) => el.type === Node).length, 5);
+  assert.equal(titleStyle(firstTitle(searchRows), false).color, palette.foreground, "search leaves the group");
 });
 
 test("range selection follows regular and closed caps, restores protected rows and searches all children", async () => {

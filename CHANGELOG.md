@@ -23,7 +23,8 @@ Requires Paseo 0.21.0 or later. Upgrade Paseo before installing this release.
 - Focus a session and its descendants, search that branch and create a child from the focus bar.
   Back restores each level's folds, filter, batch limits and scroll offset (#13).
 - Group closed child branches separately with an optional, confirmed archive by last activity.
-  A running or protected descendant keeps its branch visible (#13).
+  Titles in the Closed group use muted text until hovered or selected. A running or protected
+  descendant keeps its branch visible (#13).
 
 ### Changed
 
