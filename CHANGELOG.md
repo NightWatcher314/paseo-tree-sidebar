@@ -7,6 +7,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-14
+
 ### Fixed
 
 - Keep a closed child in its group when opening its tab starts the provider just to load history.
@@ -567,7 +569,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.18.2...HEAD
+[0.18.2]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.2
 [0.18.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.1
 [0.18.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.0
 [0.17.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.17.1
