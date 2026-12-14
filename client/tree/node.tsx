@@ -261,7 +261,12 @@ const ClosedGroup = memo(function ClosedGroup({
   const childContinues = useMemo(() => [...continues, false], [continues]);
   // A synthetic group has no saved drag order. Its rows still register for navigation and selection.
   const closedCtx = useMemo(
-    () => open && ctx.canDragSessions ? { ...ctx, canDragSessions: false, pressed: () => {} } : ctx,
+    () => open ? {
+      ...ctx,
+      inClosedGroup: true,
+      canDragSessions: false,
+      pressed: ctx.canDragSessions ? () => {} : ctx.pressed,
+    } : ctx,
     [ctx, open],
   );
   return (

@@ -223,6 +223,8 @@ export interface Ctx {
   ): void;
   canDragProjects?: boolean;
   canDragSessions: boolean;
+  /** Set only for rows rendered inside an expanded Closed group. */
+  inClosedGroup?: boolean;
   /** True while the sidebar search/filter bar is narrowing the visible tree. */
   filtering?: boolean;
   /** True for ancestor-only rows kept visible as path context while filtering (dimmed slightly). */

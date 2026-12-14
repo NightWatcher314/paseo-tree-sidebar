@@ -7,17 +7,24 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-14
+
+Requires Paseo 0.21.0 or later. Upgrade Paseo before installing this release.
+
 ### Added
 
+- Open workspace terminals and scripts from individual child rows. The count capsule folds them
+  with the branch. The compact count chip remains available in settings (#9).
+- Open Tree Sidebar settings from the sort menu or Command Center.
 - Inspect the tasks in a count capsule on hover or long-press and jump to a session or running
   task. Session time and failure details use the existing host directory subscription (#15).
 - Create named groups in the pinned section. Fold, rename or reorder groups, move pins between
   them and see activity across their branches. Removing a group keeps its pins (#15).
-
 - Focus a session and its descendants, search that branch and create a child from the focus bar.
   Back restores each level's folds, filter, batch limits and scroll offset (#13).
 - Group closed child branches separately with an optional, confirmed archive by last activity.
-  A running or protected descendant keeps its branch visible (#13).
+  Titles in the Closed group use muted text until hovered or selected. A running or protected
+  descendant keeps its branch visible (#13).
 
 ### Changed
 
@@ -25,10 +32,17 @@ features or behavior changes go in a minor release (0.2.0).
   the input filter and still blocks archival. The settings preview uses the live layout and capsule.
 - Separate tree data, status, visibility, selection, navigation and drag handling. Drag frames
   update only the affected row keys. See [list sizing measurements](docs/sidebar-benchmark.md).
-
 - Session marks show the agent's own activity even when folded. A gray hourglass indicates pending
   finish notifications or active background work. The count capsule shows a smaller hollow spinner
   for work below the row and keeps input requests visible first (#10).
+- The sidebar follows Paseo's interface font size and uses native project icons. Pins now sit
+  beside the branch connector on the left.
+
+### Fixed
+
+- Hovering a sub-agent at small font sizes keeps adjacent rows in place. Background tasks
+  reserve room for both the split and stop buttons (#17).
+- The pin button returns to its normal state when the pointer leaves.
 
 ## [0.17.1] - 2026-12-10
 
@@ -541,7 +555,9 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/Mr-DooSun/atrium/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.0
+[0.17.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.17.1
 [0.6.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.4.0
