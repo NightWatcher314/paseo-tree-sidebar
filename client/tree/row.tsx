@@ -735,7 +735,7 @@ export function titleStyle(ctx: Pick<Ctx, "p" | "g" | "settings" | "inClosedGrou
     fontSize: ctx.g.titleFontSize,
     lineHeight: ctx.g.titleLine,
     fontWeight: active && ctx.settings.boldActiveTitle ? "600" : "400",
-    opacity: emphasized || muted ? 1 : 0.78,
+    opacity: emphasized ? 1 : 0.78,
     // The layout stays left to right in every language; without this, react-native-web aligns
     // Arabic text to the right, away from its icon.
     textAlign: "left",
