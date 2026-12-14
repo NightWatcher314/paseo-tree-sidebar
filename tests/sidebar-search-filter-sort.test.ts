@@ -297,6 +297,18 @@ describe("useSidebarIndex and useSidebarSearchIndex lazy subscription invariants
     assert.equal(active.tree().rowMeta.get("w1")?.provider, "claude");
   });
 
+  test("opening stored history does not promote a child in last-activity order", () => {
+    const { mod, mount } = loadIndexHooks();
+    const original = Date.parse("2026-12-07T08:00:00Z");
+    const props = { inTree: () => true, visibleAgent: () => true, sortMode: "last_activity" };
+    const state = mount((p: Any) => mod.useSidebarIndex(p), {
+      ...props, agentStatus: new Map([["a1", { historySortMs: original }]]),
+    });
+    assert.equal(state.tree().get("a1").lastActivityMs, original);
+    state.update({ ...props, agentStatus: new Map() });
+    assert.equal(state.tree().get("a1").lastActivityMs, Date.parse("2026-12-09T02:00:00Z"));
+  });
+
   test("useSidebarIndex subscribes to timestamps when projectSortMode is non-manual even if sortMode is manual", () => {
     const { mod, mount } = loadIndexHooks();
     const idle = mount(

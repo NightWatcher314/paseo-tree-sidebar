@@ -66,6 +66,9 @@ Before merging any client change:
 - `useTreeData` builds the complete forest. `useSessionStatus` groups agent snapshots using
   `shared/session-status.ts`. Only closed sessions include the activity time in their group key.
   Display buckets drive filter matches. Lifecycle flags independently block unsafe archive actions.
+  A tab can update labels and initialize a provider without starting a turn. The previous committed
+  status map preserves closed membership across that transition for the mounted sidebar. The original
+  activity time controls sorting only. Loaded history and its ancestors cannot be group-archived.
 - Focus projects a branch from the sorted forest before hiding pinned roots or applying search.
   Each frame keeps local fold overrides and the previous filter, page limits and scroll offset.
   Pin changes still persist. The full forest owns manual order cleanup, even while focused.

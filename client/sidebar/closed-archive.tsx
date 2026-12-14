@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useAgents, useTranslation, type AgentRef } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { closedArchiveKeys, type ClosedPartition } from "../../shared/closed-sessions";
+import { canArchiveClosedChild, closedArchiveKeys, type ClosedPartition } from "../../shared/closed-sessions";
 import type { TreeNode } from "../../shared/tree";
 import type { KeyedStore } from "../keyed-store";
 import type { Palette } from "../look";
@@ -50,9 +50,9 @@ export function useClosedArchive(store: KeyedStore<ClosedPartition>) {
       targets,
       eligible(key) {
         const live = store.get(parentKey);
-        if (!live || key === live.viewedChildKey) return false;
+        if (!live) return false;
         const i = live.closed.findIndex((node) => node.key === key);
-        if (i < 0 || (beforeMs !== undefined && !(live.lastActivityMs[i]! < beforeMs))) return false;
+        if (i < 0 || !canArchiveClosedChild(live, i, beforeMs)) return false;
         const node = live.closed[i]!;
         const agentKey = node.kind === "agent" ? node.key : node.agentKey;
         return targets.get(key) === agentKey && branchId(node) === signatures.get(key);

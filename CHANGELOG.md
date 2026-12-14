@@ -7,6 +7,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep a closed child in its group when opening its tab starts the provider just to load history.
+  A new turn moves it back to the regular list. Loaded branches stay out of group archive (#19).
+
 ## [0.18.1] - 2026-12-14
 
 ### Fixed
