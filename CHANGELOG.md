@@ -7,6 +7,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-14
+
 ### Fixed
 
 - Opening history keeps a closed session and its ancestors in place. Group archive skips the
@@ -560,7 +562,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.1
 [0.18.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.0
 [0.17.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.17.1
 [0.6.0]: https://github.com/Mr-DooSun/atrium/releases/tag/v0.6.0
