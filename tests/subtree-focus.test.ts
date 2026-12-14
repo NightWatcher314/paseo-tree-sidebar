@@ -93,6 +93,8 @@ test("closed archive rechecks resumed, newly nested, and recently active branche
   assert.equal(request.eligible("a"), true);
   groups.set("root", { ...groups.get("root")!, viewedChildKey: "a" });
   assert.equal(request.eligible("a"), false, "a session opened after confirmation must be skipped");
+  groups.set("root", { ...groups.get("root")!, viewedChildKey: undefined, lastActivityMs: [null, 2, 3, 4] });
+  assert.equal(request.eligible("a"), false, "a loaded history branch stays protected after focus moves");
   groups.set("root", { regular: [], closed: [agent("b", agent("new")), agent("c"), agent("d"), agent("e")], lastActivityMs: [2, 11, 4, 5] });
   for (const key of ["a", "b", "c", "e"]) assert.equal(request.eligible(key), false);
   assert.equal(request.eligible("d"), true);

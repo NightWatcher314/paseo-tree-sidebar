@@ -47,19 +47,21 @@ export function agentBucket(a: AgentState, activity?: AgentActivity): SidebarBuc
   return "done";
 }
 
-/** Only closed agents carry a timestamp in the grouped query. Streaming turns keep their key. */
+/** Keep initialization distinct from running so provider startup cannot mask the first real turn.
+ * Only closed agents carry a timestamp. Streaming turns keep their key. */
 export function agentStatusKey(a: AgentState & Pick<PluginAgentSnapshot, "lastActivityAt">, activity?: AgentActivity): string {
   const unread = a.requiresAttention && a.attentionReason === "finished";
   const closed = a.status === "closed" ? a.lastActivityAt || "closed" : "";
-  return `${agentBucket(a, activity)}|${isAgentTurnActive(a.status) ? 1 : 0}|${activity === "needs_input" ? 1 : 0}|${unread ? 1 : 0}|${closed}`;
+  return `${agentBucket(a, activity)}|${a.status}|${activity === "needs_input" ? 1 : 0}|${unread ? 1 : 0}|${closed}`;
 }
 
 export function parseAgentStatusKey(key: string): AgentStatusEntry & { readonly unread: boolean } {
-  const [bucket, active, pending, unread, closed] = key.split("|");
+  const [bucket, lifecycle, pending, unread, closed] = key.split("|");
   const lastActivityMs = closed ? Date.parse(closed) : undefined;
   return {
     bucket: bucket as SidebarBucket,
-    activeTurn: active === "1",
+    activeTurn: lifecycle === "initializing" || lifecycle === "running",
+    initializing: lifecycle === "initializing",
     pendingPermission: pending === "1",
     unread: unread === "1",
     closed: Boolean(closed),
@@ -80,10 +82,29 @@ export interface AgentStatusEntry {
   readonly bucket: SidebarBucket;
   readonly activeTurn: boolean;
   readonly pendingPermission?: boolean;
+  readonly initializing?: boolean;
+  /** The host loaded a closed runtime for viewing, without a new turn. */
+  readonly historyOnly?: boolean;
+  /** Opening a tab can advance updatedAt before the provider even starts. */
+  readonly historySortMs?: number;
   /** The lifecycle has ended. An idle agent can also display "done" and must stay visible. */
   readonly closed?: boolean;
   /** Last activity of a closed agent, for date-limited archive actions. */
   readonly lastActivityMs?: number;
+}
+
+/** A tab can stamp updatedAt, start the provider and go idle just to list commands.
+ * Only carry a known closed child through that sequence. A real turn clears the marker. */
+export function preserveClosedHistory(previous: AgentStatusEntry | undefined, next: AgentStatusEntry): AgentStatusEntry {
+  if (!previous || (!previous.closed && !previous.historyOnly) || previous.bucket !== "done") return next;
+  const historySortMs = previous.historySortMs ?? previous.lastActivityMs;
+  if (next.closed) {
+    // Keep real activity timestamps for archive cutoffs, even when the sort order is stable.
+    if (!previous.closed || next.bucket !== "done" || historySortMs === next.lastActivityMs) return next;
+    return { ...next, historySortMs };
+  }
+  if (next.bucket !== "done" && !(next.initializing && next.bucket === "running")) return next;
+  return { ...next, historyOnly: true, bucket: "done", activeTurn: false, historySortMs };
 }
 
 export interface NodeDescendantSummary {

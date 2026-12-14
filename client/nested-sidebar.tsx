@@ -374,6 +374,7 @@ export function NestedSidebar(
   );
 
   const nodeMeta = useSidebarIndex({
+    agentStatus,
     inTree,
     visibleAgent,
     sortMode: settings.sortMode,

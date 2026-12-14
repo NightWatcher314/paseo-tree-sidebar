@@ -1,7 +1,7 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useAgents, useWorkspaces } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
-import { agentStatusKey, parseAgentStatusKey, computeDescendantSummaries, sameDescendantSummary, type AgentStatusEntry, type NodeDescendantSummary } from "../../shared/session-status";
+import { agentStatusKey, parseAgentStatusKey, preserveClosedHistory, computeDescendantSummaries, sameDescendantSummary, type AgentStatusEntry, type NodeDescendantSummary } from "../../shared/session-status";
 import { PROJECT_INDICATOR_SEP, computeProjectPendingPermissions, computeProjectUrgency, mergeProjectUrgency, shareUnchanged } from "../../shared/sidebar-perf";
 import type { ProjectTree } from "../../shared/tree";
 import { useAgentActivity, type AgentDetails } from "../agent-activity";
@@ -19,13 +19,14 @@ export function useSessionStatus(tree: readonly ProjectTree[], projectAlias: Rea
     where: visibleAgent,
     groupBy: (a) => agentStatusKey(a, activity.get(a.ref.hostId)?.get(a.ref.id)),
   });
+  const previous = useRef<ReadonlyMap<string, AgentStatusEntry>>(new Map());
   const { descendantSummary, projectPendingPermissions, agentStatus, unreadAgents } = useMemo(() => {
     const statusMap = new Map<string, AgentStatusEntry>();
     const unread = new Set<string>();
     for (const group of agentsByStatus) {
       const entry = parseAgentStatusKey(String(group.key));
       for (const ref of group.items) {
-        statusMap.set(ref.key, entry);
+        statusMap.set(ref.key, preserveClosedHistory(previous.current.get(ref.key), entry));
         if (entry.unread) unread.add(ref.key);
       }
     }
@@ -38,6 +39,7 @@ export function useSessionStatus(tree: readonly ProjectTree[], projectAlias: Rea
       unreadAgents: unread,
     };
   }, [tree, agentsByStatus]);
+  useLayoutEffect(() => { previous.current = agentStatus; }, [agentStatus]);
   // Unchanged values keep their object so only the rows whose numbers moved re-render.
   const sharedSummary = useRef<ReadonlyMap<string, NodeDescendantSummary>>(new Map());
   sharedSummary.current = shareUnchanged(sharedSummary.current, descendantSummary, sameDescendantSummary);
@@ -90,7 +92,10 @@ export function useSessionStatus(tree: readonly ProjectTree[], projectAlias: Rea
   sharedBackgroundWork.current = shareUnchanged(sharedBackgroundWork.current, backgroundWorkMap, (a, b) => a === b);
   const backgroundWorkAgentsStore = useKeyedStore(sharedBackgroundWork.current);
 
-  const agentClosed = useDerivedKeyedStore(agentStatus, (map, key) => map.get(key)?.closed === true);
+  const agentClosed = useDerivedKeyedStore(agentStatus, (map, key) => {
+    const entry = map.get(key);
+    return !!(entry?.closed || entry?.historyOnly);
+  });
   const agentBuckets = useDerivedKeyedStore(agentStatus, (map, key) => map.get(key)?.bucket ?? "done");
 
   return {

@@ -24,11 +24,13 @@ export function useSidebarIndex({
   visibleAgent,
   sortMode,
   projectSortMode = "manual",
+  agentStatus,
 }: {
   inTree: (w: PluginWorkspaceSnapshot) => boolean;
   visibleAgent: (a: PluginAgentSnapshot) => boolean;
   sortMode: SidebarSortMode;
   projectSortMode?: SidebarSortMode;
+  agentStatus?: ReadonlyMap<string, { readonly historySortMs?: number }>;
 }): ReadonlyMap<string, NodeMeta> {
   const needTimestamps = sortMode !== "manual" || projectSortMode !== "manual";
   const needActivity = sortMode === "last_activity" || projectSortMode === "last_activity";
@@ -54,7 +56,10 @@ export function useSidebarIndex({
   const agentGroups = useAgents({
     where: needTimestamps ? agentWhere : NEVER,
     groupBy: needActivity
-      ? (a) => [String(quantizeActivityMs(parseTimestampMs(a.lastActivityAt))), a.createdAt, a.workspace.key].join(SEP)
+      ? (a) => {
+          const activity = agentStatus?.get(a.ref.key)?.historySortMs ?? parseTimestampMs(a.lastActivityAt);
+          return [String(quantizeActivityMs(activity)), a.createdAt, a.workspace.key].join(SEP);
+        }
       : (a) => a.createdAt,
   });
 
