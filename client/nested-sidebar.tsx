@@ -695,7 +695,7 @@ export function NestedSidebar(
     if (stale.length > 0) pruneNodes(stale);
   }, [order.nodes, onlineHostsSet, allLiveSessionKeys, projects.length, workspaceRefs.size, agentRefs.size, pruneNodes]);
 
-  const { unreadUnder, unreadInProject, markRead } = useMarkReadFromSet(fullBlocks, agentRefs, unreadAgents);
+  const { unreadUnder, unreadInProject, markRead, markUnread } = useMarkReadFromSet(fullBlocks, agentRefs, unreadAgents);
 
   const {
     selection, selectionActive, selectedStore, selectedItems, setRowDescriptor, clearSelection, removeSelectedKeys,
@@ -960,6 +960,7 @@ export function NestedSidebar(
       unreadUnder,
       unreadInProject,
       markRead,
+      markUnread,
     }),
     [
       getView,
@@ -1050,6 +1051,7 @@ export function NestedSidebar(
       unreadUnder,
       unreadInProject,
       markRead,
+      markUnread,
     ],
   );
 

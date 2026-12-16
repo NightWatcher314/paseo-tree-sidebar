@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useRef } from "react";
-import { useAgents, useRpc, useTranslation, type AgentRef } from "@getpaseo/plugin/client";
+import { useAgents, useRpc, useTranslation, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { markAgentsRead } from "../shared/agent-rpc";
+import { markAgentsRead, markWorkspaceUnread } from "../shared/agent-rpc";
 import { indexNodes, unreadAgentsIn } from "../shared/mark-read";
 import type { ProjectTree } from "../shared/tree";
 import { sidebarText } from "./sidebar-strings";
@@ -17,6 +17,7 @@ export interface MarkRead {
   /** Unread agents in the project's rows. */
   unreadInProject(projectKey: string): readonly string[];
   markRead(agentKeys: readonly string[]): void;
+  markUnread(workspace: WorkspaceRef): void;
 }
 
 export function useMarkReadFromSet(
@@ -27,6 +28,7 @@ export function useMarkReadFromSet(
   const { t } = useTranslation(sidebarText);
   const toast = useToast();
   const mark = useRpc(markAgentsRead);
+  const unreadRpc = useRpc(markWorkspaceUnread);
   const nodes = useMemo(() => indexNodes(blocks), [blocks]);
   const byProject = useMemo(() => new Map(blocks.map((b) => [b.projectKey, b.roots] as const)), [blocks]);
 
@@ -68,7 +70,17 @@ export function useMarkReadFromSet(
     [mark, toast, t],
   );
 
-  return { unreadUnder, unreadInProject, markRead };
+  const markUnread = useCallback(async ({ hostId, id }: WorkspaceRef) => {
+    try {
+      const { done } = await unreadRpc({ hostId, workspaceId: id });
+      if (done) toast.show(t("markUnreadDone"));
+      else toast.error(t("markUnreadFailed"));
+    } catch {
+      toast.error(t("markUnreadFailed"));
+    }
+  }, [unreadRpc, toast, t]);
+
+  return { unreadUnder, unreadInProject, markRead, markUnread };
 }
 
 export function useMarkRead(blocks: readonly ProjectTree[], agentRefs: ReadonlyMap<string, AgentRef>): MarkRead {

@@ -275,6 +275,7 @@ export interface Ctx {
   unreadInProject(projectKey: string): readonly string[];
   /** Clears these agents' unread marks on their hosts. */
   markRead(agentKeys: readonly string[]): void;
+  markUnread(workspace: WorkspaceRef): void;
 }
 
 export const NO_POINTERS: readonly TreePointer[] = [];

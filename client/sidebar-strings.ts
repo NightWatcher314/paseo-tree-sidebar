@@ -3,6 +3,9 @@ import { defineTranslations } from "@getpaseo/plugin/client";
 
 const en = {
   markRead: "Mark as read",
+  markUnread: "Mark as unread",
+  markUnreadDone: "Marked as unread",
+  markUnreadFailed: "Couldn't mark as unread",
   markReadBelow: "Mark {{n}} as read",
   markReadDone: "Marked {{n}} as read",
   markReadFailed: "Couldn't mark as read",
@@ -93,6 +96,9 @@ const en = {
 
 const zhCN = {
   markRead: "标为已读",
+  markUnread: "标为未读",
+  markUnreadDone: "已标为未读",
+  markUnreadFailed: "无法标为未读",
   markReadBelow: "将 {{n}} 个标为已读",
   markReadDone: "已将 {{n}} 个标为已读",
   markReadFailed: "无法标为已读",
@@ -183,6 +189,9 @@ const zhCN = {
 
 const ko: typeof en = {
   markRead: "읽음으로 표시",
+  markUnread: "읽지 않음으로 표시",
+  markUnreadDone: "읽지 않음으로 표시했습니다",
+  markUnreadFailed: "읽지 않음으로 표시하지 못했습니다",
   markReadBelow: "{{n}}개를 읽음으로 표시",
   markReadDone: "{{n}}개를 읽음으로 표시했습니다",
   markReadFailed: "읽음으로 표시하지 못했습니다",

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { markAgentsRead, renameAgent } from "../shared/agent-rpc.ts";
+import { markAgentsRead, markWorkspaceUnread, renameAgent } from "../shared/agent-rpc.ts";
 import {
   MAX_SAVED_NODE_GROUPS,
   capNodeOrders,
@@ -54,7 +54,7 @@ describe("1. shared local daemon connection replaces paseo CLI subprocesses", ()
     }
   });
 
-  test("agent.rename and mark-read share one LocalDaemonPool and enforce host identity", async () => {
+  test("agent.rename and read actions share one LocalDaemonPool and enforce host identity", async () => {
     clearOwnHostId();
     const calls: unknown[] = [];
     let serverId = "srv_self";
@@ -64,6 +64,7 @@ describe("1. shared local daemon connection replaces paseo CLI subprocesses", ()
         connect: async () => {},
         close: async () => { calls.push("close"); },
         getLastServerInfoMessage: () => ({ serverId }),
+        markWorkspaceUnread: async (id) => { calls.push(["unread", id]); },
         clearAgentAttention: async (ids) => { calls.push(["clear", ids]); },
         updateAgent: async (id, updates) => { calls.push(["update", id, updates]); },
         removeProject: async () => ({ removedWorkspaceIds: [] }),
@@ -84,10 +85,14 @@ describe("1. shared local daemon connection replaces paseo CLI subprocesses", ()
     assert.deepEqual(renamed, { ok: true });
     const marked = await handlers.get(markAgentsRead.name)!({ hostId: "srv_self", agentIds: ["a1", "a1", "a2"] });
     assert.deepEqual(marked, { done: true });
+    const markUnread = handlers.get(markWorkspaceUnread.name)!;
+    assert.deepEqual(await markUnread({ hostId: "srv_other", workspaceId: "ws1" }), { done: false });
+    assert.deepEqual(await markUnread({ hostId: "srv_self", workspaceId: "ws1" }), { done: true });
     assert.deepEqual(calls, [
       "connect",
       ["update", "a1", { name: "Renamed" }],
       ["clear", ["a1", "a2"]],
+      ["unread", "ws1"],
     ]);
 
     serverId = "srv_mismatch";
@@ -739,6 +744,7 @@ describe("8. P0 + P1 client rendering optimizations", () => {
     assert.equal(second.unreadUnder, first.unreadUnder);
     assert.equal(second.unreadInProject, first.unreadInProject);
     assert.equal(second.markRead, first.markRead);
+    assert.equal(second.markUnread, first.markUnread);
     assert.deepEqual(plain(second.unreadUnder("a1")), []);
     assert.deepEqual(plain(second.unreadInProject("p1")), ["a2"]);
   });
@@ -1059,6 +1065,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
   });
 
   test("AgentRow without ownWorkspace skips useWorkspace and WorkspaceRow without rootAgent skips useAgent", () => {
+    let indicator = "running";
     let useWorkspaceCalls = 0;
     let useAgentCalls = 0;
     const { AgentRow, WorkspaceRow } = loadClient<Any>("client/tree/session-rows.tsx", [], {
@@ -1072,7 +1079,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
           },
           useWorkspace: (_ref: unknown, sel: (w: Any) => Any) => {
             useWorkspaceCalls += 1;
-            return sel({ title: "WS", name: "ws", kind: "directory", indicator: "running", branch: "main", directory: "/repo", pinnedAt: null, diffStat: null });
+            return sel({ title: "WS", name: "ws", kind: "directory", indicator, branch: "main", directory: "/repo", pinnedAt: null, diffStat: null });
           },
           usePaseo: () => ({}),
           useTranslation: () => ({ t: (k: string) => k }),
@@ -1139,6 +1146,28 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     unwrap(WorkspaceRow({ node: { kind: "workspace", key: wsKey, agentKey: null, children: [] }, depth: 0, open: false, lane: null, runningBadge: null, ctx }));
     assert.equal(useWorkspaceCalls, 1);
     assert.equal(useAgentCalls, 0);
+
+    const marked: string[] = [];
+    let items: Any[] = [];
+    ctx.ownHost = "h1";
+    ctx.markUnread = (ref: Any) => marked.push(ref.id);
+    ctx.openContextMenu = (_title: string, _x: number, _y: number, menu: Any[]) => { items = menu; };
+    const workspaceMenu = () => {
+      const row = unwrap(WorkspaceRow({ node: { kind: "workspace", key: wsKey, agentKey, children: [] }, depth: 0, open: false, lane: null, runningBadge: null, ctx }));
+      findAll(row, (el) => el.type === "Row")[0]!.props.onContextMenu(10, 10);
+      return items.find((item) => item.id === "mark-unread");
+    };
+    assert.equal(workspaceMenu(), undefined);
+    indicator = "done";
+    workspaceMenu().onPress();
+    assert.deepEqual(marked, ["ws1"]);
+    ctx.unreadUnder = () => [agentKey];
+    assert.equal(workspaceMenu(), undefined);
+    assert.ok(items.some((item) => item.id === "mark-read"));
+    ctx.unreadUnder = () => [];
+    ctx.ownHost = "other";
+    assert.equal(workspaceMenu(), undefined);
+    indicator = "running";
 
     // A busy workspace and hidden descendants never replace a session's own mark.
     ctx.descendantSummary = { get: () => ({ totalCount: 2, runningCount: 1, urgentBelow: "running" }) };
