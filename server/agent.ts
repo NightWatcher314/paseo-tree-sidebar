@@ -3,6 +3,7 @@ import {
   inspectBackgroundWork,
   listProviderSubagents,
   markAgentsRead,
+  markWorkspaceUnread,
   renameAgent,
   type BackgroundWorkInspectOutput,
 } from "../shared/agent-rpc";
@@ -104,6 +105,15 @@ export function registerAgent(
   server.handle(markAgentsRead, async ({ hostId, agentIds }) => {
     const done = await daemon.onHost(hostId, async (client) => {
       await client.clearAgentAttention([...new Set(agentIds)]);
+      return true;
+    });
+    return { done: done === true };
+  });
+
+  server.handle(markWorkspaceUnread, async ({ hostId, workspaceId }) => {
+    const done = await daemon.onHost(hostId, async (client) => {
+      if (!client.markWorkspaceUnread) return false;
+      await client.markWorkspaceUnread(workspaceId);
       return true;
     });
     return { done: done === true };

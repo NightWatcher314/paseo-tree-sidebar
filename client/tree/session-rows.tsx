@@ -60,6 +60,31 @@ export function TerminalChips({ workspaceKey, height, ctx }: { workspaceKey: str
   );
 }
 
+function addReadAction(
+  items: ContextMenuItem[],
+  key: string,
+  workspace: WorkspaceRef | null,
+  ctx: Ctx,
+  t: (key: "markRead" | "markReadBelow" | "markUnread", options?: { n: number }) => string,
+) {
+  const unread = ctx.unreadUnder(key);
+  if (unread.length > 0) {
+    items.push({
+      id: "mark-read",
+      label: unread.length === 1 ? t("markRead") : t("markReadBelow", { n: unread.length }),
+      icon: "CheckCheck",
+      onPress: () => ctx.markRead(unread),
+    });
+  } else if (workspace && workspace.hostId === ctx.ownHost) {
+    items.push({
+      id: "mark-unread",
+      label: t("markUnread"),
+      icon: "Mail",
+      onPress: () => ctx.markUnread(workspace),
+    });
+  }
+}
+
 interface WorkspaceRowProps {
   node: Extract<TreeNode, { kind: "workspace" }>;
   depth: number;
@@ -299,15 +324,7 @@ function WorkspaceRowBody({
     if (rootAgent && ctx.focusedKey !== node.key) {
       items.unshift({ id: "focus-session", label: te("focusSession"), icon: "Focus", onPress: () => ctx.focusSession(node.key, label) });
     }
-    const unread = ctx.unreadUnder(node.key);
-    if (unread.length > 0) {
-      items.push({
-        id: "mark-read",
-        label: unread.length === 1 ? t("markRead") : t("markReadBelow", { n: unread.length }),
-        icon: "CheckCheck",
-        onPress: () => ctx.markRead(unread),
-      });
-    }
+    addReadAction(items, node.key, bucket === "done" && rootAgent && ws.indicator === "done" ? reference : null, ctx, t);
     items.push(
       {
         id: "rename",
@@ -710,15 +727,7 @@ function AgentRowBody({
     if (ctx.focusedKey !== node.key) {
       items.unshift({ id: "focus-session", label: te("focusSession"), icon: "Focus", onPress: () => ctx.focusSession(node.key, agent.label) });
     }
-    const unread = ctx.unreadUnder(node.key);
-    if (unread.length > 0) {
-      items.push({
-        id: "mark-read",
-        label: unread.length === 1 ? t("markRead") : t("markReadBelow", { n: unread.length }),
-        icon: "CheckCheck",
-        onPress: () => ctx.markRead(unread),
-      });
-    }
+    addReadAction(items, node.key, bucket === "done" && ownWs?.indicator === "done" ? ownWsRef : null, ctx, t);
     items.push({
       id: "rename",
       label: t("rename"),

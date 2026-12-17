@@ -34,6 +34,13 @@ export const markAgentsRead = defineRpc({
   output: z.object({ done: z.boolean() }),
 });
 
+// Paseo selects the most recently updated eligible root agent in this workspace.
+export const markWorkspaceUnread = defineRpc({
+  name: "workspace.mark-unread",
+  input: z.object({ hostId: projectHostIdSchema, workspaceId: z.string().min(1).max(256) }),
+  output: z.object({ done: z.boolean() }),
+});
+
 export const providerSubagentSchema = z.object({
   id: z.string().min(1),
   parentAgentId: z.string().min(1),
