@@ -132,6 +132,7 @@ export const sidebarSettingsSchema = z.object({
     .max(SIDEBAR_LIMITS.maxVisibleSessions.max)
     .default(5)
     .catch(5),
+  groupClosedSessions: z.boolean().default(true).catch(true),
   olderSessions: z.enum(["general", "all", "off"]).default("general").catch("general"),
   olderAfterDays: z
     .number()

@@ -718,6 +718,13 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                     p={p}
                   />
                 </SettingsRow>
+                <SettingsSwitch
+                  label={t("groupClosedSessions")}
+                  hint={t("groupClosedSessionsHint")}
+                  value={settings.groupClosedSessions}
+                  disabled={disabled}
+                  onValueChange={(v) => { void patch("groupClosedSessions", v); }}
+                />
                 <SettingsRow label={t("olderSessions")} hint={t("olderSessionsHint")}>
                   <SegmentedControl<OlderSessionsScope>
                     value={olderScope}

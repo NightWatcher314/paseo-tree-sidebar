@@ -41,7 +41,7 @@ export function useSessionVisibility({
   isTopPinned, pinnedWorkspaces, backgroundWorkMap, reordering, isProjectOpen, collapse,
 }: VisibilityOptions) {
   const closed = useMemo(() => {
-    if (filtering) return new Map<string, ClosedPartition>();
+    if (filtering || !settings.groupClosedSessions) return new Map<string, ClosedPartition>();
     const pinned = new Set(pinnedWorkspaces.map((ws) => ws.key));
     return partitionClosedSessions(fullBlocks, {
       agentStatus, isLevelPinned, isTopPinned,
@@ -49,7 +49,7 @@ export function useSessionVisibility({
       isProtected: (node) => pinned.has(node.key) ||
         backgroundWorkMap.has(node.kind === "agent" ? node.key : node.agentKey ?? ""),
     });
-  }, [fullBlocks, agentStatus, activePath, isLevelPinned, isTopPinned, pinnedWorkspaces, backgroundWorkMap, filtering]);
+  }, [fullBlocks, agentStatus, activePath, isLevelPinned, isTopPinned, pinnedWorkspaces, backgroundWorkMap, filtering, settings.groupClosedSessions]);
   const sharedClosed = useRef<ReadonlyMap<string, ClosedPartition>>(new Map());
   sharedClosed.current = shareUnchanged(sharedClosed.current, closed, sameClosedPartition);
   const closedStore = useKeyedStore(sharedClosed.current);
