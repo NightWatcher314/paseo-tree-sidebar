@@ -12,9 +12,10 @@ export const OWN_HOST_KEY = ["tree-sidebar", "worktrees", "host"] as const;
  * itself, null when it answered without a name (an older server, or one that cannot tell),
  * undefined while not asked yet.
  */
-export function useNamedOwnHost(): string | null | undefined {
+export function useNamedOwnHost(enabled = true): string | null | undefined {
   const fetchWorktrees = useRpc(projectWorktrees);
   const named = useQuery({
+    enabled,
     queryKey: OWN_HOST_KEY,
     queryFn: async () => (await fetchWorktrees({ cwds: [] })).hostId,
     // Once named, the host never changes; an unnamed answer is asked again now and then.
@@ -31,9 +32,9 @@ export function useNamedOwnHost(): string | null | undefined {
  * not name itself, and then the only host it can be is the single configured one. With several
  * hosts and no name, null. Good enough to choose which folders to look into.
  */
-export function useOwnHost(): string | null {
+export function useOwnHost(enabled = true): string | null {
   const hosts = useHosts();
-  const named = useNamedOwnHost();
+  const named = useNamedOwnHost(enabled);
   if (named) return named;
   if (named === null && hosts.length === 1) return hosts[0].serverId;
   return null;

@@ -168,6 +168,7 @@ export function useWorktreesFromCwds(options: {
  * only when the worktree map reference itself changes (never on no-op `isFetching` ticks).
  */
 export const WorktreeBridge = memo(function WorktreeBridge({
+  enabled,
   cwds,
   ownHost,
   watchCwds,
@@ -175,6 +176,7 @@ export const WorktreeBridge = memo(function WorktreeBridge({
   store,
   onChange,
 }: {
+  enabled: boolean;
   cwds: readonly string[];
   ownHost: string | null;
   watchCwds?: readonly string[];
@@ -182,7 +184,7 @@ export const WorktreeBridge = memo(function WorktreeBridge({
   store: MutableKeyedStore<GitWorktree>;
   onChange?: (worktrees: ReadonlyMap<string, GitWorktree>) => void;
 }) {
-  const map = useWorktreesFromCwds({ cwds, ownHost, watchCwds, turnCompleteCount });
+  const map = useWorktreesFromCwds({ enabled, cwds, ownHost, watchCwds, turnCompleteCount });
   const prevRef = useRef<ReadonlyMap<string, GitWorktree> | null>(null);
   useEffect(() => {
     if (prevRef.current === map) return;

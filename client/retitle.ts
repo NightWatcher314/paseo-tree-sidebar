@@ -31,14 +31,17 @@ export function createRetitleAvailabilityStore(): RetitleAvailabilityStore {
 
 /** Headless bridge that runs the 30s retitle availability query isolated from the root sidebar. */
 export const RetitleBridge = memo(function RetitleBridge({
+  enabled,
   ownHost,
   store,
 }: {
+  enabled: boolean;
   ownHost: string | null;
   store: RetitleAvailabilityStore;
 }) {
   const ask = useRpc(retitleAvailability);
   const query = useQuery({
+    enabled,
     queryKey: ["tree-sidebar", "retitle", "availability"],
     queryFn: () => ask({}),
     staleTime: AVAILABILITY_REFRESH_MS,

@@ -116,6 +116,7 @@ import {
 import { useSubtreeFocus, useFocusNavigation, FocusBar } from "./sidebar/subtree-focus";
 import { focusSubtree } from "../shared/subtree-focus";
 import { useClosedArchive, ClosedArchive } from "./sidebar/closed-archive";
+import { SidebarVisible } from "./sidebar/view-visibility";
 import { useSessionVisibility } from "./sidebar/use-session-visibility";
 import { useTreeData, visibleAgent, visibleWorkspace } from "./sidebar/use-tree-data";
 import { useSessionStatus } from "./sidebar/use-session-status";
@@ -128,8 +129,9 @@ const runTransition = (fn: () => void) => {
 };
 
 export function NestedSidebar(
-  view: PluginSidebarViewProps & { workspaceLayout?: WorkspaceLayoutGetter },
+  view: PluginSidebarViewProps & { workspaceLayout?: WorkspaceLayoutGetter; visible?: boolean },
 ) {
+  const visible = view.visible !== false;
   const workspaceLayout = useOptionalWorkspaceLayout(view.workspaceLayout);
   const sidebarView = useOptionalSidebarView();
   const openSettings = useOptionalOpenSettings();
@@ -175,7 +177,7 @@ export function NestedSidebar(
     [patchSetting],
   );
   const chatDir = useChatDir(settings.showGeneral);
-  const ownHost = useOwnHost();
+  const ownHost = useOwnHost(visible);
   const inTree = visibleWorkspace;
   const worktreesStore = useRef(createKeyedStore<GitWorktree>(new Map(), sameGitWorktree)).current;
   const [worktrees, setWorktrees] = useState<ReadonlyMap<string, GitWorktree>>(() => new Map());
@@ -1114,9 +1116,11 @@ export function NestedSidebar(
 
   const compact = view.layout.compact;
   return (
+    <SidebarVisible.Provider value={visible}>
     <View style={{ flex: 1 }}>
-    <TerminalIndexWatcher inTree={terminalInTree} store={terminalsStore} />
+    {visible && <TerminalIndexWatcher inTree={terminalInTree} store={terminalsStore} />}
     <WorktreeBridge
+      enabled={visible}
       cwds={ownHostCwds}
       ownHost={ownHost}
       watchCwds={watchCwds}
@@ -1124,7 +1128,7 @@ export function NestedSidebar(
       store={worktreesStore}
       onChange={setWorktrees}
     />
-    <RetitleBridge ownHost={ownHost} store={retitleStore} />
+    <RetitleBridge enabled={visible} ownHost={ownHost} store={retitleStore} />
     {focus.current ? (
       <FocusBar stack={focus.stack} back={leaveFocus} p={p}
         parent={focusAgentKey ? agentRefs.get(focusAgentKey) : undefined}
@@ -1287,5 +1291,6 @@ export function NestedSidebar(
       p={p}
     />
     </View>
+    </SidebarVisible.Provider>
   );
 }

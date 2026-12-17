@@ -1,4 +1,5 @@
 // Row marks shared by the tree and the free chat section.
+import { useSidebarVisible } from "./sidebar/view-visibility";
 import { useEffect, useSyncExternalStore } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
@@ -76,10 +77,11 @@ export function useReduceMotion(): boolean {
 
 /** The capsule uses a smaller ring without the session mark’s center dot. */
 export function StatusRing({ color, hollow = false }: { color: string; hollow?: boolean }) {
+  const visible = useSidebarVisible();
   const reduceMotion = useReduceMotion();
   const shared = sharedSpin();
   useEffect(() => {
-    if (reduceMotion) return;
+    if (!visible || reduceMotion) return;
     shared.users += 1;
     if (!shared.loop) {
       shared.value.setValue(0);
@@ -95,7 +97,7 @@ export function StatusRing({ color, hollow = false }: { color: string; hollow?: 
         shared.loop = null;
       }
     };
-  }, [reduceMotion, shared]);
+  }, [visible, reduceMotion, shared]);
   const rotate = reduceMotion ? sharedStillRotate() : shared.rotate;
   const size = hollow ? 10 : 12;
   const circle = { width: size, height: size, borderRadius: size / 2, borderWidth: 1.5 } as const;

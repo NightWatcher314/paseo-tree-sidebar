@@ -17,6 +17,7 @@ import {
 import { useKeyed } from "../keyed-store";
 import { type Palette } from "../look";
 import { type ContextMenuItem } from "../sidebar/context-menu";
+import { useSidebarVisible } from "../sidebar/view-visibility";
 import { extText } from "../sidebar/ext-strings";
 import {
   backgroundWorkTabKey,
@@ -67,13 +68,15 @@ export function runningDisplayLabel(entry: RunningEntry, t: (key: string) => str
 
 /** Ticks once a second only while mounted inside an open hover card or inspect popover/sheet. */
 export function useLiveElapsed(startedAt: string, ticking: boolean): string | null {
+  const visible = useSidebarVisible();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!visible) return;
     setNow(Date.now());
     if (!ticking || !startedAt) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [startedAt, ticking]);
+  }, [visible, startedAt, ticking]);
   return formatElapsed(startedAt, now);
 }
 
