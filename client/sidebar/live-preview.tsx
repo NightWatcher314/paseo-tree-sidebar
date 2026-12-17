@@ -94,6 +94,20 @@ export function LivePreview({
       : 0;
   const hiddenUnread = Math.min(2, hiddenSessions);
 
+  const closedRows: PreviewRow[] = [];
+  if (settings.groupClosedSessions) {
+    closedRows.push({ key: "closed", depth: 1, label: t("closedGroup", { n: PREVIEW_CLOSED }), icon: "ChevronRight", muted: true });
+  } else {
+    // The active child is level-pinned and doesn't consume a slot. Keep a lone overflow row visible.
+    const limit = settings.maxVisibleSessions;
+    const shown = limit > 0 && PREVIEW_CLOSED > limit + 1 ? limit : PREVIEW_CLOSED;
+    for (let n = 1; n <= shown; n++) {
+      closedRows.push({ key: `closed-${n}`, depth: 1, label: t("previewClosedSession", { n }), provider: "codex", status: "done" });
+    }
+    if (shown < PREVIEW_CLOSED) {
+      closedRows.push({ key: "closed-more", depth: 1, label: t("sessionsMore", { n: PREVIEW_CLOSED - shown }), icon: "Ellipsis", muted: true });
+    }
+  }
   const pinned: PreviewRow[] = settings.showPinnedSection
     ? [{ key: "pinned", depth: 0, label: t("previewPinned"), provider: "codex", topPin: true, chip: t("previewProject"), status: "done" }]
     : [];
@@ -129,7 +143,7 @@ export function LivePreview({
     ...(hiddenRunning > 0
       ? [{ key: "running-more", depth: 2, label: t("runningMore", { n: hiddenRunning }), icon: "Ellipsis", muted: true } satisfies PreviewRow]
       : []),
-    { key: "closed", depth: 1, label: t("closedGroup", { n: PREVIEW_CLOSED }), icon: "ChevronRight", muted: true },
+    ...closedRows,
     { key: "hover", depth: 0, label: t("previewHover"), provider: "codex", hovered: true, status: "done" },
     {
       key: "folded",

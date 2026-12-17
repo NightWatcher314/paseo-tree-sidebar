@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import {
   useAgent,
+  useHosts,
   useRpc,
   useTranslation,
   type AgentRef,
@@ -221,7 +222,7 @@ export function resolveActiveBackgroundEntry(input: {
   for (const remembered of history) {
     byId.set(remembered.item.id, {
       item: remembered.item,
-      live: !inventoryReady ? true : false,
+      live: !inventoryReady && remembered.live,
       finishedAt: remembered.finishedAt,
     });
   }
@@ -237,7 +238,7 @@ export function resolveActiveBackgroundEntry(input: {
   return { entries, active };
 }
 
-export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkPanelParams>) {
+export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkPanelParams> & { visible?: boolean }) {
   const { params, revision, tab, theme, host, navigation } = props;
   const agentId = params.agentId;
   const paramItemId =
@@ -276,7 +277,11 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
   const agentSnap = useAgent(agentId);
   const agentRef = agentSnap?.ref ?? fallbackRef;
   const bgCount = agentSnap ? (agentSnap.backgroundWork?.count ?? 0) : 1;
-  const { items: liveItems, ready: inventoryReady } = useBackgroundWorkWithStatus(agentRef, Math.max(bgCount, 1), true);
+  const online = useHosts().some((h) => h.serverId === agentRef.hostId && h.status === "online");
+  const watching = online && props.visible !== false;
+  const inventory = useBackgroundWorkWithStatus(agentRef, Math.max(bgCount, 1), watching);
+  const liveItems = inventory.items;
+  const inventoryReady = watching && inventory.ready;
   const history = useAgentBackgroundHistory(hostId, agentId);
   const externalSelection = useSelectedAgentBackgroundWork(hostId, agentId);
 
@@ -390,7 +395,7 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
 
   // Poll live output or schedule run history while active, plus one final flush when a live task exits.
   useEffect(() => {
-    if (!activeItemId) return;
+    if (!watching || !activeItemId) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inFlight = false;
@@ -454,7 +459,7 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
       alive = false;
       if (timer) clearTimeout(timer);
     };
-  }, [hostId, agentId, activeItemId, isLive, refreshTick, inspect]);
+  }, [watching, hostId, agentId, activeItemId, isLive, refreshTick, inspect]);
 
   useEffect(() => {
     if (followTail && source === "output-file" && logBuffer.text.length > 0) {
@@ -473,7 +478,7 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
     scrollRef.current?.scrollToEnd({ animated: true });
   }, []);
 
-  const elapsed = useElapsedLabel(activeItem?.startedAt ?? "", isLive, finishedAt);
+  const elapsed = useElapsedLabel(activeItem?.startedAt ?? "", watching && isLive, finishedAt);
 
   if (!activeItem) {
     return (
@@ -510,7 +515,7 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
   const title = itemTitle(activeItem, tStr);
   const iconName = entryIcon(runningEntry);
   const waiting = isLive && isWaitingEntry(runningEntry);
-  const stoppable = isLive && activeItem.canStop === true;
+  const stoppable = watching && isLive && activeItem.canStop === true;
   const command = activeItem.command?.trim() || null;
 
   const stopping = stoppingId === activeItem.id;

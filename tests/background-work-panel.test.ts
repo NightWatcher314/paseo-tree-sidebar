@@ -692,6 +692,9 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
     bgStoreMod.backgroundWorkStore.rememberLiveItems("srv_a", "ag_1", liveList, Date.parse("2026-04-17T10:02:00.000Z"));
     bgStoreMod.backgroundWorkStore.selectItem("srv_a", "ag_1", liveList[1]!, "tab_2");
 
+    let online = true;
+    let watching = false;
+    let polls = 0;
     const panelMod = loadClient<{
       BackgroundWorkPanel: (props: Record<string, unknown>) => unknown;
     }>("client/background-work-panel.tsx", [], {
@@ -700,12 +703,13 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
       modules: {
         "@getpaseo/plugin/client": stubModule({
           useTranslation: () => ({ t: (k: string) => k }),
+          useHosts: () => [{ serverId: "srv_a", status: online ? "online" : "offline" }],
           useAgent: () => ({
             ref: { kind: "agent", key: '["srv_a","ag_1"]', hostId: "srv_a", id: "ag_1" },
             provider: "claude",
             backgroundWork: { count: liveList.length },
           }),
-          useRpc: () => async () => ({ done: true, provider: "claude", source: "none", log: null, heartbeat: null }),
+          useRpc: () => async () => { polls++; return { done: true, provider: "claude", source: "none", log: null, heartbeat: null }; },
         }),
         "@getpaseo/plugin/client/ui": stubModule({
           Icon: "Icon",
@@ -718,7 +722,10 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
         "./background-work-store": bgStoreMod,
         "./look": look,
         "./running-items": {
-          useBackgroundWorkWithStatus: () => ({ items: liveList, ready: true }),
+          useBackgroundWorkWithStatus: (_ref: unknown, _count: number, enabled: boolean) => {
+            watching = enabled;
+            return { items: enabled ? liveList : [], ready: true };
+          },
           stopBackgroundWork: async () => {},
         },
       },
@@ -754,12 +761,28 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
     };
 
     try {
-      const mounted = base.mount((p: Record<string, unknown>) => {
+      const mounted = base.mount<Record<string, unknown>>((p) => {
         effectSlot = 0;
         return panelMod.BackgroundWorkPanel(p);
       }, panelProps);
       flushEffects();
       assert.deepEqual(titles, ["Build web bundle"]);
+
+      assert.equal(watching, true, "hosts without a visibility signal keep working");
+      const beforeHide = polls;
+      mounted.update({ ...panelProps, visible: false });
+      flushEffects();
+      assert.equal(watching, false);
+      online = false;
+      mounted.update({ ...panelProps, visible: true });
+      flushEffects();
+      assert.equal(watching, false);
+      assert.equal(polls, beforeHide, "no reads while hidden or disconnected");
+      online = true;
+      mounted.update({ ...panelProps, visible: true });
+      flushEffects();
+      assert.equal(watching, true);
+      assert.ok(polls > beforeHide, "same task resumes on reconnect");
 
       // Clicking bg_2 in the sidebar updates externalSelection, but keyed tab_1 stays on bg_1.
       bgStoreMod.backgroundWorkStore.selectItem("srv_a", "ag_1", liveList[1]!, "tab_2");
@@ -793,6 +816,7 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
         modules: {
           "@getpaseo/plugin/client": stubModule({
             useTranslation: () => ({ t: (k: string) => k }),
+            useHosts: () => [{ serverId: "srv_a", status: "online" }],
             useAgent: () => ({
               ref: { kind: "agent", key: '["srv_a","ag_empty"]', hostId: "srv_a", id: "ag_empty" },
               provider: "claude",
@@ -878,6 +902,7 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
       modules: {
         "@getpaseo/plugin/client": stubModule({
           useTranslation: () => ({ t: (k: string) => k }),
+          useHosts: () => [{ serverId: "srv_a", status: "online" }],
           useAgent: () => ({
             ref: { kind: "agent", key: '["srv_a","ag_1"]', hostId: "srv_a", id: "ag_1" },
             provider: "claude",

@@ -203,7 +203,7 @@ test("range selection follows regular and closed caps, restores protected rows a
   const blocks = [{ projectKey: "project", roots: [root] }];
   const agentStatus = new Map(keys.map((key) => [key, closed()]));
   const options = {
-    displayBlocks: blocks, fullBlocks: blocks, settings: { maxVisibleSessions: 3, showPinnedSection: true },
+    displayBlocks: blocks, fullBlocks: blocks, settings: { maxVisibleSessions: 3, showPinnedSection: true, groupClosedSessions: true },
     batchLimits: new Map([["pin:closed:p", 6]]), activePath: logic.computeActivePath(blocks, null, "current"),
     agentStatus, descendantSummary: perf.computeDescendantSummaries(blocks, agentStatus),
     isOlderRoot: () => false, isChatProject: () => false, isProjectOpen: () => true,
@@ -214,6 +214,12 @@ test("range selection follows regular and closed caps, restores protected rows a
   const visible = ["p", "top", "withTask"];
   assert.deepEqual(folded.visibleRowKeys, visible);
   assert.equal(folded.groupCapsStore.get("pin:closed:p").visible.length, 7);
+  const ungrouped = useSessionVisibility({ ...options, settings: { ...options.settings, groupClosedSessions: false } });
+  assert.equal(ungrouped.closedStore.size, 0);
+  assert.equal(ungrouped.groupCapsStore.has("pin:closed:p"), false);
+  assert.deepEqual(ungrouped.visibleRowKeys, ["p", "a", "b", "c", "current"]);
+  assert.equal(ungrouped.groupCapsStore.get("node:p").hiddenCount, 5);
+  assert.equal(ungrouped.groupCapsStore.get("pin:node:p").hiddenCount, 5);
   const expanded = useSessionVisibility({
     ...options, collapse: { ...options.collapse, isGroupOpen: (key: string) => key === "closed:p" },
   });

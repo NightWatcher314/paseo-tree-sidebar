@@ -7,6 +7,21 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-17
+
+### Added
+
+- Mark a completed workspace as unread on the plugin host. Paseo selects its most recently
+  updated eligible root session (#24).
+- Turn off **Group closed child sessions** to show closed children in the regular list with
+  the same row limit. Grouping stays on by default (#25).
+
+### Changed
+
+- Pause polling and animations when Paseo reports a hidden sidebar or background work panel
+  (getpaseo/paseo#11457). Older hosts keep their existing behavior.
+- Resume background work panels after a host reconnects, even when the task count is unchanged (#26).
+
 ## [0.18.3] - 2026-12-17
 
 ### Fixed

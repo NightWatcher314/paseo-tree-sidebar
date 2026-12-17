@@ -29,6 +29,7 @@ export interface LocalDaemon {
   connect(): Promise<void>;
   close(): Promise<void>;
   getLastServerInfoMessage(): { serverId?: string } | null;
+  markWorkspaceUnread?(workspaceId: string): Promise<void>;
   clearAgentAttention(agentId: string | string[]): Promise<void>;
   updateAgent(agentId: string, updates: { name?: string; labels?: Record<string, string> }): Promise<void>;
   removeProject(projectId: string, requestId?: string): Promise<{ removedWorkspaceIds: string[] }>;

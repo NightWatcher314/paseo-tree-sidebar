@@ -5,6 +5,7 @@ import { useTerminal, useTranslation, type TerminalRef } from "@getpaseo/plugin/
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { formatElapsed } from "../../shared/running-items";
 import { type ContextMenuItem } from "../sidebar/context-menu";
+import { useSidebarVisible } from "../sidebar/view-visibility";
 import { extText } from "../sidebar/ext-strings";
 import { type Ctx } from "./context";
 import { CardLine, CardTitle } from "./hover-card";
@@ -19,13 +20,15 @@ export const NO_TERMINAL_ITEMS: readonly WorkspaceTerminalRowItem[] = [];
 
 /** Ticks once a second only while mounted inside an open hover card or context sheet. */
 function useLiveElapsed(startedAt: string | null, ticking: boolean): string | null {
+  const visible = useSidebarVisible();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!visible) return;
     setNow(Date.now());
     if (!ticking || !startedAt) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [startedAt, ticking]);
+  }, [visible, startedAt, ticking]);
   return startedAt ? formatElapsed(startedAt, now) : null;
 }
 
