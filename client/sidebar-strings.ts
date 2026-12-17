@@ -189,9 +189,9 @@ const zhCN = {
 
 const ko: typeof en = {
   markRead: "읽음으로 표시",
-  markUnread: "작업 공간을 읽지 않음으로 표시",
-  markUnreadDone: "작업 공간을 읽지 않음으로 표시했습니다",
-  markUnreadFailed: "작업 공간을 읽지 않음으로 표시하지 못했습니다",
+  markUnread: "워크스페이스를 읽지 않음으로 표시",
+  markUnreadDone: "워크스페이스를 읽지 않음으로 표시했습니다",
+  markUnreadFailed: "워크스페이스를 읽지 않음으로 표시하지 못했습니다",
   markReadBelow: "{{n}}개를 읽음으로 표시",
   markReadDone: "{{n}}개를 읽음으로 표시했습니다",
   markReadFailed: "읽음으로 표시하지 못했습니다",

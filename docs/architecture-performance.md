@@ -6,7 +6,7 @@ This document defines the client-side state and rendering invariants for Tree Si
 
 Every architectural rule below follows from four properties of Paseo's host runtime:
 
-1. **The mobile sidebar stays mounted when closed.** Paseo's `MobilePanelOverlay` hides the drawer with `opacity: 0, pointerEvents: "none"` to preserve scroll offsets. Every subscription, query timer, and animation inside `NestedSidebar` keeps running while the user chats.
+1. **The mobile sidebar stays mounted when closed.** Paseo's `MobilePanelOverlay` hides the drawer with `opacity: 0, pointerEvents: "none"` to preserve scroll offsets. On hosts that supply `visible` (getpaseo/paseo#11457), an explicit `false` pauses worktree, host and AI rename polling, terminal indexing, detail timers and status animations. Keep the tree and session lifecycle subscriptions mounted so folds, scroll and archive protection survive. Background work panels follow their own visibility and host connection. Older hosts omit the flag and retain the previous behavior.
 2. **Host SDK hooks do not guarantee referential stability.**
    - `useSettings()` executes Zod `safeParse()` on every render and returns a brand-new `values` object reference even when no setting changed.
    - `toPluginTheme(theme)` constructs a brand-new `{ colors }` wrapper on host re-renders.
@@ -77,7 +77,7 @@ Before merging any client change:
   Each frame keeps local fold overrides and the previous filter, page limits and scroll offset.
   Pin changes still persist. The full forest owns manual order cleanup, even while focused.
 - `useSessionVisibility` partitions closed branches before pagination and provides the same
-  visible order to selection. Search bypasses this partition. `closed-archive.tsx` resolves
+  visible order to selection. Search and disabling `groupClosedSessions` bypass this partition. `closed-archive.tsx` resolves
   the chosen agent references without mounting hidden rows and rechecks branch membership and
   eligibility before each archive. The dialog never targets a workspace.
 - `useSidebarNavigation` owns optimistic highlights. `useSidebarSelection` owns selection,

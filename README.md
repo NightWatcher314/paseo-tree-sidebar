@@ -9,11 +9,11 @@ A [Paseo](https://paseo.sh) sidebar for running many coding agents at once. Sub-
 - **Inspect a count capsule.** Hover or long-press to see active tasks, then select one to open it. Click the capsule to fold as usual.
 - **Group your pins.** Choose **Pin to group…** in a session menu. Each named group has its own order, activity summary and fold state. Removing a group keeps the sessions pinned.
 - **Focus a branch.** Right-click or long-press a session to focus it, search its descendants or start a child. Return with the breadcrumb to restore your previous view.
-- **Review closed branches.** Closed child sessions fold into their own group. Review and confirm an archive by last activity across each branch.
+- **Review closed branches.** Closed child sessions fold into their own group by default. Turn off **Group closed child sessions** to keep them in the regular list. Review and confirm an archive by last activity across each branch.
 - **A tree by who started what.** Nested sessions, provider sub-agents, shells and heartbeats show under their parent. Work that lives in another project leaves a pointer row there.
 - **Tabs for sub-agents and background work.** Press a provider sub-agent (Paseo 0.19+) or a background task on this host to open its own tab (or side pane), with live output logs for Claude Code shells and monitors and run history for heartbeats.
 - **Quiet unless something needs you.** A finished sub-agent is not unread; its parent takes the result. One capsule per row counts what is busy below it and turns amber or red when something waits or failed.
-- **Mark as read** clears a row, everything below it, or a whole project.
+- **Mark as read** clears a row, everything below it, or a whole project. **Mark workspace as unread** flags the most recently updated eligible root session on the plugin host.
 - **Keep long lists tidy.** Each project and expanded parent caps visible sessions (5 by default) into a batch-expandable "N more" row while keeping active, running, waiting, failed and pinned rows visible. Quiet sessions and empty workspaces fold into an Inactive group per project, which archives as a whole.
 - **Worktree badges** show the branch and worktree folder of each session, one color per worktree.
 - **Search, filter, and sort in place.** Press `Mod+Shift+F` (or use the sidebar header) to search titles, branches, projects and providers, filter by status, provider or host, and sort projects or sessions by activity.
@@ -33,7 +33,7 @@ Then pick **Settings → Sidebar → Sidebar view → Tree Sidebar**. Switch bac
 
 ## Privacy
 
-No telemetry and no network requests of its own. It runs read-only `git` for badges, shares one local connection to its own daemon for calls the plugin API lacks (mark as read, agent rename, project removal, listing running sub-agents and heartbeat details), and reads a Claude Code task's local `.output` file only while its Background work tab is open. Its state lives in `$PASEO_HOME/tree-sidebar/`. Every command and file is listed in [OVERVIEW.md](OVERVIEW.md#data-access-and-limits).
+No telemetry and no network requests of its own. It runs read-only `git` for badges, shares one local connection to its own daemon for calls the plugin API lacks (read and unread actions, agent rename, project removal, listing running sub-agents and heartbeat details), and reads a Claude Code task's local `.output` file only while its Background work tab is open. Its state lives in `$PASEO_HOME/tree-sidebar/`. Every command and file is listed in [OVERVIEW.md](OVERVIEW.md#data-access-and-limits).
 
 ## More Paseo plugins
 
