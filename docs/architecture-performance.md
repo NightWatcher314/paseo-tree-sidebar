@@ -69,6 +69,10 @@ Before merging any client change:
   A tab can update labels and initialize a provider without starting a turn. The previous committed
   status map preserves closed membership across that transition for the mounted sidebar. The original
   activity time controls sorting only. Loaded history and its ancestors cannot be group-archived.
+- Background work has two independent properties. Presence in `backgroundWorkMap` protects
+  a cached task from archive. Its boolean value controls whether its host can be subscribed to.
+  A host can disappear between React render and effect setup. Handle that race at the SDK
+  call for each host so healthy hosts continue delivering events.
 - Focus projects a branch from the sorted forest before hiding pinned roots or applying search.
   Each frame keeps local fold overrides and the previous filter, page limits and scroll offset.
   Pin changes still persist. The full forest owns manual order cleanup, even while focused.

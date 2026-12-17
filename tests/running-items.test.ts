@@ -249,6 +249,25 @@ test("cached background work stays indexed while only online agents can subscrib
   assert.equal(status.update(["local", "remote"]).backgroundWorkAgentsStore.get("b"), true);
 });
 
+test("only host lifecycle failures are recoverable during subscription setup", () => {
+  let failure = "";
+  const { react, mount } = createReact();
+  let subscribe!: () => void;
+  const { useBackgroundWorkWithStatus } = loadClient("client/running-items.ts", [], {
+    react: { ...react, useEffect: (fn: () => void) => { subscribe = fn; } },
+    modules: {
+      "@getpaseo/plugin/client": { getPaseoClient() { throw new Error(failure); } },
+    },
+  });
+  mount(() => useBackgroundWorkWithStatus({ hostId: "a", id: "1" }, 1, true), {});
+  for (failure of ["Unknown Paseo host: a", "Paseo client is released: a",
+    "Paseo connection changed; call getPaseoClient again: a"]) {
+    assert.doesNotThrow(subscribe);
+  }
+  failure = "unexpected SDK error";
+  assert.throws(subscribe, /unexpected SDK error/);
+});
+
 test("remounting a running row after filtering tolerates disconnects and resumes on reconnect", () => {
   const { react, mount } = createReact();
   let effect: () => void | (() => void);
