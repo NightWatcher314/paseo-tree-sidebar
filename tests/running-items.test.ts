@@ -229,6 +229,81 @@ test("trails continue lines to later siblings and to what follows the list", () 
   assert.deepEqual(entryTrails([{ depth: 0 }], true), [{ continues: [], last: false }]);
 });
 
+test("cached background work stays indexed while only online agents can subscribe", async () => {
+  const agents = [{ key: "a", hostId: "local" }, { key: "b", hostId: "remote" }];
+  const { react, mount } = createReact();
+  const { useSessionStatus } = loadClient("client/sidebar/use-session-status.ts", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useAgents: (opts: { groupBy?: unknown }) => opts.groupBy ? [] : agents,
+        useWorkspaces: () => [],
+      },
+      "../../shared/session-status": await import("../shared/session-status.ts"),
+      "../../shared/sidebar-perf": await import("../shared/sidebar-perf.ts"),
+      "../keyed-store": stubModule({ useKeyedStore: (map: unknown) => map }),
+    },
+  });
+  const status = mount((hosts: string[]) => useSessionStatus([], new Map(), new Set(hosts)), ["local"]);
+  assert.deepEqual(plain([...status.tree().backgroundWorkAgentsStore]), [["a", true], ["b", false]]);
+  assert.equal(status.update(["local", "remote"]).backgroundWorkAgentsStore.get("b"), true);
+});
+
+test("remounting a running row after filtering tolerates disconnects and resumes on reconnect", () => {
+  const { react, mount } = createReact();
+  let effect: () => void | (() => void);
+  let deps: unknown[] = [];
+  let online = false;
+  let attempts = 0;
+  let released = false;
+  const remembered: BackgroundWorkItem[][] = [];
+  const items = loadClient("client/running-items.ts", [], {
+    react: { ...react, useEffect: (fn: typeof effect, next: unknown[]) => {
+      effect = next.some((value, i) => value !== deps[i]) ? fn : () => {};
+      deps = next;
+    } },
+    modules: {
+      "@getpaseo/plugin/client": {
+        getPaseoClient() {
+          attempts++;
+          if (!online) throw new Error("Paseo host is disconnected: remote");
+          return { agents: { ref: () => ({ backgroundWork: {
+            subscribe(next: (items: BackgroundWorkItem[]) => void) {
+              next([work("task")]);
+              return () => { released = true; };
+            },
+          } }) } };
+        },
+      },
+      "./background-work-store": { backgroundWorkStore: { rememberLiveItems: (_host: string, _id: string, items: BackgroundWorkItem[]) => remembered.push(items) } },
+    },
+  });
+  const { useRunning } = loadClient("client/tree/running.tsx", [], {
+    react,
+    modules: {
+      "../running-items": { ...items, useAgentSubagents: () => undefined },
+      "../keyed-store": { useKeyed: (value: boolean) => value },
+      "../../shared/running-items": { runningEntries },
+    },
+  });
+  const ref = { hostId: "remote", id: "agent", key: "remote/agent" };
+  const row = mount<boolean>((available) => useRunning(ref, {
+    settings: { showRunningItems: true }, backgroundWorkAgents: available,
+  }), true);
+  effect!(); // The host disconnected between render and subscription.
+  assert.deepEqual(plain(row.tree()), []);
+  row.update(false);
+  effect!();
+  assert.equal(attempts, 1, "a known offline host must not be queried");
+  assert.equal(remembered.length, 0, "disconnection does not mean the task finished");
+  online = true;
+  row.update(true);
+  const cleanup = effect!();
+  assert.equal(row.tree()[0].item.id, "task");
+  cleanup?.();
+  assert.equal(released, true);
+});
+
 test("the sub-agent subscription runs per online host, bumps syncEpoch on snapshot, ignores timeline rows, notifies only the affected parent without setState, and releases on cleanup", async () => {
   type Observer = { snapshot: () => void; update: (message: unknown) => void };
   const observers = new Map<string, Observer>();
@@ -260,10 +335,11 @@ test("the sub-agent subscription runs per online host, bumps syncEpoch on snapsh
     useSyncExternalStore: () => undefined,
   };
   const plugin = {
-    useHosts: () => [{ serverId: "one", status: "online" }, { serverId: "off", status: "offline" }],
+    useHosts: () => [{ serverId: "lost", status: "online" }, { serverId: "one", status: "online" }, { serverId: "off", status: "offline" }],
     useRpc: () => async () => ({ done: false, subagents: {} }),
     getPaseoClient: (id: string) => ({
       observeEvents: (events: string[], { signal }: { signal: AbortSignal }) => {
+        if (id === "lost") throw new Error("Paseo host is disconnected: lost");
         assert.equal(JSON.stringify(events), JSON.stringify(["agent.provider_subagents.update"]));
         assert.equal(signal.aborted, false);
         return {

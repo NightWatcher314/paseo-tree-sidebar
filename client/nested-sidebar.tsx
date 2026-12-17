@@ -229,10 +229,15 @@ export function NestedSidebar(
     [settings.densityPreset, settings.fontScale, hostBaseFontSize],
   );
 
+  const hosts = useHosts();
+  const onlineHostsSet = useMemo(
+    () => new Set(hosts.filter((h) => h.status === "online").map((h) => h.serverId)),
+    [hosts],
+  );
   const {
     agentStatus, descendantSummary, unreadAgents, summaryStore, pendingStore, urgentStore, agentBuckets,
     backgroundWorkAgentsStore, backgroundWorkMap, agentClosed, agentDetails,
-  } = useSessionStatus(tree, projectAlias);
+  } = useSessionStatus(tree, projectAlias, onlineHostsSet);
 
   // Refresh a session folder's git branch promptly when an agent turn on this host completes.
   const prevActiveAgentsRef = useRef<Set<string> | null>(null);
@@ -355,7 +360,6 @@ export function NestedSidebar(
 
   // With one host every project is on it, so it goes unsaid. With more, host section headers
   // are shown only when enabled; menus and remove dialogs still name the host to disambiguate.
-  const hosts = useHosts();
   const multiHost = hosts.length > 1;
   const hostSections = multiHost && settings.showHostHeaders;
   const hostLabel = useCallback(
@@ -683,10 +687,6 @@ export function NestedSidebar(
     }
     return keys;
   }, [allBlocks]);
-  const onlineHostsSet = useMemo(
-    () => new Set(hosts.filter((h) => h.status === "online").map((h) => h.serverId)),
-    [hosts],
-  );
   const pruneNodes = order.pruneNodes;
   useEffect(() => {
     if (onlineHostsSet.size === 0) return;

@@ -9,7 +9,7 @@ import { createKeyedStore, useKeyedStore, useDerivedKeyedStore } from "../keyed-
 import type { Bucket } from "../look";
 import { visibleAgent, visibleWorkspace } from "./use-tree-data";
 
-export function useSessionStatus(tree: readonly ProjectTree[], projectAlias: ReadonlyMap<string, string>) {
+export function useSessionStatus(tree: readonly ProjectTree[], projectAlias: ReadonlyMap<string, string>, onlineHosts: ReadonlySet<string>) {
   const agentDetails = useMemo(() => createKeyedStore<AgentDetails>(), []);
   const activity = useAgentActivity(agentDetails);
   const inTree = visibleWorkspace;
@@ -84,9 +84,10 @@ export function useSessionStatus(tree: readonly ProjectTree[], projectAlias: Rea
   const bgWorkAgents = useAgents({
     where: hasBackgroundWork,
   });
+  // Keep offline tasks protected from bulk archive, but pause their live subscriptions.
   const backgroundWorkMap = useMemo(
-    () => new Map(bgWorkAgents.map((r) => [r.key, true] as const)),
-    [bgWorkAgents],
+    () => new Map(bgWorkAgents.map((r) => [r.key, onlineHosts.has(r.hostId)] as const)),
+    [bgWorkAgents, onlineHosts],
   );
   const sharedBackgroundWork = useRef<ReadonlyMap<string, boolean>>(new Map());
   sharedBackgroundWork.current = shareUnchanged(sharedBackgroundWork.current, backgroundWorkMap, (a, b) => a === b);
