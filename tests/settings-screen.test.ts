@@ -386,6 +386,16 @@ describe("SidebarSettingsScreen", () => {
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "olderAfterDays").length, 0);
   });
 
+  test("closed child grouping defaults on and can be disabled without changing other settings", () => {
+    const { mounted, patches } = setupScreen(DEFAULT_SIDEBAR_SETTINGS);
+    const toggle = findAll(mounted.tree(), (el) => el.type === "SettingsSwitch" && el.props.label === "groupClosedSessions")[0];
+    assert.equal(toggle.props.value, true);
+    toggle.props.onValueChange(false);
+    assert.deepEqual(plain(patches), [{ key: "groupClosedSessions", value: false }]);
+    assert.equal(sidebarSettingsMod.sidebarSettingsSchema.parse({ groupClosedSessions: false }).groupClosedSessions, false);
+    assert.equal(sidebarSettingsMod.sidebarSettingsSchema.parse({ groupClosedSessions: "invalid" }).groupClosedSessions, true);
+  });
+
   test("SegmentedControl updates setting immediately on click, renders zero dropdowns, shows shortcut badge, and supports maxRunningRows presets", () => {
     const { mounted, patches } = setupScreen(DEFAULT_SIDEBAR_SETTINGS);
     const tree = mounted.tree();
@@ -573,6 +583,19 @@ describe("LivePreview parity and collapsible narrow mode", () => {
     assert.equal(textOf(capsules[0]), "1/7");
     // Its child counts one descendant plus all three tasks, including the two behind "more".
     assert.equal(textOf(capsules[1]), "4/4");
+  });
+
+  test("ungrouped preview shows closed children as ordinary capped rows", () => {
+    const preview = (maxVisibleSessions: number) => textOf(expand(renderPreview({
+      ...DEFAULT_SIDEBAR_SETTINGS, groupClosedSessions: false, maxVisibleSessions,
+    }).tree()));
+    const capped = preview(1);
+    assert.ok(!capped.includes("closedGroup"));
+    assert.ok(capped.includes('previewClosedSession:{"n":1}'));
+    assert.ok(!capped.includes('previewClosedSession:{"n":2}'));
+    assert.ok(capped.includes('sessionsMore:{"n":2}'));
+    assert.ok(preview(2).includes('previewClosedSession:{"n":3}'), "show a lone overflow row");
+    assert.ok(preview(0).includes('previewClosedSession:{"n":3}'));
   });
 
   test("reflects pinnedLeaveProject, maxRunningRows, maxVisibleSessions, and olderAfterDays", () => {
