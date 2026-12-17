@@ -21,7 +21,7 @@ const AGENT_KEY_SEP = "\u0000";
 
 // A host can disconnect or be removed between the useHosts snapshot and effect setup.
 function isHostUnavailable(error: unknown): boolean {
-  return /^(?:Error: )?(?:Paseo host is disconnected|Unknown Paseo host):/.test(String(error));
+  return /^(?:Error: )?(?:Paseo host is disconnected|Unknown Paseo host|Paseo client is released|Paseo connection changed; call getPaseoClient again):/.test(String(error));
 }
 
 function agentBucketKey(hostId: string, agentId: string): string {

@@ -7,6 +7,13 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-17
+
+### Fixed
+
+- Keep the sidebar usable when a host disconnects while a filter hides a running session.
+  Background tasks stay protected from group archive. Live subscriptions resume on reconnect (#26).
+
 ## [0.18.2] - 2026-12-14
 
 ### Fixed
