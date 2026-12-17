@@ -27,7 +27,7 @@ test("opening a stored child can change labels, initialize the provider and leav
       "../keyed-store": { createKeyedStore: () => ({}), useKeyedStore: () => ({}), useDerivedKeyedStore: () => ({}) },
     },
   });
-  const ui = mount(() => useSessionStatus(blocks, new Map()), {});
+  const ui = mount(() => useSessionStatus(blocks, new Map(), new Set()), {});
   function step(lifecycle: "closed" | "initializing" | "idle" | "running" | "error", lastActivityAt = opened, activity?: status.AgentActivity) {
     const snapshot = { parentAgent: {}, requiresAttention: false, attentionReason: null, lastActivityAt };
     rows = [

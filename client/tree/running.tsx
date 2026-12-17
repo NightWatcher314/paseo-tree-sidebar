@@ -42,9 +42,8 @@ export const NO_RUNNING: RunningEntry[] = [];
 /** What a session row shows under it: its provider sub-agents and live background work. */
 export function useRunning(ref: AgentRef | null, ctx: Ctx): RunningEntry[] {
   const enabled = ctx.settings.showRunningItems;
-  const hasBg = useKeyed(ctx.backgroundWorkAgents, enabled && ref ? ref.key : "") === true;
-  const count = hasBg ? 1 : 0;
-  const background = useBackgroundWork(ref, count, enabled);
+  const backgroundOnline = useKeyed(ctx.backgroundWorkAgents, enabled && ref ? ref.key : "");
+  const background = useBackgroundWork(ref, backgroundOnline ? 1 : 0, enabled && backgroundOnline !== false);
   const subagents = useAgentSubagents(ctx.subagents, ref);
   return useMemo(
     () => (enabled && ref ? runningEntries(subagents, background) : NO_RUNNING),

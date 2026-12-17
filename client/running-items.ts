@@ -19,6 +19,11 @@ const NO_WORK: readonly BackgroundWorkItem[] = [];
 const NOOP_UNSUBSCRIBE = () => {};
 const AGENT_KEY_SEP = "\u0000";
 
+// A host can disconnect or be removed between the useHosts snapshot and effect setup.
+function isHostUnavailable(error: unknown): boolean {
+  return /^(?:Error: )?(?:Paseo host is disconnected|Unknown Paseo host):/.test(String(error));
+}
+
 function agentBucketKey(hostId: string, agentId: string): string {
   return `${hostId}${AGENT_KEY_SEP}${agentId}`;
 }
@@ -117,21 +122,25 @@ export function useProviderSubagents(enabled: boolean): ProviderSubagents {
     if (!enabled) return;
     const lifetime = new AbortController();
     for (const hostId of JSON.parse(onlineHosts) as string[]) {
-      const subscription = getPaseoClient(hostId).observeEvents(["agent.provider_subagents.update"], { signal: lifetime.signal });
-      subscription.subscribe({
-        snapshot() {
-          if (!lifetime.signal.aborted) setSyncEpoch((n) => n + 1);
-        },
-        update(message) {
-          if (lifetime.signal.aborted || message.type !== "agent.provider_subagents.update") return;
-          const update = message.payload as ProviderSubagentUpdate;
-          if (update.kind === "timeline") return;
-          const parentId = update.kind === "remove" ? update.parentAgentId : update.subagent.parentAgentId;
-          applyHostChange(hostId, (index) => applySubagentUpdate(index, update), parentId);
-        },
-        error() {},
-      });
-      lifetime.signal.addEventListener("abort", () => void subscription.release().catch(() => {}), { once: true });
+      try {
+        const subscription = getPaseoClient(hostId).observeEvents(["agent.provider_subagents.update"], { signal: lifetime.signal });
+        lifetime.signal.addEventListener("abort", () => void subscription.release().catch(() => {}), { once: true });
+        subscription.subscribe({
+          snapshot() {
+            if (!lifetime.signal.aborted) setSyncEpoch((n) => n + 1);
+          },
+          update(message) {
+            if (lifetime.signal.aborted || message.type !== "agent.provider_subagents.update") return;
+            const update = message.payload as ProviderSubagentUpdate;
+            if (update.kind === "timeline") return;
+            const parentId = update.kind === "remove" ? update.parentAgentId : update.subagent.parentAgentId;
+            applyHostChange(hostId, (index) => applySubagentUpdate(index, update), parentId);
+          },
+          error() {},
+        });
+      } catch (error) {
+        if (!isHostUnavailable(error)) throw error;
+      }
     }
     return () => lifetime.abort();
   }, [onlineHosts, enabled, applyHostChange, notifyAllChanged]);
@@ -404,18 +413,25 @@ export function useBackgroundWorkWithStatus(
     }
     setState((prev) => (prev.ready ? { items: prev.items, ready: false } : prev));
     let alive = true;
-    const unsubscribe = getPaseoClient(hostId).agents.ref(agentId).backgroundWork.subscribe(
-      (next) => {
-        if (!alive) return;
-        backgroundWorkStore.rememberLiveItems(hostId, agentId, next);
-        setState({ items: next, ready: true });
-      },
-      {
-        onError: () => {
-          if (alive) setState({ items: NO_WORK, ready: true });
+    let unsubscribe: () => void;
+    try {
+      unsubscribe = getPaseoClient(hostId).agents.ref(agentId).backgroundWork.subscribe(
+        (next) => {
+          if (!alive) return;
+          backgroundWorkStore.rememberLiveItems(hostId, agentId, next);
+          setState({ items: next, ready: true });
         },
-      },
-    );
+        {
+          onError: () => {
+            if (alive) setState({ items: NO_WORK, ready: true });
+          },
+        },
+      );
+    } catch (error) {
+      if (!isHostUnavailable(error)) throw error;
+      setState({ items: NO_WORK, ready: true });
+      return;
+    }
     return () => {
       alive = false;
       unsubscribe();

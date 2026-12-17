@@ -173,7 +173,7 @@ export interface Ctx {
   projectPendingPermissions: KeyedStore<boolean>;
   /** Most urgent workspace indicator per project computed once at top level. */
   projectUrgent: KeyedStore<Bucket>;
-  /** Agents that currently have live background work, keyed so churn never invalidates Ctx. */
+  /** Agents with background work. The value indicates whether their host is online. */
   backgroundWorkAgents: KeyedStore<boolean>;
   /** The git worktree of each session folder on the plugin's own host, keyed by `worktreeKey(hostId, cwd)`;
    *  folders outside git and other hosts' folders are absent. */
