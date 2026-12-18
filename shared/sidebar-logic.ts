@@ -1,6 +1,7 @@
 // Pure sidebar tree logic: active-path preservation through collapsed branches,
 // per-group session folding thresholds, and timestamp/manual sorting.
 import type { TreeNode, ProjectTree } from "./tree";
+import type { Activity } from "./workspace-activity";
 import type { SidebarSortMode } from "./sidebar-settings";
 import { displayBucket, type AgentStatusEntry, type FilterStatusBucket, type NodeDescendantSummary, type SidebarBucket } from "./session-status";
 export { FILTER_STATUS_BUCKETS, type FilterStatusBucket } from "./session-status";
@@ -468,7 +469,9 @@ export function isNodeUrgentForCap(
   node: TreeNode,
   agentStatus: ReadonlyMap<string, AgentStatusEntry>,
   descendantSummary: ReadonlyMap<string, NodeDescendantSummary>,
+  workspaceStatus?: ReadonlyMap<string, Activity>,
 ): boolean {
+  if (workspaceStatus?.get(node.key)?.some(mark => mark.bucket !== "attention")) return true;
   const ownKey = node.contextOnly ? null : node.kind === "agent" ? node.key : node.agentKey;
   if (ownKey) {
     const status = agentStatus.get(ownKey);
@@ -505,6 +508,37 @@ export function isNodeUnreadForCap(
   const ownKey = node.contextOnly ? null : node.kind === "agent" ? node.key : node.agentKey;
   if (ownKey && agentStatus.get(ownKey)?.bucket === "attention") return true;
   return (descendantSummary.get(node.key)?.unreadCount ?? 0) > 0;
+}
+
+/** Membership is determined before selection, pagination and archive protection. */
+export interface WorkspaceGrouping {
+  agentStatus: ReadonlyMap<string, AgentStatusEntry>;
+  descendantSummary: ReadonlyMap<string, NodeDescendantSummary>;
+  workspaceStatus: ReadonlyMap<string, Activity>;
+  isOlderRoot(key: string): boolean;
+  isLevelPinned(key: string): boolean;
+  isChatProject(key: string): boolean;
+  isTopPinned(key: string): boolean;
+}
+
+/** The list, inactive preview and order editor must agree even while a search hides the group. */
+export function partitionWorkspaceRoots(block: ProjectTree, options: WorkspaceGrouping) {
+  const { agentStatus, descendantSummary, workspaceStatus, isOlderRoot, isLevelPinned, isTopPinned } = options;
+  const inactive: TreeNode[] = [];
+  const activeRoots: TreeNode[] = [];
+  for (const node of block.roots) {
+    const key = node.key;
+    const quiet = isOlderRoot(key)
+      && !isLevelPinned(key) && !isTopPinned(key) && !isNodeUrgentForCap(node, agentStatus, descendantSummary, workspaceStatus)
+      && !isNodeUnreadForCap(node, agentStatus, descendantSummary);
+    (quiet ? inactive : activeRoots).push(node);
+  }
+  // A native indicator can precede the workspace's conversations.
+  for (const node of block.idle ?? []) {
+    if (workspaceStatus.has(node.key) || isTopPinned(node.key) || isLevelPinned(node.key)) activeRoots.push(node);
+    else if (!options.isChatProject(block.projectKey)) inactive.push(node);
+  }
+  return { activeRoots, inactive };
 }
 
 function selectWithLimit(

@@ -39,7 +39,7 @@ test("opening a stored child can change labels, initialize the provider and leav
     const { agentStatus } = ui.update({});
     commit();
     const groups = partitionClosedSessions(blocks, {
-      agentStatus, isActive: () => false, isLevelPinned: () => false, isTopPinned: () => false,
+      agentStatus, isLevelPinned: () => false, isTopPinned: () => false,
     });
     const partition = groups.get("root")!;
     return {
@@ -75,5 +75,10 @@ test("opening a stored child can change labels, initialize the provider and leav
   assert.deepEqual(step("running").closed, ["other"], "initializing and running must have different query keys");
   step("closed", old);
   step("idle");
-  assert.deepEqual(step("closed").archivable, ["branch", "other"], "closing the runtime releases archive protection");
+  const unloaded = step("closed");
+  assert.deepEqual(unloaded.archivable, ["branch", "other"], "closing the runtime releases archive protection");
+  assert.equal(unloaded.entry.lastActivityMs, Date.parse(opened), "archive dates still come from the host");
+  assert.equal(unloaded.entry.historySortMs, Date.parse(old), "unloading a viewed chat is not a turn");
+  step("running");
+  assert.equal(step("closed").entry.historySortMs, undefined, "a real turn advances the displayed time");
 });

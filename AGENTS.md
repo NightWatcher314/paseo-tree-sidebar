@@ -1,5 +1,7 @@
 # Tree Sidebar — Repository Guide
 
+[Current behavior](OVERVIEW.md) · [中文说明](OVERVIEW.zh-CN.md) · [Design principles](docs/principles.md)
+
 ## Architecture & Performance Rules
 
 Before modifying `client/` state, hooks, or tree rendering, read [docs/architecture-performance.md](docs/architecture-performance.md).

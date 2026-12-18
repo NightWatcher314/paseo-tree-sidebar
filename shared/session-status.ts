@@ -91,7 +91,7 @@ export interface AgentStatusEntry {
   readonly initializing?: boolean;
   /** The host loaded a closed runtime for viewing, without a new turn. */
   readonly historyOnly?: boolean;
-  /** Opening a tab can advance updatedAt before the provider even starts. */
+  /** Last observed activity before a history-only open. Used for grouping, sorting and labels. */
   readonly historySortMs?: number;
   /** The lifecycle has ended. An idle agent can also display "done" and must stay visible. */
   readonly closed?: boolean;
@@ -100,13 +100,13 @@ export interface AgentStatusEntry {
 }
 
 /** A tab can stamp updatedAt, start the provider and go idle just to list commands.
- * Only carry a known closed child through that sequence. A real turn clears the marker. */
+ * Carry a known closed chat through viewing and unloading. A real turn clears the marker. */
 export function preserveClosedHistory(previous: AgentStatusEntry | undefined, next: AgentStatusEntry): AgentStatusEntry {
   if (!previous || (!previous.closed && !previous.historyOnly) || previous.bucket !== "done") return next;
   const historySortMs = previous.historySortMs ?? previous.lastActivityMs;
   if (next.closed) {
-    // Keep real activity timestamps for archive cutoffs, even when the sort order is stable.
-    if (!previous.closed || next.bucket !== "done" || historySortMs === next.lastActivityMs) return next;
+    // Unloading releases the archive guard. Keep the host's timestamp for archive cutoffs.
+    if (next.bucket !== "done" || historySortMs === undefined || historySortMs === next.lastActivityMs) return next;
     return { ...next, historySortMs };
   }
   if (next.bucket !== "done" && !(next.initializing && next.bucket === "running")) return next;

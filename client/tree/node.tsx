@@ -69,10 +69,22 @@ export const Node = memo(function Node({
   const rowCtx = useMemo(() => pinDrag ? {
     ...ctx, register: pinDrag.ctx.register, pressed: pinDrag.ctx.pressed, dragItems: pinDrag.ctx.dragItems,
   } : ctx, [pinDrag, ctx]);
-  // Keep a search path navigable without adding an unmatched parent's own jobs back in.
-  const agentKey = node.kind === "agent" ? node.key : node.agentKey ?? (open ? mergedMain : undefined);
+  // Resolve the represented conversation before applying any fold or page limit.
+  // Context-only search ancestors own no work in this view.
+  const agentKey = node.kind === "agent" ? node.key : node.agentKey ?? mergedMain;
   const runningRef = agentKey && !node.contextOnly ? ctx.agentRefs.get(agentKey) : undefined;
   const running = useRunning(runningRef ?? null, ctx);
+  const counts = useMemo(() => {
+    let active = 0;
+    let failedCount = 0;
+    let scheduledCount = 0;
+    for (const entry of running) {
+      if (entry.type === "background" && entry.item.kind === "heartbeat") scheduledCount++;
+      else if (entry.type === "subagent" && entry.subagent.status === "failed") failedCount++;
+      else if (!isWaitingEntry(entry)) active++;
+    }
+    return { active, failedCount, scheduledCount };
+  }, [running]);
   const [showAllRunning, setShowAllRunning] = useState(false);
   const workspaceKey = node.kind === "workspace" && ctx.settings.terminalDisplay === "rows" ? node.key : "";
   const workspaceTerminals = useKeyed(ctx.workspaceTerminals, workspaceKey);
@@ -106,11 +118,14 @@ export const Node = memo(function Node({
   const holdsFocusedSubagent = focusedEntryKey !== null;
   const keepFocusedSubagentOpen = holdsFocusedSubagent && ctx.settings.keepActiveVisibleWhenCollapsed;
   // A sleeping heartbeat stays on the title calendar, with its detail action intact.
-  const rows = useMemo(() => mergedMain
-    ? running.filter(entry => entry.key === focusedEntryKey || entry.type !== "background" || entry.item.kind !== "heartbeat")
-    : running, [mergedMain, running, focusedEntryKey]);
-  const runningShown = rows.length > 0 && ((hasChildren ? open : ownOpen) || keepFocusedSubagentOpen);
   const expanded = hasChildren ? open : ownOpen;
+  const rows = useMemo(() => {
+    if (!expanded && !keepFocusedSubagentOpen) return [];
+    return mergedMain && counts.scheduledCount
+      ? running.filter(entry => entry.key === focusedEntryKey || entry.type !== "background" || entry.item.kind !== "heartbeat")
+      : running;
+  }, [expanded, keepFocusedSubagentOpen, mergedMain, counts.scheduledCount, running, focusedEntryKey]);
+  const runningShown = rows.length > 0;
   const panelGroup = expanded && (terminalRowCount || tabCount)
     ? `${ctx.pinnedScope ? "pin:" : ""}panels:${node.key}` : "";
   const panelsOpen = useKeyed(ctx.groupOpen, panelGroup) === true;
@@ -127,20 +142,12 @@ export const Node = memo(function Node({
     : [];
   const runningBadge = useMemo<RunningBadge | null>(() => {
     if (!ownItemCount && !tabCount) return null;
-    let active = 0;
-    let failedCount = 0;
-    let scheduledCount = 0;
-    for (const entry of running) {
-      if (entry.type === "background" && entry.item.kind === "heartbeat") scheduledCount++;
-      else if (entry.type === "subagent" && entry.subagent.status === "failed") failedCount++;
-      else if (!isWaitingEntry(entry)) active++;
-    }
     return {
       count: ownItemCount, tabCount, entries: running, terminals: terminalItems,
-      active, failedCount, scheduledCount, open: runningShown || hasPanels,
+      ...counts, open: runningShown || hasPanels,
       toggle: hasChildren ? () => ctx.toggleNode(node.key, true) : toggleOwn,
     };
-  }, [ownItemCount, tabCount, hasPanels, running, terminalItems, runningShown, hasChildren, toggleOwn, ctx, node.key]);
+  }, [counts, ownItemCount, tabCount, hasPanels, running, terminalItems, runningShown, hasChildren, toggleOwn, ctx, node.key]);
   // The row and everything under it move as one.
   return (
     <DragItem target={target} inset={ctx.g.slotX(depth) - 6} ctx={rowCtx}>

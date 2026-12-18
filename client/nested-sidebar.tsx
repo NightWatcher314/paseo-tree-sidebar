@@ -33,6 +33,7 @@ import {
   filterProjectBlocks,
   isSidebarFilterActive,
   latestActivityDay,
+  partitionWorkspaceRoots,
   parseTimestampMs,
   sortProjectBlocksByMode,
   sortTreeNodesByMode,
@@ -135,7 +136,7 @@ import { useSubtreeFocus, useFocusNavigation, FocusBar } from "./sidebar/subtree
 import { focusSubtree } from "../shared/subtree-focus";
 import { useClosedArchive, ClosedArchive } from "./sidebar/closed-archive";
 import { SidebarVisible } from "./sidebar/view-visibility";
-import { partitionWorkspaceRoots, useSessionVisibility } from "./sidebar/use-session-visibility";
+import { useSessionVisibility } from "./sidebar/use-session-visibility";
 import { useTreeData, visibleAgent, visibleWorkspace } from "./sidebar/use-tree-data";
 import { useSessionStatus } from "./sidebar/use-session-status";
 import { SessionTimeBridge } from "./sidebar/session-time-bridge";
@@ -523,7 +524,15 @@ export function NestedSidebar(
     olderRoots.has(key) && !openTabWorkspaceKeys.has(key) && !occupied.has(key),
   [olderRoots, openTabWorkspaceKeys, occupied]);
 
-  // Defer full-tree active-path derivations (`activePath`, `projectPartitionsMap`, `groupCapsMap`,
+  const grouping = useMemo(() => ({
+    agentStatus, descendantSummary, workspaceStatus, isOlderRoot, isLevelPinned, isTopPinned, isChatProject,
+  }), [agentStatus, descendantSummary, workspaceStatus, isOlderRoot, isLevelPinned, isTopPinned, isChatProject]);
+
+  const visibleGrouping = useMemo(() => filtering
+    ? { ...grouping, descendantSummary: matches, workspaceStatus: visibleWorkspaceStatus }
+    : grouping, [filtering, grouping, matches, visibleWorkspaceStatus]);
+
+  // Defer full-tree active-path derivations (`activePath`, `groupCapsMap`,
   // `visibleRowKeys`) so switching sessions never competes synchronously with the destination
   // workspace's first-frame mount. Immediate row highlight stays synchronous via `activeRowStore`.
   const deferredActiveWorkspaceKey = useDeferredValue(view.active.workspace?.key ?? null);
@@ -656,9 +665,8 @@ export function NestedSidebar(
     nodeByKey: fullIndex, openTabWorkspaceKeys, occupied,
     displayBlocks, fullBlocks: completeBlocks, visiblePins, filtering, focused, settings, batchLimits, setBatchLimits,
     manualOrders: settings.sortMode === "manual" ? order.nodes : undefined,
-    activePath, agentStatus, descendantSummary: filtering ? matches : descendantSummary, workspaceStatus: visibleWorkspaceStatus,
-    isOlderRoot, isLevelPinned, isChatProject,
-    isTopPinned, backgroundWorkMap, archiveBranches, isProjectOpen, collapse, mainChats,
+    grouping: visibleGrouping,
+    activePath, backgroundWorkMap, archiveBranches, isProjectOpen, collapse, mainChats,
   });
   const { request: closedRequest, archiveClosedRows, cancel: cancelClosedArchive } = useClosedArchive(closedStore);
   const allLiveSessionKeys = useMemo(() => {
@@ -758,10 +766,8 @@ export function NestedSidebar(
     agentRefs, agentWorkspace, agentStatus, archiveBranches, backgroundWorkMap, native, legacyPins,
     inactiveKeys() {
       const keys = new Set<string>();
-      const rules = { activePath, agentStatus, descendantSummary, workspaceStatus,
-        isOlderRoot, isLevelPinned, isTopPinned, isChatProject };
       for (const block of completeBlocks) {
-        for (const node of partitionWorkspaceRoots(block, rules).inactive) keys.add(node.key);
+        for (const node of partitionWorkspaceRoots(block, grouping).inactive) keys.add(node.key);
       }
       return keys;
     },
@@ -912,11 +918,10 @@ export function NestedSidebar(
   // Filtered and folded lists do not contain the full sibling sets needed for editing.
   const inactiveByProject = useMemo(() => {
     if (viewPage !== "row" && viewPage !== "idle") return null;
-    const rules = { activePath, agentStatus, descendantSummary, workspaceStatus, isOlderRoot, isLevelPinned, isTopPinned, isChatProject };
     const result = new Map<string, readonly TreeNode[]>();
-    for (const block of forest) result.set(block.projectKey, partitionWorkspaceRoots(block, rules).inactive);
+    for (const block of forest) result.set(block.projectKey, partitionWorkspaceRoots(block, grouping).inactive);
     return result;
-  }, [viewPage, forest, activePath, agentStatus, descendantSummary, workspaceStatus, isOlderRoot, isLevelPinned, isTopPinned, isChatProject]);
+  }, [viewPage, forest, grouping]);
   const activeProjectKey = workspaceProject.get(view.active.workspace?.key ?? "");
   const orderData = useMemo<OrderEditorData | undefined>(() => editing ? {
     forest, originalTree, baseOrder, rootOf, rootGroup, nodeOrders, hostOf, hostLabel, isLevelPinned, movedPins,
