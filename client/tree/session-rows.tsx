@@ -225,10 +225,11 @@ function WorkspaceRowBody({
     ? <ProviderMark provider={root.provider} hostId={primary.hostId} p={p} />
     : <Glyph name={grouped ? "Layers" : "FolderGit2"} ctx={ctx} />;
   const bucket = ownBucket ?? (ws.indicator === "attention" ? "done" : ws.indicator);
+  const chatName = root?.title && root.title !== label ? root.title : null;
   const modal = archive.confirming && target ? (
     <ArchiveModal
       state={archive}
-      title={label}
+      title={rootAgent && chatName ? `${label} · ${chatName}` : label}
       target={target}
       descendants={fullSummary?.totalCount ?? 0}
       danger
@@ -390,6 +391,7 @@ function WorkspaceRowBody({
 
   const detailLines = (
     <>
+      {chatName ? <CardLine icon="MessageSquare" p={p}>{chatName}</CardLine> : null}
       {time ? <CardLine icon="Clock" p={p}>{te("sessionTimeDetail", { time: time.full })}</CardLine> : null}
       <CardProject projectKey={pinnedProject(node, depth, ctx)} ctx={ctx} />
       <CardBranch worktree={worktree} badge={badge} fallback={ws.branch} p={p} />
