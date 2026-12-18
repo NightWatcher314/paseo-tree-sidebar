@@ -21,6 +21,7 @@ import {
 import {
   computeActivePath,
   countAllDescendants,
+  projectBlockScore,
   sortTreeNodesByMode,
   visibleChildrenForNode,
   visibleRootsForProject,
@@ -273,4 +274,56 @@ test("level pins toggle and keep pin order", async () => {
   assert.deepEqual(state.levelPins, ["a", "b"]);
   state = toggleLevelPin(state, "a");
   assert.deepEqual(state.levelPins, ["b"]);
+});
+
+test("shared workspace last_activity sorting promotes newer sibling and sibling child above quiet first session", () => {
+  const roots: TreeNode[] = [
+    { kind: "workspace", key: "w1", agentKey: "a1", children: [] },
+    { kind: "agent", key: "a2", ownsWorkspace: false, children: [] },
+    {
+      kind: "agent",
+      key: "a3",
+      ownsWorkspace: false,
+      children: [{ kind: "agent", key: "a3-child", ownsWorkspace: false, children: [] }],
+    },
+    { kind: "workspace", key: "w-empty", agentKey: null, children: [] },
+  ];
+  const meta = new Map<string, NodeMeta>([
+    ["w1", { lastPromptMs: 800, lastActivityMs: 900, createdMs: 10 }],
+    ["a1", { lastPromptMs: 0, lastActivityMs: 100, createdMs: 10 }],
+    ["a2", { lastPromptMs: 0, lastActivityMs: 500, createdMs: 20 }],
+    ["a3", { lastPromptMs: 0, lastActivityMs: 200, createdMs: 30 }],
+    ["a3-child", { lastPromptMs: 0, lastActivityMs: 900, createdMs: 35 }],
+    ["w-empty", { lastPromptMs: 0, lastActivityMs: 300, createdMs: 40 }],
+  ]);
+
+  assert.deepEqual(
+    sortTreeNodesByMode(roots, "last_activity", meta).map((n) => (n.kind === "workspace" ? n.agentKey ?? n.key : n.key)),
+    ["a3", "a2", "w-empty", "a1"],
+  );
+  assert.equal(projectBlockScore(roots, "last_activity", meta), 900);
+  assert.equal(projectBlockScore(roots, "last_prompt", meta), 800);
+});
+
+test("shared workspace last_activity sorting still bubbles activity from first session descendants", () => {
+  const roots: TreeNode[] = [
+    {
+      kind: "workspace",
+      key: "w1",
+      agentKey: "a1",
+      children: [{ kind: "agent", key: "a1-child", ownsWorkspace: false, children: [] }],
+    },
+    { kind: "agent", key: "a2", ownsWorkspace: false, children: [] },
+  ];
+  const meta = new Map<string, NodeMeta>([
+    ["w1", { lastPromptMs: 0, lastActivityMs: 950, createdMs: 10 }],
+    ["a1", { lastPromptMs: 0, lastActivityMs: 100, createdMs: 10 }],
+    ["a1-child", { lastPromptMs: 0, lastActivityMs: 950, createdMs: 15 }],
+    ["a2", { lastPromptMs: 0, lastActivityMs: 500, createdMs: 20 }],
+  ]);
+
+  assert.deepEqual(
+    sortTreeNodesByMode(roots, "last_activity", meta).map((n) => (n.kind === "workspace" ? n.agentKey ?? n.key : n.key)),
+    ["a1", "a2"],
+  );
 });

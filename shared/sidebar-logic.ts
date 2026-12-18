@@ -123,18 +123,33 @@ export function visibleChildrenForNode(
   );
 }
 
+function nodeOwnScore(
+  node: TreeNode,
+  mode: Exclude<SidebarSortMode, "manual">,
+  nodeMeta: ReadonlyMap<string, NodeMeta>,
+): number {
+  // A workspace row with `agentKey` renders that workspace's first root agent. In
+  // `last_activity` mode, score the row by that agent's own metadata rather than the
+  // workspace-wide max so a quiet first session does not stay pinned above newer siblings.
+  if (mode === "last_activity" && node.kind === "workspace" && node.agentKey !== null) {
+    const agentMeta = nodeMeta.get(node.agentKey);
+    if (agentMeta) {
+      return agentMeta.lastActivityMs || agentMeta.lastPromptMs || agentMeta.createdMs;
+    }
+  }
+  const meta = nodeMeta.get(node.key);
+  if (!meta) return 0;
+  return mode === "last_prompt"
+    ? (meta.lastPromptMs || meta.createdMs)
+    : (meta.lastActivityMs || meta.lastPromptMs || meta.createdMs);
+}
+
 function subtreeScore(
   node: TreeNode,
   mode: Exclude<SidebarSortMode, "manual">,
   nodeMeta: ReadonlyMap<string, NodeMeta>,
 ): number {
-  const meta = nodeMeta.get(node.key);
-  let score = 0;
-  if (meta) {
-    score = mode === "last_prompt"
-      ? (meta.lastPromptMs || meta.createdMs)
-      : (meta.lastActivityMs || meta.lastPromptMs || meta.createdMs);
-  }
+  let score = nodeOwnScore(node, mode, nodeMeta);
   // Surface recent child activity for "last_activity"; for "last_prompt", only user prompt timestamps count.
   for (const child of node.children) {
     const childScore = subtreeScore(child, mode, nodeMeta);
