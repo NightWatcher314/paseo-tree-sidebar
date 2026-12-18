@@ -1,5 +1,7 @@
 # Client Rendering & Performance Architecture
 
+See [Design principles](principles.md) for the interaction rules and regression checks.
+
 This document defines the client-side state and rendering invariants for Tree Sidebar. It exists because Paseo's mobile runtime amplifies any violation of these boundaries into UI-thread freezes.
 
 ## 1. Host Runtime Realities (First Principles)
@@ -90,7 +92,10 @@ Before merging any client change:
   Display buckets drive filter matches. Lifecycle flags independently block unsafe archive actions.
   A tab can update labels and initialize a provider without starting a turn. The previous committed
   status map preserves closed membership across that transition for the mounted sidebar. The original
-  activity time controls sorting only. Loaded history and its ancestors cannot be group-archived.
+  activity time drives display, sorting and inactivity. Archive cutoffs use the host timestamp.
+  A full reload discards this observation. If the host stamped `lastActivityAt` on open, the new
+  snapshot cannot distinguish that stamp from a turn. A workspace's `lastPromptAt` cannot tell
+  which chat ran. Loaded history and its ancestors cannot be group-archived.
 - `leadingActivity` in `shared/workspace-activity.ts` returns ordered marks for input and failure,
   falling back to unread when both are absent. Progress adds one mark, running before waiting.
   `workspaceBuckets` counts chats. Project, host and pin group headers count each workspace
@@ -121,7 +126,9 @@ Before merging any client change:
   Pin changes still persist. The full forest owns manual order cleanup, even while focused.
 - Cached background task counts remain in `backgroundWorkMap` for archive protection when a host disconnects. Only the per-agent online flag controls live subscriptions. Recheck availability at subscription setup to cover connections lost since render.
 - `useSessionVisibility` partitions closed branches before pagination and provides the same
-  visible order to selection. Search and disabling `groupClosedSessions` bypass this partition. `closed-archive.tsx` resolves
+  visible order to selection. Search and disabling `groupClosedSessions` bypass this partition.
+  `protectViewedHistory` applies the active path to archive eligibility after grouping.
+  `closed-archive.tsx` resolves
   the chosen agent references without mounting hidden rows and rechecks branch membership and
   eligibility before each archive. The dialog never targets a workspace.
 - `useSidebarNavigation` owns optimistic highlights. `useSidebarSelection` owns selection,
@@ -158,7 +165,8 @@ Before merging any client change:
   when their group opens. Page all documents in sets of 24 and highlight the focused item
   in place. Only the group header toggles disclosure. Keep panel counts separate from chat counts.
 - Outside search, `workspaceRows` merges an unpinned direct main chat without children
-  into its workspace title. The title owns its running rows and calendar. Dispatch shortcuts
+  into its workspace title. Resolve the main chat for `useRunning` even when folded. Derive
+  counts and the calendar from all entries before limiting the visible rows. Dispatch shortcuts
   share the child cap, observe the target’s keyed activity and stay outside range selection.
   Only fully closed, unoccupied destinations can move to Closed. Their shortcuts carry a
   null archive time. Neither these display rows nor the merged title change the source tree.
@@ -225,7 +233,10 @@ See [sidebar benchmarks](sidebar-benchmark.md) for the built-in comparison and l
   separate device setting. Search, previews and the order editor share one lazy metadata
   index. Count statuses on the complete in-scope tree before pins move or results paginate.
   Reuse descendant summaries when no query or provider needs individual chat matches.
-  `partitionWorkspaceRoots` governs the list, inactive preview and sibling editor.
+  `partitionWorkspaceRoots` in `shared/sidebar-logic.ts` governs the list, inactive preview
+  and sibling editor. Keep the active path out of `WorkspaceGrouping`. Pagination can reveal
+  a selected row within its group. The inactive archive guard checks the current workspace
+  both during preview and before execution.
 - Mount the sort panel and its order editor on demand. Use the same controls in settings.
   Edit a 30-row page at a time. Drafts follow stable project keys and real sibling groups.
   Merge changed slots into their latest lists at commit. Keep absent keys in place.

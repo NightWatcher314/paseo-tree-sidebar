@@ -2,10 +2,9 @@ import { useCallback, useMemo, useRef, type Dispatch, type SetStateAction } from
 import { applyOrder, type NodeOrders } from "../../shared/project-order";
 import type { buildPinLayout } from "../../shared/pin-layout";
 import type { ProjectTree, TreeNode } from "../../shared/tree";
-import { closedGroupKey, dispatchEnded, workspaceRows, partitionClosedSessions, sameClosedPartition, type ClosedPartition } from "../../shared/closed-sessions";
-import { capSessionNodes, isNodeUnreadForCap, isNodeUrgentForCap, nextSessionBatchLimit, type ActivePath, type CappedSessionsResult } from "../../shared/sidebar-logic";
-import { sameCappedSessions, sameProjectPartition, type AgentStatusEntry, type NodeDescendantSummary } from "../../shared/sidebar-perf";
-import type { Activity } from "../../shared/workspace-activity";
+import { closedGroupKey, dispatchEnded, workspaceRows, partitionClosedSessions, protectViewedHistory, sameClosedPartition, type ClosedPartition } from "../../shared/closed-sessions";
+import { capSessionNodes, isNodeUnreadForCap, partitionWorkspaceRoots, isNodeUrgentForCap, type WorkspaceGrouping, nextSessionBatchLimit, type ActivePath, type CappedSessionsResult } from "../../shared/sidebar-logic";
+import { sameCappedSessions, sameProjectPartition, type NodeDescendantSummary } from "../../shared/sidebar-perf";
 import type { SidebarSettings } from "../../shared/sidebar-settings";
 import { flattenVisibleRowKeys } from "../../shared/sidebar-selection";
 import { useKeyedStore } from "../keyed-store";
@@ -16,6 +15,7 @@ import type { SidebarCollapseController } from "./use-sidebar-prefs";
 const FILTER_BATCH_CAP = 25;
 
 interface VisibilityOptions {
+  grouping: WorkspaceGrouping;
   displayBlocks: readonly ProjectTree[];
   nodeByKey: ReadonlyMap<string, TreeNode>;
   openTabWorkspaceKeys: ReadonlySet<string>;
@@ -30,61 +30,24 @@ interface VisibilityOptions {
   batchLimits: ReadonlyMap<string, number>;
   setBatchLimits: Dispatch<SetStateAction<ReadonlyMap<string, number>>>;
   activePath: ActivePath;
-  agentStatus: ReadonlyMap<string, AgentStatusEntry>;
-  descendantSummary: ReadonlyMap<string, NodeDescendantSummary>;
-  workspaceStatus: ReadonlyMap<string, Activity>;
-  isOlderRoot(key: string): boolean;
-  isLevelPinned(key: string): boolean;
-  isChatProject(key: string): boolean;
-  isTopPinned(key: string): boolean;
   archiveBranches: ReadonlyMap<string, Pick<NodeDescendantSummary, "totalCount" | "hasActiveDescendants">>;
   backgroundWorkMap: ReadonlyMap<string, number>;
   isProjectOpen(key: string): boolean;
   collapse: SidebarCollapseController;
 }
 
-type Visibility = Pick<VisibilityOptions, "activePath" | "agentStatus" | "descendantSummary" | "workspaceStatus"
-  | "isOlderRoot" | "isLevelPinned" | "isTopPinned" | "isChatProject">;
-
-function urgent(node: TreeNode, { workspaceStatus, agentStatus, descendantSummary }: Visibility) {
-  return workspaceStatus.get(node.key)?.some((mark) => mark.bucket !== "attention") ||
-    isNodeUrgentForCap(node, agentStatus, descendantSummary);
-}
-
-/** The list, inactive preview and order editor must agree even while a search hides the group. */
-export function partitionWorkspaceRoots(block: ProjectTree, options: Visibility): ProjectPartition {
-  const { activePath, agentStatus, descendantSummary, workspaceStatus, isOlderRoot, isLevelPinned, isTopPinned } = options;
-  const inactive: TreeNode[] = [];
-  const activeRoots: TreeNode[] = [];
-  for (const node of block.roots) {
-    const key = node.key;
-    const quiet = isOlderRoot(key) && activePath.activeNodeKey !== key && !activePath.ancestorNodes.has(key)
-      && !isLevelPinned(key) && !isTopPinned(key) && !urgent(node, options)
-      && !isNodeUnreadForCap(node, agentStatus, descendantSummary);
-    (quiet ? inactive : activeRoots).push(node);
-  }
-  // A native indicator can precede the workspace's conversations.
-  for (const node of block.idle ?? []) {
-    if (workspaceStatus.has(node.key) || isTopPinned(node.key) || isLevelPinned(node.key)
-      || activePath.activeNodeKey === node.key) activeRoots.push(node);
-    else if (!options.isChatProject(block.projectKey)) inactive.push(node);
-  }
-  return { activeRoots, inactive };
-}
-
 /** Session rows and range selection consume the same partition and pagination decisions. */
 export function useSessionVisibility({
   nodeByKey, openTabWorkspaceKeys, occupied, displayBlocks, fullBlocks, visiblePins, manualOrders,
   filtering, focused, settings, batchLimits, setBatchLimits,
-  activePath, agentStatus, descendantSummary, workspaceStatus, isOlderRoot, isLevelPinned, isChatProject,
-  isTopPinned, backgroundWorkMap, archiveBranches, isProjectOpen, collapse, mainChats,
+  grouping, activePath, backgroundWorkMap, archiveBranches, isProjectOpen, collapse, mainChats,
 }: VisibilityOptions) {
+  const { agentStatus, descendantSummary, workspaceStatus, isLevelPinned, isTopPinned } = grouping;
   const chosen = useMemo(() => new Set(mainChats?.values()), [mainChats]);
   const closed = useMemo(() => {
     if (filtering) return new Map<string, ClosedPartition>();
     const partitions = settings.groupClosedSessions ? partitionClosedSessions(fullBlocks, {
       agentStatus, isLevelPinned, isTopPinned,
-      isActive: (key) => activePath.activeNodeKey === key || activePath.ancestorNodes.has(key),
       isProtected: (node) => chosen.has(node.key) || isTopPinned(node.key) ||
         (node.kind === "agent" && (node.primary ||
           (archiveBranches.get(node.key)?.totalCount ?? 0) > (descendantSummary.get(node.key)?.totalCount ?? 0))) ||
@@ -92,21 +55,35 @@ export function useSessionVisibility({
     }) : new Map<string, ClosedPartition>();
     return workspaceRows(fullBlocks, partitions, isLevelPinned, key => {
       if (!settings.groupClosedSessions || workspaceStatus.has(key) || occupied.has(key) || openTabWorkspaceKeys.has(key) ||
-          isLevelPinned(key) || isTopPinned(key) || activePath.activeNodeKey === key || activePath.ancestorNodes.has(key)) return false;
+          isLevelPinned(key) || isTopPinned(key)) return false;
       const target = nodeByKey.get(key);
       return !!target && dispatchEnded(target, agentStatus, backgroundWorkMap);
     });
-  }, [nodeByKey, occupied, openTabWorkspaceKeys, workspaceStatus, fullBlocks, agentStatus, activePath,
+  }, [nodeByKey, occupied, openTabWorkspaceKeys, workspaceStatus, fullBlocks, agentStatus,
     isLevelPinned, isTopPinned, backgroundWorkMap, archiveBranches, descendantSummary, filtering, chosen, settings.groupClosedSessions]);
-  const closedStore = useKeyedStore(closed, sameClosedPartition);
-  const { projectPartitionsMap, groupCapsMap } = useMemo(() => {
+  const protectedHistory = useMemo(() => protectViewedHistory(closed, activePath), [closed, activePath]);
+  const closedStore = useKeyedStore(protectedHistory, sameClosedPartition);
+  const projectPartitionsMap = useMemo(() => {
     const partitions = new Map<string, ProjectPartition>();
+    for (const block of displayBlocks) {
+      if (filtering || focused) {
+        partitions.set(block.projectKey, { activeRoots: block.roots, inactive: [] });
+        continue;
+      }
+      const { activeRoots, inactive } = partitionWorkspaceRoots(block, grouping);
+      const saved = manualOrders?.[`idle:${block.projectKey}`];
+      partitions.set(block.projectKey, {
+        activeRoots, inactive: saved?.length ? applyOrder(inactive, saved, node => node.key, "last") : inactive,
+      });
+    }
+    return partitions;
+  }, [displayBlocks, filtering, focused, grouping, manualOrders]);
+  const groupCapsMap = useMemo(() => {
     const map = new Map<string, CappedSessionsResult>();
     const threshold = filtering ? FILTER_BATCH_CAP : settings.maxVisibleSessions;
     const isActiveNode = (nodeKey: string) =>
       nodeKey === activePath.activeNodeKey || activePath.ancestorNodes.has(nodeKey);
-    const rules = { activePath, agentStatus, descendantSummary, workspaceStatus, isOlderRoot, isLevelPinned, isTopPinned, isChatProject };
-    const isUrgentNode = (node: TreeNode) => urgent(node, rules);
+    const isUrgentNode = (node: TreeNode) => isNodeUrgentForCap(node, agentStatus, descendantSummary, workspaceStatus);
     const isUnreadNode = (node: TreeNode) => isNodeUnreadForCap(node, agentStatus, descendantSummary);
 
     const cap = (groupKey: string, nodes: readonly TreeNode[]) =>
@@ -124,20 +101,9 @@ export function useSessionVisibility({
       const key = `pins:${group.id}`;
       map.set(key, cap(key, members.map((item) => item.node)));
     }
-    for (const block of displayBlocks) {
-      if (filtering || focused) {
-        partitions.set(block.projectKey, { activeRoots: block.roots, inactive: [] });
-        map.set(`proj:${block.projectKey}`, cap(`proj:${block.projectKey}`, block.roots));
-        continue;
-      }
-      const { inactive: older, activeRoots } = partitionWorkspaceRoots(block, rules);
-      const saved = manualOrders?.[`idle:${block.projectKey}`];
-      const inactive = saved?.length ? applyOrder(older, saved, (node) => node.key, "last") : older;
-      partitions.set(block.projectKey, { activeRoots, inactive });
-      map.set(`proj:${block.projectKey}`, cap(`proj:${block.projectKey}`, activeRoots));
-      if (inactive.length > 0) {
-        map.set(`inactive:${block.projectKey}`, cap(`inactive:${block.projectKey}`, inactive));
-      }
+    for (const [project, { activeRoots, inactive }] of projectPartitionsMap) {
+      map.set(`proj:${project}`, cap(`proj:${project}`, activeRoots));
+      if (inactive.length) map.set(`inactive:${project}`, cap(`inactive:${project}`, inactive));
     }
     // Each surface owns its pagination. Only visible pin roots need a second set of pages.
     const walkChildren = (nodes: readonly TreeNode[], pinned: boolean) => {
@@ -161,26 +127,9 @@ export function useSessionVisibility({
       }
       walkChildren(visiblePins.loose.map((item) => item.node), true);
     }
-    return { projectPartitionsMap: partitions, groupCapsMap: map };
-  }, [
-    displayBlocks,
-    visiblePins,
-    manualOrders,
-    chosen,
-    closed,
-    focused,
-    filtering,
-    settings.maxVisibleSessions,
-    batchLimits,
-    activePath,
-    agentStatus,
-    descendantSummary,
-    workspaceStatus,
-    isOlderRoot,
-    isLevelPinned,
-    isTopPinned,
-    isChatProject,
-  ]);
+    return map;
+  }, [displayBlocks, visiblePins, projectPartitionsMap, workspaceStatus, chosen, closed, filtering,
+    settings.maxVisibleSessions, batchLimits, activePath, agentStatus, descendantSummary, isLevelPinned]);
   const projectPartitionsStore = useKeyedStore(projectPartitionsMap, sameProjectPartition);
   const groupCapsStore = useKeyedStore(groupCapsMap, sameCappedSessions);
 

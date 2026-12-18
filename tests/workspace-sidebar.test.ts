@@ -80,7 +80,7 @@ test("a closed local pin stays above history and a single chat pin does not prom
   assert.deepEqual(keys(blocks[0]!.roots[1]!.children), ["solo-chat"]);
   const status = { bucket: "done", closed: true, activeTurn: false } as const;
   const partitions = partitionClosedSessions(blocks, {
-    agentStatus: new Map([["b", status], ["c", status]]), isActive: () => false,
+    agentStatus: new Map([["b", status], ["c", status]]),
     isLevelPinned: (k) => k === "b", isTopPinned: () => false,
   });
   assert.deepEqual(keys(partitions.get("w")!.regular), ["b", "a"]);

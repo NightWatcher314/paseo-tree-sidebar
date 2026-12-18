@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as closedSessions from "../shared/closed-sessions.ts";
 import type { AgentStatusEntry } from "../shared/session-status.ts";
-import { capSessionNodes } from "../shared/sidebar-logic.ts";
+import { capSessionNodes, computeActivePath } from "../shared/sidebar-logic.ts";
 import type { TreeNode } from "../shared/tree.ts";
 import type { ContextMenuItem } from "../client/sidebar/context-menu.tsx";
 import { findAll, loadClient, typeName, type El } from "./helpers/client-sandbox.ts";
@@ -11,7 +11,6 @@ const { partitionClosedSessions, closedArchiveKeys, closedGroupKey, sameClosedPa
 const agent = (key: string, ...children: TreeNode[]): TreeNode => ({ kind: "agent", key, children });
 const closed = (lastActivityMs?: number): AgentStatusEntry => ({ bucket: "done", activeTurn: false, closed: true, lastActivityMs });
 const protections = {
-  isActive: (key: string) => key === "current",
   isLevelPinned: (key: string) => key === "level",
   isTopPinned: (key: string) => key === "top",
   isProtected: (node: TreeNode) => node.key === "terminal",
@@ -48,10 +47,11 @@ test("viewing a closed descendant preserves branch order but protects the path u
   const root = agent("root", agent("a"), agent("branch", agent("current")), agent("b"));
   const blocks = [{ projectKey: "p", roots: [root] }];
   const agentStatus = new Map(["a", "branch", "current", "b"].map((k) => [k, closed(10)]));
-  const partition = (isActive: (key: string) => boolean) =>
-    partitionClosedSessions(blocks, { ...protections, agentStatus, isActive });
-  const before = partition(() => false).get("root")!;
-  const viewed = partition((key) => key === "current" || key === "branch");
+  const partition = () => partitionClosedSessions(blocks, { ...protections, agentStatus });
+  const initial = partition();
+  const before = initial.get("root")!;
+  const viewed = closedSessions.protectViewedHistory(initial, computeActivePath(blocks, null, "current"));
+  assert.equal(viewed.get("root")!.closed, before.closed);
   const during = viewed.get("root")!;
   assert.deepEqual(during.closed, before.closed);
   assert.deepEqual(during.regular, []);
@@ -59,9 +59,9 @@ test("viewing a closed descendant preserves branch order but protects the path u
   assert.deepEqual(closedArchiveKeys(during), ["a", "b"]);
   assert.deepEqual(closedArchiveKeys(during, 20), ["a", "b"]);
   assert.deepEqual(closedArchiveKeys(viewed.get("branch")!), []);
-  assert.deepEqual(closedArchiveKeys(partition(() => false).get("root")!), ["a", "branch", "b"]);
+  assert.deepEqual(closedArchiveKeys(partition().get("root")!), ["a", "branch", "b"]);
   agentStatus.set("current", { bucket: "running", activeTurn: true, closed: false });
-  const resumed = partition(() => false).get("root")!;
+  const resumed = partition().get("root")!;
   assert.deepEqual(resumed.regular.map((node) => node.key), ["branch"]);
   assert.deepEqual(resumed.closed.map((node) => node.key), ["a", "b"]);
 });
@@ -236,9 +236,11 @@ test("range selection follows regular and closed caps, restores protected rows a
   const options = {
     displayBlocks: blocks, fullBlocks: blocks, settings: { maxVisibleSessions: 3, showPinnedSection: true, groupClosedSessions: true },
     batchLimits: new Map([["pin:closed:p", 6]]), activePath: logic.computeActivePath(blocks, null, "current"),
-    agentStatus, workspaceStatus: new Map(), descendantSummary: perf.computeDescendantSummaries(blocks, agentStatus),
-    isOlderRoot: () => false, isChatProject: () => false, isProjectOpen: () => true,
-    ...protections, archiveBranches: new Map(), backgroundWorkMap: new Map([["withTask", true]]),
+    grouping: {
+      agentStatus, workspaceStatus: new Map(), descendantSummary: perf.computeDescendantSummaries(blocks, agentStatus),
+      isOlderRoot: () => false, isChatProject: () => false, ...protections,
+    },
+    isProjectOpen: () => true, archiveBranches: new Map(), backgroundWorkMap: new Map([["withTask", true]]),
     collapse: { isNodeOpen: () => true, isGroupOpen: () => false },
   };
   const targets = ["busy", "end", "panel", "terminal", "top", "missing", "failed"];
@@ -248,11 +250,16 @@ test("range selection follows regular and closed caps, restores protected rows a
   const dispatch = {
     ...options, fullBlocks: dispatchBlocks, displayBlocks: dispatchBlocks,
     nodeByKey: new Map(targets.slice(0, -2).map(key => [key, { kind: "workspace", key, agentKey: "b", children: [] }])),
-    workspaceStatus: new Map([["busy", [{ bucket: "running", count: 1 }]], ["failed", [{ bucket: "failed", count: 1 }]]]),
+    grouping: { ...options.grouping,
+      workspaceStatus: new Map([["busy", [{ bucket: "running", count: 1 }]], ["failed", [{ bucket: "failed", count: 1 }]]]),
+    },
     occupied: new Set(["terminal"]), openTabWorkspaceKeys: new Set(["panel"]),
     collapse: { ...options.collapse, isGroupOpen: () => true },
   };
   const links = useSessionVisibility(dispatch);
+  const visited = useSessionVisibility({ ...dispatch, activePath: { activeNodeKey: "end", ancestorNodes: new Set() } });
+  assert.deepEqual(visited.closedStore.get("source").closed.map((n: TreeNode) => n.key), ["a", "end"],
+    "opening a finished dispatch leaves its shortcut in Closed");
   const projection = links.closedStore.get("source");
   assert.deepEqual(projection.closed.map((row: TreeNode) => row.key), ["a", "end"]);
   assert.deepEqual(closedArchiveKeys(projection), ["a"], "foreign workspaces cannot be archived from a shortcut");
@@ -269,12 +276,12 @@ test("range selection follows regular and closed caps, restores protected rows a
     ...options, displayBlocks: [{ projectKey: "p", roots: [], idle: ["current", "level", "top", "quiet"]
       .map((key) => ({ ...empty, key })) }],
   }).projectPartitionsStore.get("p");
-  assert.deepEqual([...emptyRows.activeRoots].map(n => n.key), ["current", "level", "top"]);
-  assert.deepEqual([...emptyRows.inactive].map(n => n.key), ["quiet"]);
+  assert.deepEqual([...emptyRows.activeRoots].map(n => n.key), ["level", "top"]);
+  assert.deepEqual([...emptyRows.inactive].map(n => n.key), ["current", "quiet"]);
   const mixedInactive = useSessionVisibility({
     ...options, displayBlocks: [{ projectKey: "p", roots: [agent("old")], idle: [empty] }],
     manualOrders: { "idle:p": ["empty", "old"] },
-    isOlderRoot: () => true,
+    grouping: { ...options.grouping, isOlderRoot: () => true },
     collapse: { ...options.collapse, isGroupOpen: (key: string) => key === "idle:p" },
   });
   assert.deepEqual([...mixedInactive.visibleRowKeys], ["empty", "old"], "inactive drag order is read before capping and selection");
@@ -290,9 +297,11 @@ test("range selection follows regular and closed caps, restores protected rows a
   }));
   const old = [{ projectKey: "p", roots: rows, idle: [empty] }];
   const guarded = useSessionVisibility({
-    ...options, displayBlocks: old, fullBlocks: old, agentStatus: statuses,
-    descendantSummary: perf.computeDescendantSummaries(old, statuses),
-    workspaceStatus: new Map([["empty", [{ bucket: "running", count: 1 }]]]), isOlderRoot: () => true,
+    ...options, displayBlocks: old, fullBlocks: old,
+    grouping: {
+      ...options.grouping, agentStatus: statuses, descendantSummary: perf.computeDescendantSummaries(old, statuses),
+      workspaceStatus: new Map([["empty", [{ bucket: "running", count: 1 }]]]), isOlderRoot: () => true,
+    },
   });
   const part = guarded.projectPartitionsStore.get("p");
   assert.deepEqual([...part.inactive], [rows.at(-1)], "only an old, quiet workspace is safe for Inactive");

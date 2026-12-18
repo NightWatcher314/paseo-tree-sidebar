@@ -1,3 +1,4 @@
+import type { ActivePath } from "./sidebar-logic";
 import type { AgentStatusEntry } from "./session-status";
 import type { ProjectTree, TreeNode } from "./tree";
 
@@ -26,8 +27,6 @@ export function partitionClosedSessions(
   blocks: readonly ProjectTree[],
   options: {
     readonly agentStatus: ReadonlyMap<string, AgentStatusEntry>;
-    /** True for the current row and its ancestors. */
-    isActive(nodeKey: string): boolean;
     isLevelPinned(nodeKey: string): boolean;
     isTopPinned(agentKey: string): boolean;
     isProtected?(node: TreeNode): boolean;
@@ -48,7 +47,6 @@ export function partitionClosedSessions(
     const regular: TreeNode[] = [];
     const closed: TreeNode[] = [];
     const lastActivityMs: (number | null)[] = [];
-    let viewedChildKey: string | undefined;
     for (const child of node.children) {
       const time = visit(child);
       if (time === null) {
@@ -56,14 +54,13 @@ export function partitionClosedSessions(
         latest = null;
       } else {
         closed.push(child);
-        if (options.isActive(child.key)) viewedChildKey = child.key;
         lastActivityMs.push(time.archiveTime);
         if (latest && latest.archiveTime !== null) {
           latest.archiveTime = time.archiveTime === null ? null : Math.max(latest.archiveTime, time.archiveTime);
         }
       }
     }
-    if (closed.length > 0) partitions.set(node.key, { regular, closed, lastActivityMs, viewedChildKey });
+    if (closed.length > 0) partitions.set(node.key, { regular, closed, lastActivityMs });
     return latest;
   }
 
@@ -98,7 +95,7 @@ export function workspaceRows(
         lastActivityMs.push(null);
       } else regular.push(link);
     }
-    rows.set(root.key, { mergedMain, regular, closed, lastActivityMs, viewedChildKey: partition?.viewedChildKey });
+    rows.set(root.key, { mergedMain, regular, closed, lastActivityMs });
   }
   return rows;
 }
@@ -114,6 +111,22 @@ export function dispatchEnded(
         state.pendingPermission || protectedKeys.has(key)) return false;
   } else if (!node.children.length) return false;
   return node.children.every(child => dispatchEnded(child, statuses, protectedKeys));
+}
+
+/** Only archive eligibility depends on which branch is being read. Keep the
+ * original lists and avoid walking the forest again when selection changes. */
+export function protectViewedHistory(
+  groups: ReadonlyMap<string, ClosedPartition>, path: ActivePath,
+): ReadonlyMap<string, ClosedPartition> {
+  let guarded: Map<string, ClosedPartition> | undefined;
+  for (const key of path.ancestorNodes) {
+    const group = groups.get(key);
+    const viewed = group?.closed.find(child => child.key === path.activeNodeKey || path.ancestorNodes.has(child.key));
+    if (!group || !viewed) continue;
+    guarded ??= new Map(groups);
+    guarded.set(key, { ...group, viewedChildKey: viewed.key });
+  }
+  return guarded ?? groups;
 }
 
 export function canArchiveClosedChild(partition: ClosedPartition, i: number, beforeMs?: number): boolean {
