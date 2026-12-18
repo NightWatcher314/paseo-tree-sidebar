@@ -108,7 +108,7 @@ describe("visible flattening and batch helpers", () => {
             kind: "workspace",
             key: "ws-1",
             agentKey: "ag-1",
-            children: [{ kind: "agent", key: "ag-1a", ownsWorkspace: false, children: [] }],
+            children: [{ kind: "agent", key: "ag-1a", children: [] }],
           },
           { kind: "workspace", key: "ws-2", agentKey: null, children: [] },
         ],

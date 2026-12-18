@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { getProjectOrder, setNodeOrder, setProjectOrder } from "../shared/project-order.ts";
+import { getProjectOrder, MAX_SAVED_NODE_GROUPS, saveNodeOrders, setNodeOrder, setProjectOrder } from "../shared/project-order.ts";
 import { deleteProject, hiddenProjectKey, hideProject, removeProject, unhideProject } from "../shared/project-rpc.ts";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 import { createLocalDaemonPool, type LocalDaemon } from "../server/core/local-daemon.ts";
@@ -158,6 +158,22 @@ describe("project hide / unhide / remove", () => {
     assert.deepEqual([stored.order, stored.hiddenProjects], [["b", "a"], [{ hostId: "srv_a", projectId: "p1" }]]);
     await unhide({ projectId: "p1", hostId: "srv_a" }, A);
     assert.deepEqual(onDisk().order, ["b", "a"]);
+  });
+
+  test("a sibling draft saves changed groups together and leaves unrelated host and hidden state alone", async () => {
+    await call(setProjectOrder, { order: ["offline", "a"] });
+    await call(setNodeOrder, { group: "old", order: ["b", "a"] });
+    await call(setNodeOrder, { group: "remote", order: ["x"] });
+    await hide({ projectId: "p1", hostId: "srv_a" }, A);
+    const nodes = { old: [], project: ["second", "first"], nested: ["chat2", "chat1"] };
+    await call(saveNodeOrders, saveNodeOrders.input.parse({ nodes }));
+    const stored = onDisk();
+    assert.deepEqual(stored.nodes, { remote: ["x"], project: nodes.project, nested: nodes.nested });
+    assert.deepEqual(stored.order, ["offline", "a"]);
+    assert.deepEqual(stored.hiddenProjects, [{ hostId: "srv_a", projectId: "p1" }]);
+    const tooMany = Object.fromEntries(Array.from({ length: MAX_SAVED_NODE_GROUPS + 1 }, (_, i) => [i, ["a"]]));
+    assert.equal(saveNodeOrders.input.safeParse({ nodes: tooMany }).success, false);
+    assert.equal(saveNodeOrders.input.safeParse({ nodes: { bad: [""] } }).success, false);
   });
 
   test("a transient Windows sharing error preserves the existing order and retries the replacement", { skip: process.platform !== "win32" && "Windows file sharing" }, async (t) => {

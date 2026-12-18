@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as sidebarSettings from "../shared/sidebar-settings.ts";
+import { leadingActivity } from "../shared/workspace-activity.ts";
+import { capsuleCounts } from "../shared/session-status.ts";
 import { shortCount } from "../shared/sidebar-logic.ts";
 import { computeGeometry, DEFAULT_SIDEBAR_SETTINGS, type SidebarSettings } from "../shared/sidebar-settings.ts";
 import { findAll, loadClient, textOf, typeName } from "./helpers/client-sandbox.ts";
@@ -26,6 +28,15 @@ function render(settings: Partial<SidebarSettings>, row: Record<string, unknown>
   const tree = PreviewRowView({ row: { key: "r", depth: 0, label: "Title", provider: "claude", status: "done", ...row }, settings: full, g: computeGeometry(full), p });
   return { tree, sub: findAll(tree, (el) => typeName(el) === "SubLine") };
 }
+
+test("single-line rows center mixed icon and text heights without shifting multi-line rows", () => {
+  for (const fontScale of ["small", "standard", "large"] as const) {
+    const g = computeGeometry({ ...DEFAULT_SIDEBAR_SETTINGS, fontScale });
+    const multi = rowPresentation.rowFrameStyle(g, 1);
+    assert.equal(multi.alignItems, "flex-start");
+    assert.deepEqual({ ...rowPresentation.rowFrameStyle(g, 1, true) }, { ...multi, alignItems: "center" });
+  }
+});
 
 test("row layout: minimal is the default and leaves details for the hover card", () => {
   assert.equal(DEFAULT_SIDEBAR_SETTINGS.rowLayout, "quiet");
@@ -87,7 +98,7 @@ test("preview and live fold controls share counts and marks, but only the live c
   const button = live.type(live.props);
   assert.equal(display.type, "View");
   assert.equal(button.type, "Pressable");
-  assert.equal(textOf(display), "3/7");
+  assert.equal(textOf(display), "3", "only active work is counted on the button");
   assert.equal(textOf(display), textOf(button));
   assert.equal(findAll(display, (el) => el.type === "StatusRing")[0]!.props.hollow, true);
   assert.equal(button.props.accessibilityState.expanded, true);
@@ -110,4 +121,188 @@ test("preview preserves a pending request beside the hover actions and still sho
   const marks = findAll(tree, (el) => ["HoverButtons", "StatusMark", "SessionCapsule"].includes(typeName(el)));
   assert.deepEqual(marks.map(typeName), ["HoverButtons", "StatusMark", "SessionCapsule"]);
   assert.equal(marks[1]!.props.bucket, "needs_input");
+});
+
+test("the time shares the title line and leaves the right edge for activity and folding", () => {
+  for (const layout of ["quiet", "single", "two-line"]) {
+    const g = computeGeometry({ densityPreset: "compact" });
+    const render = (actions: unknown) => sessionContent.renderSessionContent({
+      layout, g, p, title: "sample", time: "14:32", status: "needs_input", actions, capsule: "fold",
+    });
+    const resting = render(null);
+    const hover = render("toolbar");
+    assert.equal(textOf(resting), "sample14:32fold");
+    assert.equal(textOf(hover), "sampletoolbarfold");
+    assert.equal(resting.props.children[0].props.style.minHeight, hover.props.children[0].props.style.minHeight);
+    assert.equal(findAll(hover, el => typeName(el) === "StatusMark").length, 1);
+    const time = findAll(resting, el => el.type === "Text" && textOf(el) === "14:32")[0]!;
+    assert.equal(time.props.numberOfLines, 1);
+    assert.equal(time.props.style.lineHeight, g.titleLine);
+  }
+});
+
+test("a hovering toolbar cannot move the worktree line, and inactive uses the density's title line", () => {
+  const { FoldGroupRow } = loadClient("client/tree/project.tsx", [], {
+    modules: {
+      "./row": rowPresentation,
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+    },
+  });
+  for (const hostBaseFontSize of [11, 13, 14, 18]) {
+    for (const densityPreset of ["compact", "standard", "relaxed"] as const) {
+      const g = computeGeometry({ densityPreset, hostBaseFontSize });
+      for (const layout of ["quiet", "single", "two-line"]) {
+        const titleHeight = (actions: unknown) => {
+          const view = sessionContent.renderSessionContent({ layout, g, p, actions, title: "title", status: "done", below: "metadata" });
+          return view.props.children[0].props.style.minHeight;
+        };
+        assert.equal(titleHeight("toolbar"), Math.max(20, g.titleLine));
+        assert.equal(titleHeight("toolbar"), titleHeight(null));
+      }
+      let clicks = 0;
+      const inactive = FoldGroupRow({
+        ctx: { g, p, settings: DEFAULT_SIDEBAR_SETTINGS, guard: (f: unknown) => f },
+        label: "Inactive", open: false, onPress: () => assert.fail("button also toggled folder"), onArchiveAll: () => clicks++,
+      });
+      const hover = findAll(inactive.props.children(true), (el) => el.type === rowPresentation.HoverButton)[0]!;
+      const button = rowPresentation.HoverButton(hover.props);
+      assert.equal(button.props.style.height, g.titleLine);
+      let stopped = false;
+      button.props.onPress({ stopPropagation: () => { stopped = true; } });
+      assert.equal(stopped, true);
+      assert.equal(clicks, 1);
+    }
+  }
+});
+
+test("alerts sit beside progress, schedules get a calendar and idle workspaces keep only their arrow", () => {
+  const source = { node: { kind: "workspace", key: "w", primaryAgentKey: "a" } };
+  const render = (summary: object, scheduled = 0) => rowPresentation.SessionCapsule({
+    source, open: false, summary: { totalCount: 9, ...summary }, scheduled, p, fontSize: 11, onPress() {},
+  });
+  const calendars = (tree: unknown) => findAll(tree, (el) => el.props.name === "CalendarDays");
+  for (const [counts, bucket] of [
+    [{ needsCount: 1 }, "needs_input"], [{ failedCount: 2 }, "failed"], [{ unreadCount: 1 }, "attention"],
+  ] as const) {
+    const row = render({ ...counts, runningCount: 2, waitingCount: 1 }, 1);
+    assert.equal(findAll(row, (el) => el.type === "CountedMark")[0]?.props.mark.bucket, bucket);
+    assert.equal(findAll(row, (el) => el.type === "StatusRing").length, 1);
+    assert.equal(calendars(row).length, 0);
+    assert.match(row.props.accessibilityLabel, /chatActivityCount · chatActivityCount · scheduledCount/);
+    assert.match(textOf(row), /2/);
+  }
+  assert.equal(calendars(render({}, 1)).length, 1);
+  assert.equal(calendars(render({ waitingCount: 1 }, 1)).length, 0);
+  const idle = render({});
+  assert.equal(findAll(idle, (el) => el.props.name === "ChevronRight").length, 1);
+  assert.equal(findAll(idle, (el) => el.type === "StatusGlyph" || el.props.style?.width === 6).length, 0);
+});
+
+test("a scheduled workspace with a request and a failure uses one surface and keeps both counts", () => {
+  const palette = { ...p, accentTint: "hovered", pressed: "pressed" };
+  const button = rowPresentation.SessionCapsule({
+    source: { node: { kind: "workspace", key: "w", primaryAgentKey: "a" } },
+    open: false, scheduled: 1, summary: { totalCount: 48, needsCount: 1, failedCount: 1 },
+    p: palette, fontSize: 11, onPress() {},
+  });
+  const { CountedMark } = loadClient("client/marks.tsx");
+  const marks = findAll(button, el => el.type === "CountedMark");
+  assert.deepEqual(marks.map(el => [el.props.mark.bucket, textOf(CountedMark(el.props))]), [
+    ["needs_input", "1"], ["failed", "1"],
+  ]);
+  assert.deepEqual(findAll(button, el => el.type === "Icon").map(el => el.props.name), ["ChevronRight"]);
+  assert.equal(button.props.accessibilityLabel, "expandChildren · chatActivityCount · chatActivityCount · scheduledCount");
+  assert.equal(findAll(button, el => el.type === "Pressable").length, 1);
+  assert.equal(findAll(button, el => el.props.style?.backgroundColor).length, 0);
+  const base = button.props.style({});
+  assert.equal(base.backgroundColor, p.hover);
+  for (const pressed of [false, true]) {
+    const style = button.props.style({ hovered: true, pressed });
+    assert.deepEqual({ ...style }, { ...base, backgroundColor: pressed ? palette.pressed : palette.accentTint });
+  }
+});
+
+test("progress coexists with both alerts and suppresses secondary states, including on chat rows", () => {
+  const render = (summary: object) => rowPresentation.SessionCapsule({
+    open: true, scheduled: 2, summary: { totalCount: 18, ...summary }, p, fontSize: 11, onPress() {},
+  });
+  const busy = render({ needsCount: 1, failedCount: 2, runningCount: 3, waitingCount: 4, unreadCount: 5 });
+  assert.deepEqual(findAll(busy, el => el.type === "CountedMark").map(el => el.props.mark.bucket), ["needs_input", "failed"]);
+  assert.equal(findAll(busy, el => el.type === "StatusRing").length, 1);
+  assert.equal(findAll(busy, el => el.type === "StatusGlyph").length, 0);
+  assert.deepEqual(findAll(busy, el => el.type === "Icon").map(el => el.props.name), ["ChevronDown"]);
+  assert.equal(textOf(busy), "3");
+  const waiting = render({ waitingCount: 1 });
+  assert.equal(findAll(waiting, el => el.props.bucket === "waiting").length, 1);
+  assert.equal(textOf(waiting), "");
+  const unread = render({ unreadCount: 3 });
+  assert.equal(findAll(unread, el => el.type === "CountedMark")[0]!.props.showCount, false);
+  assert.equal(findAll(unread, el => el.props.name === "CalendarDays").length, 0);
+  assert.equal(textOf(render({})), "", "scheduled and total counts stay in details");
+});
+
+test("workspace capsules expose one fold target, including idle, running, waiting and failed states", () => {
+  for (const open of [true, false]) {
+    for (const state of [{}, { runningCount: 1 }, { needsCount: 2 }, { failedCount: 1 }, { waitingCount: 2 }, { unreadCount: 2 }]) {
+      let toggles = 0;
+      const ctx = { p, g: computeGeometry(DEFAULT_SIDEBAR_SETTINGS), guard: (f: unknown) => f, toggleNode() { toggles++; } };
+      const node = { kind: "workspace", key: "w", primaryAgentKey: "chat" };
+      const element = rowPresentation.RowCapsule({ node, ctx, open, summary: { totalCount: 4, ...state } });
+      const button = element.type(element.props);
+      assert.equal(button.type, "Pressable");
+      const action = open ? "collapseChildren" : "expandChildren";
+      assert.equal(button.props.accessibilityLabel, Object.keys(state).length ? action + " · chatActivityCount" : action);
+      assert.equal(button.props["aria-expanded"], open);
+      assert.equal(button.props.accessibilityState.expanded, open);
+      const clocks = findAll(button, (el) => el.type === "StatusGlyph" && el.props.bucket === "waiting");
+      assert.equal(clocks.length, state.waitingCount ? 1 : 0);
+      if (state.waitingCount) assert.match(textOf(button), /2/);
+      if (state.unreadCount || state.needsCount) {
+        const mark = findAll(button, (el) => el.type === "CountedMark")[0]!;
+        assert.equal(mark.props.mark.bucket, state.needsCount ? "needs_input" : "attention");
+        assert.equal(mark.props.mark.count, 2);
+      }
+      const arrows = findAll(button, (el) => el.type === "Icon" && el.props.name.startsWith("Chevron"));
+      assert.deepEqual(arrows.map((el) => el.props.name), [open ? "ChevronDown" : "ChevronRight"]);
+      let stops = 0;
+      button.props.onPress({ stopPropagation: () => { stops++; } });
+      assert.equal(stops, 1);
+      assert.equal(toggles, 1);
+    }
+  }
+});
+
+test("only a duplicate main chat calendar disappears, keeping workspace details and controls", () => {
+  let toggle = 0;
+  let detailSource: Any;
+  const { RowCapsule } = loadClient<Any>("client/tree/row.tsx", [], {
+    modules: {
+      "../keyed-store": { useKeyed: (map: Map<string, unknown>, key: string) => map.get(key) },
+      "./capsule-popover": { useCapsulePopover: (source: Any) => { detailSource = source; } },
+      "../../shared/session-status": { capsuleCounts },
+      "../../shared/workspace-activity": { leadingActivity },
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+    },
+  });
+  const main = { agentKey: "main", itemId: "a" };
+  const node = { kind: "workspace", key: "w", primaryAgentKey: main.agentKey };
+  const render = (open: boolean, mainVisible: boolean, tasks = [main]) => {
+    const ctx = { p, g: computeGeometry(DEFAULT_SIDEBAR_SETTINGS), guard: (fn: unknown) => fn,
+      schedules: new Map([[node.key, tasks]]), toggleNode() { toggle++; } };
+    const capsule = RowCapsule({ node, open, mainVisible, summary: { totalCount: 2 }, ctx });
+    return capsule.type(capsule.props);
+  };
+  const icons = (button: unknown) => findAll(button, el => el.props.name === "CalendarDays").length;
+  const button = render(true, true);
+  assert.equal(icons(button), 0);
+  assert.equal(button.props.style({}).backgroundColor, "transparent");
+  assert.match(button.props.accessibilityLabel, /scheduledCount/);
+  assert.deepEqual(detailSource.ctx.schedules.get("w"), [main]);
+  button.props.onPress({ stopPropagation() {} });
+  assert.equal(toggle, 1);
+  assert.equal(icons(render(false, false)), 1);
+  assert.equal(icons(render(true, false)), 1, "a hidden main chat cannot display the schedule");
+  assert.equal(icons(render(true, true, [{ ...main, agentKey: "peer" }])), 1);
+  assert.equal(icons(render(true, true, [main, { ...main, itemId: "b" }])), 1);
 });

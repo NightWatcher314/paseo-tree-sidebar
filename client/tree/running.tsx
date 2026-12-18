@@ -4,6 +4,7 @@ import { Platform, Pressable, Text, View, type GestureResponderEvent } from "rea
 import { useTranslation, type AgentRef } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { StatusMark } from "../marks";
+import { nextRunText, scheduledItem } from "../../shared/heartbeat-index";
 import { stopBackgroundWork, useAgentSubagents, useBackgroundWork } from "../running-items";
 import {
   entryDetail,
@@ -44,12 +45,15 @@ export const NO_RUNNING: RunningEntry[] = [];
 export function useRunning(ref: AgentRef | null, ctx: Ctx): RunningEntry[] {
   const enabled = ctx.settings.showRunningItems;
   const backgroundOnline = useKeyed(ctx.backgroundWorkAgents, enabled && ref ? ref.key : "");
+  const timers = useKeyed(ctx.schedules, backgroundOnline && ref ? ref.key : "");
   const background = useBackgroundWork(ref, backgroundOnline ? 1 : 0, enabled && backgroundOnline !== false);
   const subagents = useAgentSubagents(ctx.subagents, ref);
-  return useMemo(
-    () => (enabled && ref ? runningEntries(subagents, background) : NO_RUNNING),
-    [enabled, ref, subagents, background],
-  );
+  return useMemo(() => {
+    if (!enabled || !ref) return NO_RUNNING;
+    const items = background.length || !timers ? background
+      : timers.filter((task) => task.agentKey === ref.key).map(scheduledItem);
+    return runningEntries(subagents, items);
+  }, [enabled, ref, subagents, background, timers]);
 }
 
 function backgroundKindLabel(kind: string, t: (key: string) => string): string {
@@ -67,7 +71,7 @@ export function runningDisplayLabel(entry: RunningEntry, t: (key: string) => str
 }
 
 /** Ticks once a second only while mounted inside an open hover card or inspect popover/sheet. */
-export function useLiveElapsed(startedAt: string, ticking: boolean): string | null {
+export function useLiveElapsed(startedAt: string | null, ticking = true): string | null {
   const visible = useSidebarVisible();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -77,7 +81,7 @@ export function useLiveElapsed(startedAt: string, ticking: boolean): string | nu
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [visible, startedAt, ticking]);
-  return formatElapsed(startedAt, now);
+  return startedAt ? formatElapsed(startedAt, now) : null;
 }
 
 const MONOSPACE = Platform.OS === "ios" ? "Menlo" : "monospace";
@@ -87,6 +91,7 @@ function RunningDetailLines({
   label,
   detail,
   stopping,
+  nextRun,
   p,
   t,
 }: {
@@ -94,12 +99,14 @@ function RunningDetailLines({
   label: string;
   detail: string | null;
   stopping: boolean;
+  nextRun: string | null;
   p: Palette;
   t: (key: string) => string;
 }) {
   const failed = entry.type === "subagent" && entry.subagent.status === "failed";
   const startedAt = entry.type === "subagent" ? entry.subagent.createdAt : entry.item.startedAt;
-  const elapsed = useLiveElapsed(startedAt, !failed);
+  const scheduled = entry.type === "background" && entry.item.kind === "heartbeat";
+  const elapsed = useLiveElapsed(startedAt, !failed && !scheduled);
 
   if (entry.type === "subagent") {
     const sub = entry.subagent;
@@ -121,15 +128,16 @@ function RunningDetailLines({
   const kindText = backgroundKindLabel(entry.item.kind, t);
   const stateText = stopping
     ? t("runningStopping")
+    : scheduled ? nextRun ?? t("scheduled")
     : isWaitingEntry(entry)
       ? t("runningWaiting")
       : t("runningStatusRunning");
-  const metaParts = [kindText, stateText, ...(elapsed ? [elapsed] : [])];
+  const metaParts = [kindText, stateText, ...(!scheduled && elapsed ? [elapsed] : [])];
   const command = entry.item.command?.trim() || null;
 
   return (
     <>
-      <CardLine icon="Clock" p={p}>
+      <CardLine icon={scheduled ? "CalendarDays" : "Clock"} p={p}>
         {metaParts.join(" · ")}
       </CardLine>
       {command && command !== label ? (
@@ -151,7 +159,7 @@ function RunningDetailLines({
 
 /** Shared by tree rows and capsule details. Remote background work may need the parent fallback. */
 export function openRunningTab(entry: RunningEntry, parent: AgentRef, ctx: Ctx, placement?: WorkspaceTabPlacement): boolean {
-  const view = ctx.getView();
+  const view = ctx.beginNavigation();
   const workspace = ctx.agentWorkspace.get(parent.key);
   const options = {
     parent,
@@ -189,7 +197,12 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
     canOpenBackgroundWorkTab(ctx.workspaceLayout, ctx.ownHost, parent, workspaceRef);
   const canOpenBeside = canOpenWithLayout && !ctx.compact;
   // Reserve the same space before hover, including the gap between two background actions.
-  const actionWidth = canOpenBeside && stoppable ? 16 * 2 + 2 : 16;
+  const timer = entry.type === "background" && entry.item.kind === "heartbeat" ? entry.item : null;
+  const schedules = useKeyed(ctx.schedules, timer ? parent.key : "");
+  const next = timer ? nextRunText(schedules?.find((s) => s.agentKey === parent.key && s.itemId === timer.id)?.nextRunAt) : null;
+  const nextRun = next ? t("bgPanelNextRun", { time: next }) : null;
+  const actionWidth = Math.max(canOpenBeside && stoppable ? 34 : 16,
+    next ? Math.ceil(next.length * g.subFontSize * 0.64) : 0);
 
   const activeKey =
     entry.type === "subagent"
@@ -213,7 +226,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
   };
 
   const detailLines: ReactNode = (
-    <RunningDetailLines entry={entry} label={label} detail={detail} stopping={stopping} p={p} t={tStr} />
+    <RunningDetailLines entry={entry} label={label} detail={detail} stopping={stopping} nextRun={nextRun} p={p} t={tStr} />
   );
 
   const menu = (): ContextMenuItem[] => {
@@ -241,7 +254,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
           label: t("runningOpenParent"),
           icon: "ArrowUpRight",
           separatorBefore: items.length > 0,
-          onPress: () => ctx.getView().navigation.openAgent(parent),
+          onPress: () => ctx.beginNavigation().navigation.openAgent(parent),
         },
         {
           id: "copy-title",
@@ -301,7 +314,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
         label: t("runningOpenParent"),
         icon: "ArrowUpRight",
         separatorBefore: true,
-        onPress: () => ctx.getView().navigation.openAgent(parent),
+        onPress: () => ctx.beginNavigation().navigation.openAgent(parent),
       },
     );
     if (command) {
@@ -337,7 +350,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
     if (canOpenBgTab && openTab()) {
       return;
     }
-    const view = ctx.getView();
+    const view = ctx.beginNavigation();
     const onParent = view.active.agent?.key === parent.key && ctx.focusedSubagentEntry.get(parent.key) === undefined;
     if (!onParent) {
       view.navigation.openAgent(parent);
@@ -370,7 +383,7 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
     <Row
       depth={depth}
       active={active}
-      label={label}
+      label={nextRun ? label + " · " + nextRun : label}
       onPress={handlePress}
       onLongPress={() => ctx.openContextMenu(label, 16, 16, menu(), detailLines)}
       onContextMenu={(x, y) => ctx.openContextMenu(label, x, y, menu(), detailLines)}
@@ -451,7 +464,11 @@ export function RunningRow({ entry, parent, depth, ctx }: { entry: RunningEntry;
                 </Pressable>
               ) : null}
               {!failed && !(hovered && (canOpenBeside || stoppable)) ? (
-                <StatusMark bucket={isWaitingEntry(entry) ? "waiting" : "running"} p={p} />
+                timer ? (next ? (
+                  <Text numberOfLines={1} style={{ fontVariant: ["tabular-nums"], fontSize: g.subFontSize, color: p.muted }}>
+                    {next}
+                  </Text>
+                ) : null) : <StatusMark bucket={isWaitingEntry(entry) ? "waiting" : "running"} p={p} />
               ) : null}
             </View>
           </View>

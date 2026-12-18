@@ -1,15 +1,4 @@
-// Pure tree building: no React, no Paseo runtime. Keys are entity ref keys.
-//
-// Depth means parentage and nothing else: an agent sits directly under the agent that started
-// it, wherever it runs, even in another project: a session started from another project's session
-// sits under that session, and its own project shows a pointer to it instead. Where it runs (a
-// worktree workspace) is an attribute of its row, not a level of the tree.
-//
-// Every row is an agent. The first root agent of a workspace is drawn as a workspace node with
-// `agentKey` set, so its row also carries what Paseo keeps per workspace (title, pin, diff,
-// worktree); further root agents in the same workspace are plain agent rows beside it. The only
-// rows that are not agents are workspaces with none: under the agent that created them, or else in
-// their project's idle group.
+// Workspace tree types and worktree presentation. Keys are entity ref keys.
 
 export interface TreeInput {
   /** Workspace keys in display order. */
@@ -23,208 +12,55 @@ export interface TreeInput {
   readonly agentParent: ReadonlyMap<string, string | null>;
 }
 
-export type TreeNode =
+export type TreeNode = {
+  /** Search kept this row only to show the path to a matching conversation. */
+  readonly contextOnly?: boolean;
+} & (
   | {
       readonly kind: "workspace";
       readonly key: string;
-      /** The agent the row stands for; null for a workspace with no agent (an empty row). */
+      /** The chat carried by a compact row. Empty and grouped workspaces use null. */
       readonly agentKey: string | null;
+      /** The chat a grouped workspace opens. It may be nested below another chat. */
+      readonly primaryAgentKey?: string;
+      /** Dispatch links never own the other workspace or its selection. */
+      readonly linkedWorkspaces?: readonly string[];
+      /** Shallow display row only. Never register a second owner or selection. */
+      readonly shortcut?: true;
       readonly children: readonly TreeNode[];
     }
   | {
       readonly kind: "agent";
       readonly key: string;
-      /**
-       * True for the first agent (by display order) in its workspace. A workspace's diff is one
-       * number for the whole worktree, so only this agent's row carries it.
-       */
-      readonly ownsWorkspace: boolean;
-      /** The project the agent runs in, set only when it differs from its parent's. */
-      readonly foreignProject?: string | null;
+      /** A locally pinned conversation can be displayed above its original parent. */
+      readonly sourceParent?: string;
+      /** The original root retains its position independently of a manual jump target. */
+      readonly primary?: boolean;
       readonly children: readonly TreeNode[];
-    };
+    }
+);
 
 export interface ProjectTree {
   readonly projectKey: string;
   readonly roots: readonly TreeNode[];
-  /** Sessions of this project drawn under a root that lives in another project. */
-  readonly pointers?: readonly TreePointer[];
   /** Empty workspace rows no agent claims, drawn in a collapsible group after the rest. */
   readonly idle?: readonly TreeNode[];
 }
 
-/** One row standing for this project's sessions that sit under another project's root row. */
-export interface TreePointer {
-  readonly key: string;
-  /** The project whose block holds the root row. */
-  readonly rootProject: string;
-  /** The top-level row they sit under, and the agent it stands for when it has one. */
-  readonly rootKey: string;
-  readonly rootAgent: string | null;
-  /** This project's agents under that root, in tree order (empty workspaces are not counted). */
-  readonly agents: readonly string[];
-}
-
-export function buildTree(input: TreeInput): ProjectTree[] {
-  const { workspaces, agents, agentWorkspace, agentParent, workspaceParentAgent } = input;
-  const known = new Set(agents.filter((a) => agentWorkspace.has(a)));
-  const projectOfWorkspace = (workspace: string | undefined) =>
-    workspace ? (input.workspaceProject.get(workspace) ?? null) : null;
-  const projectOfAgent = (agent: string) => projectOfWorkspace(agentWorkspace.get(agent));
-
-  // Parent links that point at a known agent, with cycles cut.
-  const parentOf = new Map<string, string>();
-  for (const agent of known) {
-    const parent = agentParent.get(agent) ?? null;
-    if (parent && known.has(parent) && parent !== agent) parentOf.set(agent, parent);
-  }
-  for (const agent of known) {
-    const seen = new Set<string>([agent]);
-    let current = parentOf.get(agent);
-    while (current) {
-      if (seen.has(current)) {
-        parentOf.delete(agent);
-        break;
-      }
-      seen.add(current);
-      current = parentOf.get(current);
+/** Index workspace and chat rows once for menus, workspace links and pins. */
+export function indexNodes(blocks: readonly ProjectTree[]): ReadonlyMap<string, TreeNode> {
+  const map = new Map<string, TreeNode>();
+  const walk = (list: readonly TreeNode[]) => {
+    for (const node of list) {
+      map.set(node.key, node);
+      walk(node.children);
     }
-  }
-
-  const childAgents = new Map<string, string[]>();
-  const rootAgentsOf = new Map<string, string[]>();
-  const agentCount = new Map<string, number>();
-  for (const agent of agents) {
-    if (!known.has(agent)) continue;
-    const workspace = agentWorkspace.get(agent)!;
-    agentCount.set(workspace, (agentCount.get(workspace) ?? 0) + 1);
-    const parent = parentOf.get(agent);
-    if (parent) push(childAgents, parent, agent);
-    else push(rootAgentsOf, workspace, agent);
-  }
-
-  // A workspace with no agent of its own yet still belongs under the agent that created it.
-  const emptyCreated = new Map<string, string[]>();
-  const placedUnderAgent = new Set<string>();
-  for (const workspace of workspaces) {
-    if (agentCount.has(workspace)) continue;
-    const creator = workspaceParentAgent.get(workspace) ?? null;
-    if (creator && known.has(creator)) {
-      push(emptyCreated, creator, workspace);
-      placedUnderAgent.add(workspace);
-    }
-  }
-
-  const firstInWorkspace = new Map<string, string>();
-  for (const agent of agents) {
-    const workspace = agentWorkspace.get(agent);
-    if (workspace && known.has(agent) && !firstInWorkspace.has(workspace)) {
-      firstInWorkspace.set(workspace, agent);
-    }
-  }
-  const agentNode = (agent: string): TreeNode => ({
-    kind: "agent",
-    key: agent,
-    ownsWorkspace: firstInWorkspace.get(agentWorkspace.get(agent)!) === agent,
-    foreignProject: foreignProjectOf(agent),
-    children: childrenOfAgent(agent),
-  });
-
-  function foreignProjectOf(agent: string): string | null {
-    const parent = parentOf.get(agent);
-    if (!parent) return null;
-    const own = projectOfAgent(agent);
-    return own !== null && own !== projectOfAgent(parent) ? own : null;
-  }
-
-  // Siblings that share a workspace sit together, in order of that workspace's first sibling.
-  function groupByWorkspace(siblings: readonly string[]): string[] {
-    const groups = new Map<string, string[]>();
-    for (const agent of siblings) push(groups, agentWorkspace.get(agent)!, agent);
-    return [...groups.values()].flat();
-  }
-
-  const visiting = new Set<string>();
-  function childrenOfAgent(agent: string): TreeNode[] {
-    if (visiting.has(agent)) return [];
-    visiting.add(agent);
-    const nodes: TreeNode[] = [
-      ...groupByWorkspace(childAgents.get(agent) ?? []).map(agentNode),
-      ...(emptyCreated.get(agent) ?? []).map(workspaceNode),
-    ];
-    visiting.delete(agent);
-    return nodes;
-  }
-
-  function workspaceNode(workspace: string): TreeNode {
-    return workspaceRows(workspace)[0];
-  }
-
-  /** The workspace's first root agent carries the workspace; any others sit beside it. */
-  function workspaceRows(workspace: string): TreeNode[] {
-    const [first, ...rest] = rootAgentsOf.get(workspace) ?? [];
-    if (first === undefined) return [{ kind: "workspace", key: workspace, agentKey: null, children: [] }];
-    return [
-      { kind: "workspace", key: workspace, agentKey: first, children: childrenOfAgent(first) },
-      ...rest.map(agentNode),
-    ];
-  }
-
-  // Top level: workspaces holding a root agent, or holding nothing and claimed by no agent.
-  // A workspace whose agents all have parents elsewhere appears only through those agents.
-  const byProject = new Map<string, string[]>();
-  for (const workspace of workspaces) {
-    if (placedUnderAgent.has(workspace)) continue;
-    const hasAgents = agentCount.has(workspace);
-    if (hasAgents && !rootAgentsOf.has(workspace)) continue;
-    const project = input.workspaceProject.get(workspace);
-    if (project) push(byProject, project, workspace);
-  }
-  const blocks = new Map<string, { roots: TreeNode[]; pointers: TreePointer[]; idle: TreeNode[] }>();
-  const blockOf = (project: string) => {
-    let block = blocks.get(project);
-    if (!block) blocks.set(project, (block = { roots: [], pointers: [], idle: [] }));
-    return block;
   };
-  for (const [project, keys] of byProject) {
-    const block = blockOf(project);
-    for (const key of keys) {
-      if (agentCount.has(key)) block.roots.push(...workspaceRows(key));
-      else block.idle.push(workspaceNode(key));
-    }
+  for (const block of blocks) {
+    walk(block.roots);
+    if (block.idle) walk(block.idle);
   }
-  // Pointers: per root row, this project's agents found anywhere under it, when it lives elsewhere.
-  for (const rootProject of byProject.keys()) {
-    for (const root of blocks.get(rootProject)!.roots) {
-      const found = new Map<string, string[]>();
-      const walk = (nodes: readonly TreeNode[]) => {
-        for (const n of nodes) {
-          if (n.kind === "agent") {
-            const project = projectOfAgent(n.key);
-            if (project && project !== rootProject) push(found, project, n.key);
-          }
-          walk(n.children);
-        }
-      };
-      walk(root.kind === "agent" ? [root] : root.children);
-      for (const [project, agents] of found) {
-        blockOf(project).pointers.push({
-          key: `pointer:${root.key}`,
-          rootProject,
-          rootKey: root.key,
-          rootAgent: root.kind === "workspace" ? root.agentKey : root.key,
-          agents,
-        });
-      }
-    }
-  }
-  return [...blocks].map(([projectKey, block]) => ({ projectKey, ...block }));
-}
-
-function push(map: Map<string, string[]>, key: string, value: string) {
-  const list = map.get(key);
-  if (list) list.push(value);
-  else map.set(key, [value]);
+  return map;
 }
 
 /** How a row's worktree color bar meets its neighbours on screen; see `checkoutLanes`. */
@@ -243,28 +79,25 @@ export interface Lane {
  */
 export function checkoutLanes(
   roots: readonly TreeNode[],
-  collapsed: ReadonlySet<string>,
+  isOpen: (key: string, hasChildren: boolean) => boolean,
   checkout: (key: string) => string | null,
 ): Map<string, Lane> {
-  const order: string[] = [];
-  const walk = (nodes: readonly TreeNode[]) => {
-    for (const node of nodes) {
-      order.push(node.key);
-      if (!collapsed.has(node.key)) walk(node.children);
-    }
-  };
-  walk(roots);
   const lanes = new Map<string, Lane>();
-  const keys = order.map(checkout);
-  order.forEach((key, i) => {
-    const own = keys[i];
-    const above = i > 0 ? keys[i - 1] : null;
-    const below = i < order.length - 1 ? keys[i + 1] : null;
-    lanes.set(key, {
-      joinAbove: own !== null && own === above,
-      joinBelow: own !== null && own === below,
-    });
-  });
+  let previous: { joinBelow: boolean } | undefined;
+  let lastCheckout: string | null = null;
+  function walk(nodes: readonly TreeNode[]) {
+    for (const node of nodes) {
+      const own = checkout(node.key);
+      const joinAbove = own !== null && own === lastCheckout;
+      if (joinAbove && previous) previous.joinBelow = true;
+      const lane = { joinAbove, joinBelow: false };
+      lanes.set(node.key, lane);
+      previous = lane;
+      lastCheckout = own;
+      if (node.children.length && isOpen(node.key, true)) walk(node.children);
+    }
+  }
+  walk(roots);
   return lanes;
 }
 
@@ -285,28 +118,20 @@ export function branchesBelow(
   branchOf: (key: string) => string | null,
 ): Map<string, BranchCount[]> {
   const result = new Map<string, BranchCount[]>();
-  // Returns the subtree's branches in drawn order, each with its count (the node itself included).
-  const walk = (node: TreeNode): Map<string, number> => {
-    const below = new Map<string, number>();
-    for (const child of node.children) {
-      for (const [key, n] of walk(child)) below.set(key, (below.get(key) ?? 0) + n);
-    }
+  // Accumulate directly into the parent's counts. Leaves need no map of their own.
+  function visit(node: TreeNode, parent?: Map<string, number>) {
     const own = branchOf(node.key);
-    if ([...below.keys()].some((key) => key !== own)) {
-      const order = [...below.keys()];
-      result.set(
-        node.key,
-        [...below]
-          .map(([key, count]) => ({ key, count }))
-          .sort((a, b) => b.count - a.count || order.indexOf(a.key) - order.indexOf(b.key)),
-      );
+    if (parent && own !== null && !node.contextOnly) parent.set(own, (parent.get(own) ?? 0) + 1);
+    if (!node.children.length) return;
+    const below = new Map<string, number>();
+    for (const child of node.children) visit(child, below);
+    if (below.size > 1 || (below.size === 1 && (own === null || !below.has(own)))) {
+      // Stable sort preserves traversal order for ties.
+      result.set(node.key, Array.from(below, ([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count));
     }
-    const all = new Map<string, number>();
-    if (own !== null) all.set(own, 1);
-    for (const [key, n] of below) all.set(key, (all.get(key) ?? 0) + n);
-    return all;
-  };
-  for (const root of roots) walk(root);
+    if (parent) for (const [key, count] of below) parent.set(key, (parent.get(key) ?? 0) + count);
+  }
+  for (const root of roots) visit(root);
   return result;
 }
 
@@ -348,8 +173,8 @@ function trimSlash(path: string): string {
 
 /**
  * Puts rows pinned within their level first among their siblings, at every depth. `pins` gives
- * each pinned key its pin order. With `keepOrder` (manual sorting) pinned rows keep the order they
- * already have among themselves, so dragging them still works; otherwise the oldest pin goes first.
+ * each key its rank. Manual ordering applies to legacy project priorities. Inside a workspace,
+ * chat pins always follow their own order, independent of the ordinary chat sort.
  * Returns the same arrays when no pin applies.
  */
 export function hoistLevelPins(
@@ -360,7 +185,7 @@ export function hoistLevelPins(
   if (pins.size === 0) return nodes;
   let changed = false;
   const withChildren = nodes.map((node) => {
-    const children = hoistLevelPins(node.children, pins, keepOrder);
+    const children = hoistLevelPins(node.children, pins, keepOrder && node.kind !== "workspace");
     if (children === node.children) return node;
     changed = true;
     return { ...node, children };

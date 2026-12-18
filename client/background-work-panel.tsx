@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Platform,
   Pressable,
@@ -34,11 +34,12 @@ import {
 } from "../shared/running-items";
 import {
   backgroundWorkStore,
+  type RememberedBackgroundWork,
   parsePersistedBackgroundWorkTabState,
   useAgentBackgroundHistory,
   useSelectedAgentBackgroundWork,
 } from "./background-work-store";
-import { palette, type Palette } from "./look";
+import { useStablePalette, type Palette } from "./look";
 import { stopBackgroundWork, useBackgroundWorkWithStatus } from "./running-items";
 import { extText } from "./sidebar/ext-strings";
 
@@ -49,14 +50,20 @@ const HEARTBEAT_POLL_MS = 5000;
 const FINAL_FLUSH_DELAY_MS = 250;
 const MAX_TAB_TITLE_LENGTH = 40;
 
-function kindLabel(kind: string, t: (key: string) => string): string {
+type Translate = (key: string, vars?: Record<string, string | number>) => string;
+
+function asRunningEntry(item: BackgroundWorkItem): RunningEntry {
+  return { type: "background", key: `bg:${item.id}`, depth: 0, item };
+}
+
+function kindLabel(kind: string, t: Translate): string {
   if (kind === "shell") return t("runningKindShell");
   if (kind === "monitor") return t("runningKindMonitor");
   if (kind === "heartbeat") return t("runningKindHeartbeat");
   return t("runningKindTask");
 }
 
-function itemTitle(item: BackgroundWorkItem, t: (key: string) => string): string {
+function itemTitle(item: BackgroundWorkItem, t: Translate): string {
   return item.description?.trim() || item.command?.trim() || kindLabel(item.kind, t);
 }
 
@@ -90,15 +97,22 @@ function formatClockTime(iso: string | null): string | null {
   }
 }
 
-function useElapsedLabel(startedAt: string, isLive: boolean, finishedAt: number | null): string | null {
-  const [now, setNow] = useState(() => Date.now());
+// The clock owns its updates. A tick must not re-render the task list or a large log.
+function Elapsed({ startedAt, ticking, finishedAt, color }: {
+  startedAt: string;
+  ticking: boolean;
+  finishedAt: number | null;
+  color: string;
+}) {
+  const [label, setLabel] = useState(() => formatElapsed(startedAt, finishedAt ?? Date.now()));
   useEffect(() => {
-    setNow(Date.now());
-    if (!isLive || !startedAt) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const update = () => setLabel(formatElapsed(startedAt, finishedAt ?? Date.now()));
+    update();
+    if (!ticking || !startedAt) return;
+    const timer = setInterval(update, 1000);
     return () => clearInterval(timer);
-  }, [startedAt, isLive]);
-  return formatElapsed(startedAt, isLive ? now : (finishedAt ?? now));
+  }, [startedAt, ticking, finishedAt]);
+  return label ? <Text style={{ fontSize: 12, color }}>· {label}</Text> : null;
 }
 
 function ActionButton({
@@ -154,7 +168,7 @@ function HeartbeatRunCard({
 }: {
   run: HeartbeatRun;
   p: Palette;
-  t: (key: string, vars?: Record<string, string | number>) => string;
+  t: Translate;
 }) {
   const endedMs = run.endedAt ? Date.parse(run.endedAt) : NaN;
   const duration = Number.isFinite(endedMs) ? formatElapsed(run.startedAt, endedMs) : null;
@@ -205,11 +219,7 @@ function HeartbeatRunCard({
   );
 }
 
-export interface MergedPanelEntry {
-  readonly item: BackgroundWorkItem;
-  readonly live: boolean;
-  readonly finishedAt: number | null;
-}
+export type MergedPanelEntry = RememberedBackgroundWork;
 
 export function resolveActiveBackgroundEntry(input: {
   readonly liveItems: readonly BackgroundWorkItem[];
@@ -220,11 +230,7 @@ export function resolveActiveBackgroundEntry(input: {
   const { liveItems, inventoryReady, history, selectedId } = input;
   const byId = new Map<string, MergedPanelEntry>();
   for (const remembered of history) {
-    byId.set(remembered.item.id, {
-      item: remembered.item,
-      live: !inventoryReady && remembered.live,
-      finishedAt: remembered.finishedAt,
-    });
+    byId.set(remembered.item.id, inventoryReady && remembered.live ? { ...remembered, live: false } : remembered);
   }
   for (const live of liveItems) {
     byId.set(live.id, { item: live, live: true, finishedAt: null });
@@ -238,13 +244,220 @@ export function resolveActiveBackgroundEntry(input: {
   return { entries, active };
 }
 
+function CopyBlock({ text, title, copyLabel, onCopy, monospace, p }: {
+  text: string;
+  title: string;
+  copyLabel: string;
+  onCopy(): void;
+  monospace?: boolean;
+  p: Palette;
+}) {
+  return (
+    <View style={{
+      borderWidth: 1, borderColor: p.guide, backgroundColor: p.hover, borderRadius: 8,
+      paddingHorizontal: 11, paddingVertical: 8, gap: 6,
+    }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <Text style={{ fontSize: 11, fontWeight: "600", color: p.muted }}>{title}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={copyLabel} hitSlop={6}
+          onPress={onCopy} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Icon name="Copy" size={11} color={p.muted} />
+          <Text style={{ fontSize: 11, color: p.muted }}>{copyLabel}</Text>
+        </Pressable>
+      </View>
+      <Text selectable style={{
+        fontSize: 12, lineHeight: monospace ? 17 : 18, color: p.foreground, fontFamily: monospace ? MONOSPACE : undefined,
+      }}>{text}</Text>
+    </View>
+  );
+}
+
+function mayHaveOutput(provider: string | null) {
+  return provider === null || provider.startsWith("claude");
+}
+
+function useBackgroundOutput(
+  hostId: string, agentId: string, itemId: string | null, watching: boolean, isLive: boolean, initialProvider: string | null,
+) {
+  const inspect = useRpc(inspectBackgroundWork);
+  const [logBuffer, setLogBuffer] = useState<LogBufferState>(EMPTY_LOG_BUFFER);
+  const [totalBytes, setTotalBytes] = useState(0);
+  const [source, setSource] = useState<"output-file" | "heartbeat" | "none" | "loading">("loading");
+  const [provider, setProvider] = useState<string | null>(initialProvider);
+  const [heartbeat, setHeartbeat] = useState<HeartbeatDetails | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const offset = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    offset.current = undefined;
+    setLogBuffer(EMPTY_LOG_BUFFER);
+    setTotalBytes(0);
+    setHeartbeat(null);
+    setSource("loading");
+  }, [hostId, agentId, itemId]);
+
+  useEffect(() => {
+    if (!watching || !itemId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Schedule the next read only after this one settles. A paused tab keeps its offset.
+    const read = async () => {
+      let delay = PENDING_FILE_POLL_MS;
+      try {
+        const result = await inspect({
+          hostId, agentId, itemId, ...(offset.current !== undefined ? { offset: offset.current } : {}),
+        });
+        if (cancelled) return;
+        if (!result.done) {
+          setSource("none");
+          return;
+        }
+        const { provider, source, log, heartbeat } = result;
+        if (provider) setProvider(provider);
+        setSource(source);
+        if (source === "output-file" && log) {
+          offset.current = log.nextOffset;
+          setTotalBytes(log.totalBytes);
+          setLogBuffer((prev) => appendLogChunk(prev, log));
+          delay = FILE_POLL_MS;
+        } else if (source === "heartbeat" && heartbeat) {
+          setHeartbeat(heartbeat);
+          delay = HEARTBEAT_POLL_MS;
+        } else if (!mayHaveOutput(provider)) return;
+      } catch {
+        // A transient failure leaves the last output in place. Retry only while live.
+      }
+      if (!cancelled && isLive) timer = setTimeout(read, delay);
+    };
+
+    // Give the last write time to reach disk when a streaming task finishes.
+    if (!isLive && offset.current !== undefined) timer = setTimeout(read, FINAL_FLUSH_DELAY_MS);
+    else void read();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [watching, hostId, agentId, itemId, isLive, refreshTick, inspect]);
+
+  return { source, provider, heartbeat, logBuffer, totalBytes, refresh: () => setRefreshTick((n) => n + 1) };
+}
+
+// Scrolling affects only the output view. Changing the task remounts it in follow mode.
+const TaskOutput = memo(function TaskOutput({ source, provider, heartbeat, logBuffer, totalBytes, isLive, p, tStr }: {
+  source: ReturnType<typeof useBackgroundOutput>["source"];
+  provider: string | null;
+  heartbeat: HeartbeatDetails | null;
+  logBuffer: LogBufferState;
+  totalBytes: number;
+  isLive: boolean;
+  p: Palette;
+  tStr: Translate;
+}) {
+  const [followTail, setFollowTail] = useState(true);
+  const scrollRef = useRef<NativeScrollView>(null);
+  useEffect(() => {
+    if (followTail && source === "output-file" && logBuffer.text.length > 0) {
+      scrollRef.current?.scrollToEnd({ animated: false });
+    }
+  }, [followTail, source, logBuffer.text]);
+
+  const handleLogScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+    setFollowTail(distanceFromBottom <= 32);
+  }, []);
+
+  const jumpToBottom = useCallback(() => {
+    setFollowTail(true);
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }, []);
+
+  return (
+    <View style={{ flex: 1, position: "relative" }}>
+      {source === "heartbeat" && heartbeat ? (
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}>
+          <Text style={{ fontSize: 12, fontWeight: "600", color: p.muted }}>{tStr("bgPanelRunsHeading")}</Text>
+          {heartbeat.runs.length === 0 ? (
+            <Text style={{ fontSize: 12.5, color: p.muted, paddingVertical: 8 }}>{tStr("bgPanelNoRuns")}</Text>
+          ) : (
+            heartbeat.runs.map((run) => <HeartbeatRunCard key={run.id} run={run} p={p} t={tStr} />)
+          )}
+        </ScrollView>
+      ) : source === "output-file" ? (
+        <>
+          {logBuffer.truncatedHead ? (
+            <View
+              style={{
+                paddingHorizontal: 16,
+                paddingVertical: 6,
+                borderBottomWidth: 1,
+                borderBottomColor: p.guide,
+                backgroundColor: p.hover,
+              }}
+            >
+              <Text style={{ fontSize: 11.5, color: p.muted }}>
+                {tStr("bgPanelTruncated", { totalKb: Math.max(1, Math.round(totalBytes / 1024)) })}
+              </Text>
+            </View>
+          ) : null}
+          <ScrollView
+            ref={scrollRef}
+            style={{ flex: 1 }}
+            contentContainerStyle={{ padding: 16, flexGrow: 1 }}
+            onScroll={handleLogScroll}
+            scrollEventThrottle={64}
+            onContentSizeChange={() => {
+              if (followTail && logBuffer.text.length > 0) {
+                scrollRef.current?.scrollToEnd({ animated: false });
+              }
+            }}
+          >
+            {logBuffer.text.length > 0 ? (
+              <Text
+                selectable
+                style={{
+                  fontSize: 12,
+                  lineHeight: 18,
+                  color: p.foreground,
+                  fontFamily: MONOSPACE,
+                }}
+              >
+                {logBuffer.text}
+              </Text>
+            ) : (
+              <Text style={{ fontSize: 12.5, color: p.muted }}>
+                {isLive ? tStr("bgPanelWaitingOutput") : tStr("bgPanelNoOutput")}
+              </Text>
+            )}
+          </ScrollView>
+          {!followTail && logBuffer.text.length > 0 ? (
+            <View style={{ position: "absolute", right: 16, bottom: 16 }}>
+              <ActionButton icon="ArrowDown" label={tStr("bgPanelFollowTail")} active onPress={jumpToBottom} p={p} />
+            </View>
+          ) : null}
+        </>
+      ) : (
+        <View style={{ flex: 1, padding: 20, justifyContent: "flex-start" }}>
+          <Text style={{ fontSize: 12.5, lineHeight: 19, color: p.muted }}>
+            {source === "loading" || (isLive && mayHaveOutput(provider))
+              ? tStr("bgPanelWaitingOutput")
+              : isLive
+                ? tStr("bgPanelProviderNoStream")
+                : tStr("bgPanelNoOutput")}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+});
+
 export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkPanelParams> & { visible?: boolean }) {
   const { params, revision, tab, theme, host, navigation } = props;
   const agentId = params.agentId;
   const paramItemId =
     typeof params.itemId === "string" && params.itemId.trim() ? params.itemId.trim() : null;
   const hostId = host.id;
-  const p = useMemo(() => palette(theme.colors), [theme.colors]);
+  const p = useStablePalette(theme.colors);
   const { t } = useTranslation(extText);
   const tStr = useCallback(
     (key: string, vars?: Record<string, string | number>) =>
@@ -252,7 +465,6 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
     [t],
   );
   const toast = useToast();
-  const inspect = useRpc(inspectBackgroundWork);
 
   const persisted = useMemo(() => parsePersistedBackgroundWorkTabState(tab.state), [tab.state]);
   const seededKeyRef = useRef<string>("");
@@ -274,12 +486,15 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
     }),
     [hostId, agentId],
   );
-  const agentSnap = useAgent(agentId);
+  const agentSnap = useAgent(agentId, (a) => ({
+    ref: a.ref,
+    provider: a.provider,
+    count: Math.max(a.backgroundWork?.count ?? 0, 1),
+  }));
   const agentRef = agentSnap?.ref ?? fallbackRef;
-  const bgCount = agentSnap ? (agentSnap.backgroundWork?.count ?? 0) : 1;
   const online = useHosts().some((h) => h.serverId === agentRef.hostId && h.status === "online");
   const watching = online && props.visible !== false;
-  const inventory = useBackgroundWorkWithStatus(agentRef, Math.max(bgCount, 1), watching);
+  const inventory = useBackgroundWorkWithStatus(agentRef, agentSnap?.count ?? 1, watching);
   const liveItems = inventory.items;
   const inventoryReady = watching && inventory.ready;
   const history = useAgentBackgroundHistory(hostId, agentId);
@@ -371,114 +586,14 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
     }
   }, [activeItem, setState]);
 
-  const [logBuffer, setLogBuffer] = useState<LogBufferState>(EMPTY_LOG_BUFFER);
-  const [totalBytes, setTotalBytes] = useState(0);
-  const [source, setSource] = useState<"output-file" | "heartbeat" | "none" | "loading">("loading");
-  const [provider, setProvider] = useState<string | null>(agentSnap?.provider ?? null);
-  const [heartbeat, setHeartbeat] = useState<HeartbeatDetails | null>(null);
-  const [refreshTick, setRefreshTick] = useState(0);
-  const [followTail, setFollowTail] = useState(true);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
-
-  const offsetRef = useRef<number | undefined>(undefined);
-  const scrollRef = useRef<NativeScrollView>(null);
-
-  // Reset viewer state when switching to a different background task item.
-  useEffect(() => {
-    offsetRef.current = undefined;
-    setLogBuffer(EMPTY_LOG_BUFFER);
-    setTotalBytes(0);
-    setHeartbeat(null);
-    setSource("loading");
-    setFollowTail(true);
-  }, [hostId, agentId, activeItemId]);
-
-  // Poll live output or schedule run history while active, plus one final flush when a live task exits.
-  useEffect(() => {
-    if (!watching || !activeItemId) return;
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let inFlight = false;
-
-    const fetchOnce = async (): Promise<{ nextPollMs: number | null }> => {
-      if (inFlight || !alive) return { nextPollMs: FILE_POLL_MS };
-      inFlight = true;
-      try {
-        const res = await inspect({
-          hostId,
-          agentId,
-          itemId: activeItemId,
-          ...(offsetRef.current !== undefined ? { offset: offsetRef.current } : {}),
-        });
-        if (!alive) return { nextPollMs: null };
-        if (!res.done) {
-          setSource("none");
-          return { nextPollMs: null };
-        }
-        if (res.provider) setProvider(res.provider);
-        setSource(res.source);
-
-        if (res.source === "output-file" && res.log) {
-          offsetRef.current = res.log.nextOffset;
-          setTotalBytes(res.log.totalBytes);
-          setLogBuffer((prev) => appendLogChunk(prev, res.log!));
-          return { nextPollMs: isLive ? FILE_POLL_MS : null };
-        }
-        if (res.source === "heartbeat" && res.heartbeat) {
-          setHeartbeat(res.heartbeat);
-          return { nextPollMs: isLive ? HEARTBEAT_POLL_MS : null };
-        }
-        const maybeClaude =
-          res.provider === null || res.provider === "claude" || res.provider.startsWith("claude");
-        return { nextPollMs: isLive && maybeClaude ? PENDING_FILE_POLL_MS : null };
-      } catch {
-        return { nextPollMs: isLive ? PENDING_FILE_POLL_MS : null };
-      } finally {
-        inFlight = false;
-      }
-    };
-
-    const scheduleLoop = async () => {
-      const { nextPollMs } = await fetchOnce();
-      if (!alive || nextPollMs === null) return;
-      timer = setTimeout(() => {
-        void scheduleLoop();
-      }, nextPollMs);
-    };
-
-    if (isLive || offsetRef.current === undefined) {
-      void scheduleLoop();
-    } else {
-      // Task just transitioned from live -> finished: wait briefly for final disk flush and read tail once.
-      timer = setTimeout(() => {
-        void fetchOnce();
-      }, FINAL_FLUSH_DELAY_MS);
-    }
-
-    return () => {
-      alive = false;
-      if (timer) clearTimeout(timer);
-    };
-  }, [watching, hostId, agentId, activeItemId, isLive, refreshTick, inspect]);
-
-  useEffect(() => {
-    if (followTail && source === "output-file" && logBuffer.text.length > 0) {
-      scrollRef.current?.scrollToEnd({ animated: false });
-    }
-  }, [followTail, source, logBuffer.text]);
-
-  const handleLogScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
-    setFollowTail(distanceFromBottom <= 32);
-  }, []);
-
-  const jumpToBottom = useCallback(() => {
-    setFollowTail(true);
-    scrollRef.current?.scrollToEnd({ animated: true });
-  }, []);
-
-  const elapsed = useElapsedLabel(activeItem?.startedAt ?? "", watching && isLive, finishedAt);
+  const { logBuffer, totalBytes, source, provider, heartbeat, refresh } = useBackgroundOutput(
+    hostId, agentId, activeItemId, watching, isLive, agentSnap?.provider ?? null,
+  );
+  const openParent = navigation ? (
+    <ActionButton icon="ArrowUpRight" label={tStr("runningOpenParent")}
+      onPress={() => navigation.openAgent({ agentId, serverId: hostId })} p={p} />
+  ) : null;
 
   if (!activeItem) {
     return (
@@ -494,24 +609,12 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
       >
         <Icon name="Terminal" size={24} color={p.muted} />
         <Text style={{ fontSize: 13, color: p.muted, textAlign: "center" }}>{tStr("bgPanelEmpty")}</Text>
-        {navigation ? (
-          <ActionButton
-            icon="ArrowUpRight"
-            label={tStr("runningOpenParent")}
-            onPress={() => navigation.openAgent({ agentId, serverId: hostId })}
-            p={p}
-          />
-        ) : null}
+        {openParent}
       </View>
     );
   }
 
-  const runningEntry: RunningEntry = {
-    type: "background",
-    key: `bg:${activeItem.id}`,
-    depth: 0,
-    item: activeItem,
-  };
+  const runningEntry = asRunningEntry(activeItem);
   const title = itemTitle(activeItem, tStr);
   const iconName = entryIcon(runningEntry);
   const waiting = isLive && isWaitingEntry(runningEntry);
@@ -519,15 +622,17 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
   const command = activeItem.command?.trim() || null;
 
   const stopping = stoppingId === activeItem.id;
-  const isStopping = stopping && isLive;
-  const statusColor = !isLive ? p.muted : isStopping ? p.warning : waiting ? p.muted : p.running;
+  const statusColor = !isLive ? p.muted : stopping ? p.warning : waiting ? p.muted : p.running;
   const statusText = !isLive
     ? tStr("runningStatusFinished")
-    : isStopping
+    : stopping
       ? tStr("runningStopping")
       : waiting
         ? tStr("runningWaiting")
         : tStr("runningStatusRunning");
+
+  const copy = (text: string, message: string) =>
+    copyText(text).then(() => toast.show(tStr(message))).catch(() => toast.error(tStr("copyFailed")));
 
   const handleStop = () => {
     if (!stoppable || stopping) return;
@@ -538,19 +643,15 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
       .finally(() => setStoppingId((cur) => (cur === targetId ? null : cur)));
   };
 
-  const handleSelectPill = (entry: MergedPanelEntry) => {
-    setLocalItemId(entry.item.id);
-    backgroundWorkStore.selectItem(hostId, agentId, entry.item, tabId);
+  const handleSelectPill = (entry: MergedPanelEntry | undefined) => {
+    setLocalItemId(entry?.item.id ?? null);
+    if (entry) backgroundWorkStore.selectItem(hostId, agentId, entry.item, tabId);
   };
 
   const handleDismissPill = (itemId: string) => {
     backgroundWorkStore.dismissFinishedItem(hostId, agentId, itemId);
     if (localItemId === itemId) {
-      const next = entries.find((e) => e.item.id !== itemId);
-      setLocalItemId(next?.item.id ?? null);
-      if (next) {
-        backgroundWorkStore.selectItem(hostId, agentId, next.item, tabId);
-      }
+      handleSelectPill(entries.find((e) => e.item.id !== itemId));
     }
   };
 
@@ -584,16 +685,10 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
           >
             {entries.map((entry) => {
               const selected = entry.item.id === activeItem.id;
-              const entryAsRunning: RunningEntry = {
-                type: "background",
-                key: `bg:${entry.item.id}`,
-                depth: 0,
-                item: entry.item,
-              };
               const pillLabel = itemTitle(entry.item, tStr);
               const dotColor = !entry.live
                 ? p.idle
-                : isWaitingEntry(entryAsRunning)
+                : isWaitingEntry(asRunningEntry(entry.item))
                   ? p.muted
                   : p.running;
               return (
@@ -687,7 +782,7 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
                 <Text style={{ fontSize: 12, fontWeight: "500", color: statusColor }}>{statusText}</Text>
               </View>
               <Text style={{ fontSize: 12, color: p.muted }}>· {kindLabel(activeItem.kind, tStr)}</Text>
-              {elapsed ? <Text style={{ fontSize: 12, color: p.muted }}>· {elapsed}</Text> : null}
+              <Elapsed startedAt={activeItem.startedAt} ticking={watching && isLive} finishedAt={finishedAt} color={p.muted} />
               {cadenceText ? <Text style={{ fontSize: 12, color: p.muted }}>· {cadenceText}</Text> : null}
               {nextRunText ? (
                 <Text style={{ fontSize: 12, color: p.muted }}>· {tStr("bgPanelNextRun", { time: nextRunText })}</Text>
@@ -703,28 +798,17 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
               <ActionButton
                 icon="Copy"
                 label={tStr("bgPanelCopyOutput")}
-                onPress={() => {
-                  copyText(logBuffer.text)
-                    .then(() => toast.show(tStr("bgPanelCopiedOutput")))
-                    .catch(() => toast.error(tStr("copyFailed")));
-                }}
+                onPress={() => copy(logBuffer.text, "bgPanelCopiedOutput")}
                 p={p}
               />
             ) : null}
             <ActionButton
               icon="RefreshCw"
               label={tStr("bgPanelRefresh")}
-              onPress={() => setRefreshTick((n) => n + 1)}
+              onPress={refresh}
               p={p}
             />
-            {navigation ? (
-              <ActionButton
-                icon="ArrowUpRight"
-                label={tStr("runningOpenParent")}
-                onPress={() => navigation.openAgent({ agentId, serverId: hostId })}
-                p={p}
-              />
-            ) : null}
+            {openParent}
             {stoppable ? (
               <ActionButton
                 icon="Square"
@@ -739,159 +823,18 @@ export function BackgroundWorkPanel(props: PluginAgentPanelProps<BackgroundWorkP
         </View>
 
         {command ? (
-          <View
-            style={{
-              borderWidth: 1,
-              borderColor: p.guide,
-              backgroundColor: p.hover,
-              borderRadius: 8,
-              paddingHorizontal: 11,
-              paddingVertical: 8,
-              gap: 6,
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-              <Text style={{ fontSize: 11, fontWeight: "600", color: p.muted }}>{tStr("bgPanelCommand")}</Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={tStr("runningCopyCommand")}
-                hitSlop={6}
-                onPress={() => {
-                  copyText(command)
-                    .then(() => toast.show(tStr("copiedCommand")))
-                    .catch(() => toast.error(tStr("copyFailed")));
-                }}
-                style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
-              >
-                <Icon name="Copy" size={11} color={p.muted} />
-                <Text style={{ fontSize: 11, color: p.muted }}>{tStr("runningCopyCommand")}</Text>
-              </Pressable>
-            </View>
-            <Text
-              selectable
-              style={{
-                fontSize: 12,
-                lineHeight: 17,
-                color: p.foreground,
-                fontFamily: MONOSPACE,
-              }}
-            >
-              {command}
-            </Text>
-          </View>
+          <CopyBlock text={command} title={tStr("bgPanelCommand")} copyLabel={tStr("runningCopyCommand")}
+            onCopy={() => copy(command, "copiedCommand")} monospace p={p} />
         ) : null}
-
         {heartbeat?.prompt ? (
-          <View
-            style={{
-              borderWidth: 1,
-              borderColor: p.guide,
-              backgroundColor: p.hover,
-              borderRadius: 8,
-              paddingHorizontal: 11,
-              paddingVertical: 8,
-              gap: 6,
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-              <Text style={{ fontSize: 11, fontWeight: "600", color: p.muted }}>{tStr("bgPanelPrompt")}</Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={tStr("bgPanelCopyPrompt")}
-                hitSlop={6}
-                onPress={() => {
-                  copyText(heartbeat.prompt)
-                    .then(() => toast.show(tStr("copiedText")))
-                    .catch(() => toast.error(tStr("copyFailed")));
-                }}
-                style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
-              >
-                <Icon name="Copy" size={11} color={p.muted} />
-                <Text style={{ fontSize: 11, color: p.muted }}>{tStr("bgPanelCopyPrompt")}</Text>
-              </Pressable>
-            </View>
-            <Text selectable style={{ fontSize: 12, lineHeight: 18, color: p.foreground }}>
-              {heartbeat.prompt}
-            </Text>
-          </View>
+          <CopyBlock text={heartbeat.prompt} title={tStr("bgPanelPrompt")} copyLabel={tStr("bgPanelCopyPrompt")}
+            onCopy={() => copy(heartbeat.prompt, "copiedText")} p={p} />
         ) : null}
       </View>
 
-      <View style={{ flex: 1, position: "relative" }}>
-        {source === "heartbeat" && heartbeat ? (
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}>
-            <Text style={{ fontSize: 12, fontWeight: "600", color: p.muted }}>{tStr("bgPanelRunsHeading")}</Text>
-            {heartbeat.runs.length === 0 ? (
-              <Text style={{ fontSize: 12.5, color: p.muted, paddingVertical: 8 }}>{tStr("bgPanelNoRuns")}</Text>
-            ) : (
-              heartbeat.runs.map((run) => <HeartbeatRunCard key={run.id} run={run} p={p} t={tStr} />)
-            )}
-          </ScrollView>
-        ) : source === "output-file" ? (
-          <>
-            {logBuffer.truncatedHead ? (
-              <View
-                style={{
-                  paddingHorizontal: 16,
-                  paddingVertical: 6,
-                  borderBottomWidth: 1,
-                  borderBottomColor: p.guide,
-                  backgroundColor: p.hover,
-                }}
-              >
-                <Text style={{ fontSize: 11.5, color: p.muted }}>
-                  {tStr("bgPanelTruncated", { totalKb: Math.max(1, Math.round(totalBytes / 1024)) })}
-                </Text>
-              </View>
-            ) : null}
-            <ScrollView
-              ref={scrollRef}
-              style={{ flex: 1 }}
-              contentContainerStyle={{ padding: 16, flexGrow: 1 }}
-              onScroll={handleLogScroll}
-              scrollEventThrottle={64}
-              onContentSizeChange={() => {
-                if (followTail && logBuffer.text.length > 0) {
-                  scrollRef.current?.scrollToEnd({ animated: false });
-                }
-              }}
-            >
-              {logBuffer.text.length > 0 ? (
-                <Text
-                  selectable
-                  style={{
-                    fontSize: 12,
-                    lineHeight: 18,
-                    color: p.foreground,
-                    fontFamily: MONOSPACE,
-                  }}
-                >
-                  {logBuffer.text}
-                </Text>
-              ) : (
-                <Text style={{ fontSize: 12.5, color: p.muted }}>
-                  {isLive ? tStr("bgPanelWaitingOutput") : tStr("bgPanelNoOutput")}
-                </Text>
-              )}
-            </ScrollView>
-            {!followTail && logBuffer.text.length > 0 ? (
-              <View style={{ position: "absolute", right: 16, bottom: 16 }}>
-                <ActionButton icon="ArrowDown" label={tStr("bgPanelFollowTail")} active onPress={jumpToBottom} p={p} />
-              </View>
-            ) : null}
-          </>
-        ) : (
-          <View style={{ flex: 1, padding: 20, justifyContent: "flex-start" }}>
-            <Text style={{ fontSize: 12.5, lineHeight: 19, color: p.muted }}>
-              {source === "loading" || (isLive && (provider === null || provider.startsWith("claude")))
-                ? tStr("bgPanelWaitingOutput")
-                : isLive
-                  ? tStr("bgPanelProviderNoStream")
-                  : tStr("bgPanelNoOutput")}
-            </Text>
-          </View>
-        )}
-      </View>
+      <TaskOutput key={JSON.stringify([hostId, agentId, activeItemId])}
+        source={source} provider={provider} heartbeat={heartbeat} logBuffer={logBuffer}
+        totalBytes={totalBytes} isLive={isLive} p={p} tStr={tStr} />
     </View>
   );
 }

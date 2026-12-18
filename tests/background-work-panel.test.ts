@@ -613,7 +613,7 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
     assert.equal(longTitle.endsWith(" …"), false, "no trailing whitespace before ellipsis");
   });
 
-  test("BackgroundWorkPanel keyed tab ignores externalSelection hijacks, resyncs on revision, and updates tab.setTitle", async () => {
+  function panelEffects() {
     const base = createReact();
     let effectSlot = 0;
     const prevDeps: Array<readonly unknown[] | undefined> = [];
@@ -651,8 +651,151 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
       prevDeps.length = 0;
       pendingEffects.length = 0;
     };
+    function mount<P>(component: (props: P) => unknown, props: P) {
+      return base.mount((next: P) => {
+        effectSlot = 0;
+        return component(next);
+      }, props);
+    }
+    return { reactWithEffects, mount, flushEffects, cleanupAllEffects };
+  }
+
+  test("elapsed ticks stay in the label and stop on hide or completion", async t => {
+    const start = "2026-04-17T10:00:00.000Z";
+    const initial = Date.parse(start);
+    t.mock.timers.enable({ apis: ["Date", "setInterval"], now: initial });
+    const { reactWithEffects, mount, flushEffects, cleanupAllEffects } = panelEffects();
+    const { Elapsed } = loadClient("client/background-work-panel.tsx", ["Elapsed"], {
+      react: reactWithEffects,
+      globals: { Date, setInterval, clearInterval },
+      modules: { "../shared/running-items": await import("../shared/running-items.ts") },
+    });
+    const live = { startedAt: start, ticking: true, finishedAt: null as number | null, color: "gray" };
+    const clock = mount(Elapsed, live);
+    flushEffects();
+    t.mock.timers.tick(1000);
+    assert.equal(textOf(clock.tree()), "· 1s");
+    clock.update({ ...live, ticking: false });
+    flushEffects();
+    const hiddenRenders = clock.renders();
+    t.mock.timers.tick(5000);
+    assert.equal(clock.renders(), hiddenRenders);
+    clock.update(live);
+    flushEffects();
+    assert.equal(textOf(clock.tree()), "· 6s");
+    clock.update({ ...live, ticking: false, finishedAt: initial + 3000 });
+    flushEffects();
+    t.mock.timers.tick(5000);
+    assert.equal(textOf(clock.tree()), "· 3s");
+    cleanupAllEffects();
+  });
+
+  test("reading older log lines pauses following until the user jumps to the tail", () => {
+    const { react, mount } = createReact();
+    const { TaskOutput } = loadClient("client/background-work-panel.tsx", ["TaskOutput"], {
+      react, modules: { "@getpaseo/plugin/client/ui": { ScrollView: "ScrollView" } },
+    });
+    const view = mount(TaskOutput, {
+      source: "output-file", logBuffer: { text: "large output", truncatedHead: true },
+      totalBytes: 4096, p: {}, tStr: (key: string) => key,
+    });
+    const scroll = () => findAll(view.tree(), el => el.type === "ScrollView")[0]!.props;
+    const jump = () => findAll(view.tree(), el => el.props.label === "bgPanelFollowTail")[0];
+    const calls: boolean[] = [];
+    scroll().ref.current = { scrollToEnd: ({ animated }: { animated: boolean }) => calls.push(animated) };
+    scroll().onScroll({ nativeEvent: { contentOffset: { y: 10 }, contentSize: { height: 800 }, layoutMeasurement: { height: 200 } } });
+    scroll().onContentSizeChange();
+    assert.deepEqual(calls, []);
+    jump()!.props.onPress();
+    assert.equal(jump(), undefined);
+    scroll().onContentSizeChange();
+    assert.deepEqual(calls, [true, false]);
+  });
+
+  test("task polling serializes reads, preserves the offset on pause, retries, and flushes the final tail once", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { reactWithEffects, mount, flushEffects, cleanupAllEffects } = panelEffects();
+    const requests: { itemId: string; offset?: number }[] = [];
+    let respond!: (result: unknown) => void;
+    let fail!: (err: Error) => void;
+    const inspect = (request: typeof requests[number]) => new Promise((resolve, reject) => {
+      requests.push(request);
+      respond = resolve;
+      fail = reject;
+    });
+    const { useBackgroundOutput } = loadClient("client/background-work-panel.tsx", ["useBackgroundOutput"], {
+      react: reactWithEffects,
+      modules: {
+        "@getpaseo/plugin/client": { useRpc: () => inspect },
+        "../shared/background-work-log": await import("../shared/background-work-log.ts"),
+      },
+    });
+    const live = { id: "build", watching: true, running: true };
+    const output = mount(({ id, watching, running }) =>
+      useBackgroundOutput("local", "agent", id, watching, running, "claude"), live);
+    const update = (options: typeof live) => {
+      output.update(options);
+      flushEffects();
+    };
+    const sendLog = async (chunk: string, nextOffset: number) => {
+      respond({ done: true, source: "output-file", provider: "claude",
+        log: { chunk, nextOffset, totalBytes: nextOffset, reset: false, truncatedHead: false } });
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    flushEffects();
+    t.mock.timers.tick(5000);
+    assert.equal(requests.length, 1, "pending reads cannot overlap");
+    await sendLog("head", 4);
+    t.mock.timers.tick(1000);
+    assert.equal(requests.at(-1)?.offset, 4);
+    update({ ...live, watching: false });
+    await sendLog("stale", 9);
+    t.mock.timers.tick(5000);
+    assert.equal(requests.length, 2);
+    assert.equal(output.tree().logBuffer.text, "head");
+    update(live);
+    assert.equal(requests[2]?.offset, 4);
+    fail(new Error("unavailable"));
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1499);
+    assert.equal(requests.length, 3);
+    t.mock.timers.tick(1);
+    assert.equal(requests[3]?.offset, 4);
+    await sendLog("!", 5);
+    update({ ...live, running: false });
+    t.mock.timers.tick(249);
+    assert.equal(requests.length, 4);
+    t.mock.timers.tick(1);
+    assert.equal(requests[4]?.offset, 5);
+    await sendLog("tail", 9);
+    t.mock.timers.tick(5000);
+    assert.equal(requests.length, 5);
+    assert.equal(output.tree().logBuffer.text, "head!tail");
+
+    update({ ...live, id: "heartbeat:check" });
+    assert.equal(output.tree().logBuffer.text, "");
+    assert.equal(requests[5]?.offset, undefined);
+    assert.equal(requests[5]?.itemId, "heartbeat:check");
+    respond({ done: true, source: "heartbeat", heartbeat: { prompt: "check" } });
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(4999);
+    assert.equal(requests.length, 6);
+    t.mock.timers.tick(1);
+    assert.equal(requests.length, 7);
+    respond({ done: false });
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(5000);
+    assert.equal(requests.length, 7, "an unsupported response ends polling");
+    output.tree().refresh();
+    flushEffects();
+    assert.equal(requests.length, 8);
+    cleanupAllEffects();
+  });
+
+  test("BackgroundWorkPanel keyed tab ignores externalSelection hijacks, resyncs on revision, and updates tab.setTitle", async () => {
+    const { reactWithEffects, mount, flushEffects, cleanupAllEffects } = panelEffects();
     const stubTimers = {
-      setInterval: () => 0,
+      setInterval: () => assert.fail("the panel itself must not schedule elapsed ticks"),
       clearInterval: () => {},
       setTimeout: () => 0,
       clearTimeout: () => {},
@@ -704,7 +847,7 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
         "@getpaseo/plugin/client": stubModule({
           useTranslation: () => ({ t: (k: string) => k }),
           useHosts: () => [{ serverId: "srv_a", status: online ? "online" : "offline" }],
-          useAgent: () => ({
+          useAgent: (_id: string, select: (agent: object) => unknown) => select({
             ref: { kind: "agent", key: '["srv_a","ag_1"]', hostId: "srv_a", id: "ag_1" },
             provider: "claude",
             backgroundWork: { count: liveList.length },
@@ -761,10 +904,7 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
     };
 
     try {
-      const mounted = base.mount<Record<string, unknown>>((p) => {
-        effectSlot = 0;
-        return panelMod.BackgroundWorkPanel(p);
-      }, panelProps);
+      const mounted = mount<Record<string, unknown>>(panelMod.BackgroundWorkPanel, panelProps);
       flushEffects();
       assert.deepEqual(titles, ["Build web bundle"]);
 
@@ -817,11 +957,7 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
           "@getpaseo/plugin/client": stubModule({
             useTranslation: () => ({ t: (k: string) => k }),
             useHosts: () => [{ serverId: "srv_a", status: "online" }],
-            useAgent: () => ({
-              ref: { kind: "agent", key: '["srv_a","ag_empty"]', hostId: "srv_a", id: "ag_empty" },
-              provider: "claude",
-              backgroundWork: { count: 0 },
-            }),
+            useAgent: () => null,
             useRpc: () => async () => ({ done: true, provider: "claude", source: "none", log: null, heartbeat: null }),
           }),
           "@getpaseo/plugin/client/ui": stubModule({
@@ -841,10 +977,7 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
         },
       });
       const emptyTitles: Array<string | null> = [];
-      base.mount((p: Record<string, unknown>) => {
-        effectSlot = 0;
-        return emptyPanelMod.BackgroundWorkPanel(p);
-      }, {
+      mount(emptyPanelMod.BackgroundWorkPanel, {
         ...panelProps,
         agentId: "ag_empty",
         params: { agentId: "ag_empty" },
@@ -903,7 +1036,7 @@ describe("workspace-layout background-work focus tracking and BackgroundWorkPane
         "@getpaseo/plugin/client": stubModule({
           useTranslation: () => ({ t: (k: string) => k }),
           useHosts: () => [{ serverId: "srv_a", status: "online" }],
-          useAgent: () => ({
+          useAgent: (_id: string, select: (agent: object) => unknown) => select({
             ref: { kind: "agent", key: '["srv_a","ag_1"]', hostId: "srv_a", id: "ag_1" },
             provider: "claude",
             backgroundWork: { count: liveList.length },

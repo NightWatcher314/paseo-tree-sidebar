@@ -6,7 +6,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import type { WorktreeInfo } from "../../shared/project-rpc";
 import { shortCount } from "../../shared/sidebar-logic";
 import type { SidebarGeometry, SidebarSettings } from "../../shared/sidebar-settings";
-import type { Bucket, Palette, WorktreeBadgeSpec } from "../look";
+import { TITLE_LINE, type Bucket, type Palette, type WorktreeBadgeSpec } from "../look";
 import { StatusMark, WorktreeBadge, WorktreeBranchText, WorktreeMark } from "../marks";
 import { SubLine } from "./row";
 
@@ -16,10 +16,11 @@ interface SessionContent {
   p: Palette;
   title: ReactNode;
   status?: Bucket;
+  time?: string | null;
   actions?: ReactNode;
+  pinButton?: ReactNode;
   capsule?: ReactNode;
   project?: ReactNode;
-  foreign?: ReactNode;
   worktree?: { info: Extract<WorktreeInfo, { kind: "git" }>; spec: WorktreeBadgeSpec; iconOnly: boolean } | null;
   branch?: string | null;
   terminals?: ReactNode;
@@ -28,11 +29,11 @@ interface SessionContent {
 }
 
 export function renderSessionContent({
-  layout, g, p, title, status, actions, capsule, project, foreign, worktree, branch, terminals, diff, below,
+  layout, g, p, title, status, time, actions, pinButton, capsule, project, worktree, branch, terminals, diff, below,
 }: SessionContent) {
   const single = layout === "single";
   const twoLines = layout === "two-line";
-  const mark = status ? <StatusMark bucket={status} p={p} /> : null;
+  const mark = status && status !== "done" ? <StatusMark bucket={status} p={p} /> : null;
   const details = layout !== "quiet";
   const badge = details && worktree && !worktree.iconOnly
     ? single
@@ -58,28 +59,36 @@ export function renderSessionContent({
   ) : null;
   return (
     <View style={{ flex: 1, minWidth: 0, gap: g.lineGap }}>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
+      {/* Status marks use the native slot. Compact hover buttons must keep the metadata below it stationary. */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: Math.max(TITLE_LINE, g.titleLine) }}>
         {title}
         {single && project ? (
           <View style={{ height: g.titleLine, justifyContent: "center", maxWidth: 84 }}>{project}</View>
         ) : null}
         {details && worktree?.iconOnly ? <WorktreeMark info={worktree.info} spec={worktree.spec} p={p} /> : null}
-        {single ? foreign : null}
         {single ? terminals : null}
         {single ? changes : null}
+        {time && !actions ? (
+          <Text numberOfLines={1} style={{ color: p.muted, fontSize: g.subFontSize, lineHeight: g.titleLine,
+            fontVariant: ["tabular-nums"], flexShrink: 0 }}>
+            {time}
+          </Text>
+        ) : null}
         {actions ? (
           <View style={{ flexDirection: "row", gap: 2 }}>
             {actions}
-            {status === "needs_input" ? mark : null}
+            {status === "needs_input" || status === "failed" ? mark : null}
           </View>
         ) : mark}
+        {/* Keep the fold target on the right edge when the hover pin appears. */}
+        {pinButton}
         {capsule}
       </View>
       {single ? badge : null}
-      {twoLines && (project || foreign || badge || branchLine || terminals || changes) ? (
+      {twoLines && (project || badge || branchLine || terminals || changes) ? (
         <SubLine
           height={g.subLine}
-          left={<>{project}{foreign}{badge}{branchLine}</>}
+          left={<>{project}{badge}{branchLine}</>}
           right={<>{terminals}{changes}</>}
         />
       ) : null}

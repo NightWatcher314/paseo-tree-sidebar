@@ -26,6 +26,13 @@ export const setNodeOrder = defineRpc({
   output: z.object({ ok: z.literal(true) }),
 });
 
+/** An editor draft can touch several sibling lists. Commit all of them in one file write. */
+export const saveNodeOrders = defineRpc({
+  name: "project.order.nodes.commit",
+  input: z.object({ nodes: NodeOrders.refine((n) => Object.keys(n).length <= MAX_SAVED_NODE_GROUPS) }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
 /** Drops saved child orders whose parent session was archived. */
 export const pruneNodeOrders = defineRpc({
   name: "project.order.nodes.prune",
@@ -144,6 +151,16 @@ export function placeAt(shown: readonly string[], saved: readonly string[], key:
   return [...list, ...saved.filter((k) => !kept.has(k) && kept.add(k))];
 }
 
+/** Reorder only the drawn sibling slots. Inactive, paged and moved-out rows keep their positions. */
+export function mergeVisibleOrder(all: readonly string[], visible: readonly string[]): string[] | null {
+  const moved = new Set(visible);
+  if (moved.size !== visible.length) return null;
+  let index = 0;
+  const order = all.map((key) => moved.has(key) ? visible[index++]! : key);
+  // A removal during a drag invalidated the measured order.
+  return index === visible.length ? order : null;
+}
+
 export interface BlockLayout {
   readonly key: string;
   readonly y: number;
@@ -163,7 +180,8 @@ export function dropIndex(blocks: readonly BlockLayout[], key: string, dy: numbe
   if (!me) return -1;
   const rowMiddle = (b: BlockLayout) => b.y + (b.head ?? b.height) / 2;
   const pointer = rowMiddle(me) + dy;
-  return blocks.filter((b) => b.key !== key && rowMiddle(b) < pointer).length;
+  // Releasing on a neighbor's exact midpoint counts as crossing it in either direction.
+  return blocks.filter((b) => b.key !== key && (dy > 0 ? rowMiddle(b) <= pointer : rowMiddle(b) < pointer)).length;
 }
 
 /**
@@ -171,10 +189,13 @@ export function dropIndex(blocks: readonly BlockLayout[], key: string, dy: numbe
  * new ones go first; children are oldest first, so new ones go last.
  */
 export function orderTree(roots: readonly TreeNode[], group: string, nodes: NodeOrders): TreeNode[] {
-  const sort = (list: readonly TreeNode[], key: string, fresh: "first" | "last"): TreeNode[] =>
-    applyOrder(list, nodes[key] ?? [], (n) => n.key, fresh).map((n) =>
-      n.children.length === 0 ? n : { ...n, children: sort(n.children, n.key, "last") },
-    );
+  const sort = (list: readonly TreeNode[], key: string, fresh: "first" | "last"): TreeNode[] => {
+    const sorted = applyOrder(list, nodes[key] ?? [], (n) => n.key, fresh);
+    // Older hand-sorted workspaces could put their primary chat behind a peer.
+    const primary = fresh === "last" ? sorted.findIndex((n) => n.kind === "agent" && n.primary) : -1;
+    if (primary > 0) sorted.unshift(...sorted.splice(primary, 1));
+    return sorted.map((n) => n.children.length === 0 ? n : { ...n, children: sort(n.children, n.key, "last") });
+  };
   return sort(roots, group, "first");
 }
 
@@ -190,6 +211,16 @@ export function capNodeOrders(
     .filter(([, list]) => list.length > 0);
   const kept = entries.length > cap ? entries.slice(entries.length - cap) : entries;
   return Object.fromEntries(kept);
+}
+
+/** Match the daemon's eviction order in the local query cache. */
+export function mergeNodeOrders(previous: NodeOrders, changes: NodeOrders) {
+  const merged = { ...previous };
+  for (const [group, order] of Object.entries(changes)) {
+    delete merged[group];
+    if (order.length) merged[group] = order;
+  }
+  return capNodeOrders(merged);
 }
 
 /**

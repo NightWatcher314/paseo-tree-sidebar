@@ -19,6 +19,7 @@ import {
 } from "../shared/sidebar-logic.ts";
 import type { AgentStatusEntry } from "../shared/sidebar-perf.ts";
 import type { ProjectTree, TreeNode } from "../shared/tree.ts";
+import * as workspaceNaming from "../client/workspace-naming.ts";
 import { createReact, findAll, loadClient, plain, textOf } from "./helpers/client-sandbox.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -33,7 +34,6 @@ const ws = (key: string, agentKey: string | null, children: TreeNode[] = []): Tr
 const ag = (key: string, children: TreeNode[] = []): TreeNode => ({
   kind: "agent",
   key,
-  ownsWorkspace: false,
   children,
 });
 
@@ -58,7 +58,7 @@ describe("projectSortMode setting and projectBlockScore / sortProjectBlocksByMod
     ];
     const meta = new Map<string, NodeMeta>([
       ["w1", { lastPromptMs: 100, lastActivityMs: 120, createdMs: 50 }],
-      ["a1-child", { lastPromptMs: 0, lastActivityMs: 900, createdMs: 80 }],
+      ["a1-child", { lastPromptMs: 0, lastActivityMs: 900, createdMs: 850 }],
       ["w2", { lastPromptMs: 500, lastActivityMs: 500, createdMs: 400 }],
     ]);
 
@@ -71,6 +71,11 @@ describe("projectSortMode setting and projectBlockScore / sortProjectBlocksByMod
       ["p-beta", "p-alpha", "empty-a", "empty-b"],
     );
     assert.equal(projectBlockScore(blocks[1].roots, "last_activity", meta), 900);
+    assert.equal(projectBlockScore(blocks[1].roots, "last_prompt", meta), 100, "worker creation is not a new prompt");
+    assert.deepEqual(
+      sortProjectBlocksByMode(blocks, "last_activity", meta, new Set(["w1"])).map((b) => b.projectKey),
+      ["p-beta", "empty-a", "p-alpha", "empty-b"], "a moved pin cannot reorder its original project",
+    );
     assert.deepEqual(
       sortProjectBlocksByMode(blocks, "last_activity", meta).map((b) => b.projectKey),
       ["p-alpha", "p-beta", "empty-a", "empty-b"],
@@ -87,9 +92,6 @@ describe("filterProjectBlocks and sidebar filter helpers", () => {
         ws("w2", "a2"),
       ],
       idle: [ws("w-idle", null)],
-      pointers: [
-        { key: "ptr:1", rootProject: "p2", rootKey: "w3", rootAgent: "a3", agents: ["a1-sub"] },
-      ],
     },
     {
       projectKey: "p2",
@@ -146,15 +148,32 @@ describe("filterProjectBlocks and sidebar filter helpers", () => {
       { ...EMPTY_SIDEBAR_FILTER, query: "oauth gemini" },
       { projectMeta, rowMeta, agentStatus },
     );
-    assert.equal(res.matchedCount, 1);
+    assert.equal(res.matchedNodeKeys.size, 1);
     assert.equal(res.matchedNodeKeys.has("a1-sub"), true);
     assert.equal(res.matchedNodeKeys.has("w1"), false);
     assert.equal(res.blocks.length, 1);
     assert.equal(res.blocks[0].projectKey, "p1");
     assert.deepEqual(res.blocks[0].roots.map((n) => n.key), ["w1"]);
     assert.deepEqual(res.blocks[0].roots[0].children.map((n) => n.key), ["a1-sub"]);
-    assert.equal(res.blocks[0].pointers, undefined);
     assert.equal(res.blocks[0].idle, undefined);
+  });
+
+  test("workspace text scopes chat filters, counting matched chats separately from their owner", () => {
+    const grouped = [{ projectKey: "p1", roots: [ws("w1", null, [ag("a1-sub"), ag("w2")])] }];
+    const filter = (query: string, providers: string[], statuses: SidebarFilter["statuses"]) =>
+      filterProjectBlocks(grouped, { query, providers, statuses, hostId: null }, { projectMeta, rowMeta, agentStatus });
+    const byChat = filter("feat/icons", ["gemini"], ["running"]);
+    assert.deepEqual([byChat.workspaceCount, byChat.chatCount], [1, 1]);
+    assert.deepEqual([...byChat.matchedNodeKeys], ["a1-sub"]);
+    assert.deepEqual(byChat.blocks[0]!.roots[0]!.children.map((c) => c.key), ["a1-sub"]);
+    assert.equal(filter("Provider icon", ["codex"], ["running"]).workspaceCount, 0, "criteria must hold for the same chat");
+    const byName = filter("Provider icon", [], []);
+    assert.deepEqual([byName.workspaceCount, byName.chatCount], [1, 0]);
+    assert.equal(byName.blocks[0]!.roots[0]!.children.length, 0);
+    const byProject = filter("tree-sidebar", [], []);
+    assert.deepEqual([byProject.workspaceCount, byProject.chatCount], [1, 2]);
+    const compact = filterProjectBlocks(blocks, { ...EMPTY_SIDEBAR_FILTER, query: "Scroll" }, { projectMeta, rowMeta, agentStatus });
+    assert.deepEqual([compact.workspaceCount, compact.chatCount], [1, 1]);
   });
 
   test("matching an idle row promotes it into roots so it is immediately visible", () => {
@@ -163,7 +182,7 @@ describe("filterProjectBlocks and sidebar filter helpers", () => {
       { ...EMPTY_SIDEBAR_FILTER, query: "legacy" },
       { projectMeta, rowMeta, agentStatus },
     );
-    assert.equal(res.matchedCount, 1);
+    assert.equal(res.matchedNodeKeys.size, 1);
     assert.deepEqual(res.blocks.map((b) => b.projectKey), ["p1"]);
     assert.deepEqual(res.blocks[0].roots.map((n) => n.key), ["w-idle"]);
     assert.equal(res.blocks[0].idle, undefined);
@@ -175,7 +194,7 @@ describe("filterProjectBlocks and sidebar filter helpers", () => {
       { ...EMPTY_SIDEBAR_FILTER, statuses: ["needs_input", "failed"] },
       { projectMeta, rowMeta, agentStatus },
     );
-    assert.equal(res.matchedCount, 2);
+    assert.equal(res.matchedNodeKeys.size, 2);
     assert.equal(res.matchedNodeKeys.has("w2"), true);
     assert.equal(res.matchedNodeKeys.has("w3"), true);
     assert.deepEqual(res.blocks.map((b) => b.projectKey), ["p1", "p2"]);
@@ -189,9 +208,9 @@ describe("filterProjectBlocks and sidebar filter helpers", () => {
       { ...EMPTY_SIDEBAR_FILTER, statuses },
       { projectMeta, rowMeta, agentStatus: pending },
     );
-    assert.equal(filter(["running"]).matchedCount, 0);
+    assert.equal(filter(["running"]).matchedNodeKeys.size, 0);
     assert.equal(filter(["needs_input"]).matchedNodeKeys.has("a1-sub"), true);
-    assert.equal(filter(["running", "needs_input"]).matchedCount, 2);
+    assert.equal(filter(["running", "needs_input"]).matchedNodeKeys.size, 2);
   });
 
   test("host and provider filters combine cleanly, and empty projects only match text-only queries", () => {
@@ -200,7 +219,7 @@ describe("filterProjectBlocks and sidebar filter helpers", () => {
       { query: "", statuses: [], providers: ["codex"], hostId: "h2" },
       { projectMeta, rowMeta, agentStatus },
     );
-    assert.equal(byProviderAndHost.matchedCount, 1);
+    assert.equal(byProviderAndHost.matchedNodeKeys.size, 1);
     assert.deepEqual(byProviderAndHost.blocks.map((b) => b.projectKey), ["p2"]);
 
     const emptyTextMatch = filterProjectBlocks(
@@ -224,7 +243,7 @@ describe("useSidebarIndex and useSidebarSearchIndex lazy subscription invariants
     const calls: { hook: string; where: (item: Any) => boolean }[] = [];
     const { react, mount } = createReact();
     const projects = [{ ref: { key: "p1", hostId: "h1" }, displayName: "Repo One", rootPath: "/work/repo" }];
-    const workspaces = [{ ref: { key: "w1", hostId: "h1" }, title: null, name: "main-ws", branch: "main", lastPromptAt: "2026-12-09T01:00:00Z", createdAt: "2026-12-08T00:00:00Z" }];
+    const workspaces = [{ ref: { key: "w1", hostId: "h1" }, title: null as string | null, name: "main-ws", branch: "main", lastPromptAt: "2026-12-09T01:00:00Z", createdAt: "2026-12-08T00:00:00Z" }];
     const agents = [
       { ref: { key: "a1", hostId: "h1" }, title: "Fix search", provider: "claude", workspace: { key: "w1" }, createdAt: "2026-12-08T00:00:00Z", lastActivityAt: "2026-12-09T02:00:00Z" },
       { ref: { key: "a2", hostId: "h1" }, title: "Audit", provider: "codex", workspace: { key: "w2" }, createdAt: "2026-12-08T00:00:00Z", lastActivityAt: "2026-12-09T03:00:00Z" },
@@ -257,13 +276,10 @@ describe("useSidebarIndex and useSidebarSearchIndex lazy subscription invariants
         "../../shared/sidebar-perf": {
           quantizeActivityMs: (ms: number) => ms,
         },
-        "../workspace-naming": {
-          workspaceCustomTitle: (w: { title: string | null; branch: string | null }) =>
-            w.title && w.title !== w.branch ? w.title : null,
-        },
+        "../workspace-naming": workspaceNaming,
       },
     });
-    return { mod, mount, calls };
+    return { mod, mount, calls, workspaces, agents };
   }
 
   test("useSidebarSearchIndex uses NEVER predicates when idle and activates lazily on demand", () => {
@@ -273,7 +289,7 @@ describe("useSidebarIndex and useSidebarSearchIndex lazy subscription invariants
       needProviders: false,
       inTree: () => true,
       visibleAgent: () => true,
-      rowAgentByWorkspace: new Map([["w1", "a1"]]),
+      tree: [{ projectKey: "p", roots: [ws("w1", "a1")] }],
       rowBranches: new Map([["w1", { label: "feat/search" }]]),
       isChatProject: () => false,
       chatTitle: "General",
@@ -295,6 +311,33 @@ describe("useSidebarIndex and useSidebarSearchIndex lazy subscription invariants
     assert.equal(active.tree().rowMeta.get("w1")?.title, "Fix search");
     assert.equal(active.tree().rowMeta.get("w1")?.branch, "feat/search");
     assert.equal(active.tree().rowMeta.get("w1")?.provider, "claude");
+    const pinned = mount((p: Any) => mod.useSidebarSearchIndex(p), {
+      ...baseProps, active: true,
+      tree: [{ projectKey: "p", roots: [{ ...ws("w1", null, [ag("a1")]), primaryAgentKey: "a1" }] }],
+    });
+    assert.equal(pinned.tree().rowMeta.get("w1").title, "Fix search");
+    assert.equal(pinned.tree().rowMeta.get("w1").provider, null, "only the locally pinned chat matches its provider");
+  });
+
+  test("workspace search follows its primary and explicit renames even when another chat is pinned first", () => {
+    const { mod, mount, workspaces, agents } = loadIndexHooks();
+    agents[1]!.workspace.key = "w1";
+    const props = {
+      active: true, needProviders: false, inTree: () => true, visibleAgent: () => true,
+      tree: [{ projectKey: "p", roots: [{ ...ws("w1", null, [ag("a2"), ag("a1")]), primaryAgentKey: "a1" }] }],
+      rowBranches: new Map(), isChatProject: () => false, chatTitle: "General",
+    };
+    const index = mount((p: Any) => mod.useSidebarSearchIndex(p), props);
+    assert.equal(index.tree().rowMeta.get("w1").title, "Fix search");
+    agents[0]!.title = "Renamed chat";
+    assert.equal(index.update(props).rowMeta.get("w1").title, "Renamed chat");
+    workspaces[0]!.title = "Explicit workspace";
+    agents[0]!.title = "Another edit";
+    const renamed = index.update(props).rowMeta;
+    assert.equal(renamed.get("w1").title, "Explicit workspace");
+    assert.equal(renamed.get("a1").title, "Another edit");
+    workspaces[0]!.title = null;
+    assert.equal(index.update(props).rowMeta.get("w1").title, "Another edit");
   });
 
   test("opening stored history does not promote a child in last-activity order", () => {
@@ -353,7 +396,7 @@ describe("SidebarHeader UI and compact invariants", () => {
     if (node === null || node === undefined || typeof node !== "object") return node;
     if (Array.isArray(node)) return node.map(expand);
     if (typeof node.type === "function") {
-      // Child helper components (`HeaderIconButton`, `SortOptionRow`, `FilterChip`, `ActiveChip`, `HeaderPopover`)
+      // Expand the same grid, popover and controls used in the plugin.
       return expand(node.type(node.props ?? {}));
     }
     if (node.props && "children" in node.props) {
@@ -366,60 +409,47 @@ describe("SidebarHeader UI and compact invariants", () => {
   function mountHeader(overrides: Record<string, Any> = {}) {
     const { react, mount } = createReact();
     const events: Any[] = [];
-    const ModalComp = Object.assign((props: Any) => ({ type: "Modal", props }), {
-      Content: (props: Any) => ({ type: "ModalContent", props }),
-    });
-    const mod = loadClient<Any>(
-      "client/sidebar/sidebar-header.tsx",
-      ["SidebarHeader", "SidebarFilterEmptyState", "searchBarVisualStyle"],
-      {
-        react,
-        modules: {
-          "react-native": {
-            Modal: "RNModal",
-            Platform: { OS: "web" },
-            Pressable: "Pressable",
-            ScrollView: "ScrollView",
-            Text: "Text",
-            View: "View",
-          },
-          "@getpaseo/plugin/client": {
-            useTranslation: () => ({ t: (k: string, opts?: Record<string, unknown>) => (opts?.n !== undefined ? `${k}:${opts.n}` : k) }),
-          },
-          "@getpaseo/plugin/client/ui": {
-            Icon: "Icon",
-            Modal: ModalComp,
-            TextInput: "TextInput",
-          },
-          "../../shared/sidebar-logic": {
-            FILTER_STATUS_BUCKETS,
-            activeSidebarFilterCount,
-            isSidebarFilterActive,
-          },
-          "../look": {
-            isDark: (bg: string) => bg.toLowerCase() !== "#ffffff",
-            withAlpha: (c: string, a: number) => `${c}@${a}`,
-          },
-          "../marks": {
-            ProviderMark: "ProviderMark",
-            StatusGlyph: loadClient("client/marks.tsx", [], {
-              modules: { "@getpaseo/plugin/client/ui": { Icon: "Icon" } },
-            }).StatusGlyph,
-          },
-          "./ext-strings": { extText: {} },
-        },
+    const modules: Record<string, Any> = {
+      "react-native": {
+        Modal: "RNModal", Platform: { OS: "web" }, Pressable: "Pressable",
+        ScrollView: "ScrollView", Text: "Text", View: "View", useWindowDimensions: () => ({ width: 390, height: 844 }),
       },
-    );
+      "@getpaseo/plugin/client": {
+        useTranslation: () => ({ t: (k: string, opts?: Record<string, unknown>) => (opts?.n !== undefined ? `${k}:${opts.n}` : k) }),
+      },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon", TextInput: "TextInput" },
+      "../../shared/sidebar-logic": { activeSidebarFilterCount, isSidebarFilterActive },
+      "../../shared/sidebar-settings": { effectiveOlderScope: (s: Any) => s.olderSessions },
+      "../look": {
+        isDark: (bg: string) => bg.toLowerCase() !== "#ffffff",
+        withAlpha: (c: string, a: number) => `${c}@${a}`,
+      },
+      "../marks": {
+        HostMark: "HostMark", ProviderMark: "ProviderMark",
+        StatusGlyph: loadClient("client/marks.tsx", [], {
+          modules: { "@getpaseo/plugin/client/ui": { Icon: "Icon" } },
+        }).StatusGlyph,
+      },
+    };
+    for (const name of ["filter-grid", "view-options", "header-panel"]) {
+      modules["./" + name] = loadClient("client/sidebar/" + name + ".tsx", [], { modules });
+    }
+    const mod = loadClient<Any>("client/sidebar/sidebar-header.tsx", [], { react, modules });
     const props: Record<string, Any> = {
       filter: EMPTY_SIDEBAR_FILTER,
       onChangeFilter: (next: Any) => events.push(["filter", next]),
-      onClearFilter: () => events.push(["clear"]),
-      matchedCount: 0,
-      projectSortMode: "manual",
-      sortMode: "last_prompt",
-      onChangeProjectSort: (m: string) => events.push(["projectSort", m]),
-      onChangeSortMode: (m: string) => events.push(["sortMode", m]),
-      onStartReorder: () => events.push(["reorder"]),
+      matchedWorkspaces: 0, matchedChats: 0,
+      settings: {
+        ...DEFAULT_SIDEBAR_SETTINGS,
+        searchBarShape: overrides.shape ?? "rounded", searchBarSurface: overrides.surface ?? "normal",
+      },
+      onPatch: (change: Any) => events.push(["patch", plain(change)]),
+      onFilterVisible: () => {}, filtersPinned: false, onTogglePin: () => events.push(["pin"]),
+      viewPage: null, onViewPage: (page: string | null) => {
+        props.viewPage = page;
+        rendered.update(props);
+      },
+      onToggleAllProjects() {},
       availableProviders: ["claude", "codex"],
       hosts: [{ id: "h1", label: "Linux" }, { id: "h2", label: "Mac" }],
       compact: false,
@@ -439,12 +469,26 @@ describe("SidebarHeader UI and compact invariants", () => {
       },
       shape: "rounded",
       surface: "normal",
-      onPopoverChange: (p: Any) => events.push(["popover", p]),
       ...overrides,
     };
-    const rendered = mount((p: Any) => expand(mod.SidebarHeader(p)), props);
-    return { rendered, events, mod, props };
+    let raw: Any;
+    const rendered = mount((p: Any) => {
+      raw = mod.SidebarHeader(p);
+      return expand(raw);
+    }, props);
+    return { rendered, events, mod, props, grid: () => findAll(raw, el => el.type === modules["./filter-grid"].FilterGrid)[0] };
   }
+
+  test("the host picker and active chip use the same host icon, even for identical labels", () => {
+    const view = mountHeader({
+      hosts: [{ id: "h1", label: "Work", icon: "Laptop" }, { id: "h2", label: "Work", icon: "Cpu" }],
+      filter: { ...EMPTY_SIDEBAR_FILTER, hostId: "h2" },
+    });
+    const icons = () => findAll(view.rendered.tree(), (n) => n.type === "HostMark").map((n) => n.props.name);
+    assert.deepEqual(icons(), ["Cpu"]);
+    findAll(view.rendered.tree(), (n) => n.props.testID === "sidebar-filter-button")[0]!.props.onPress();
+    assert.deepEqual(icons().sort(), ["Cpu", "Cpu", "Laptop"]);
+  });
 
   test("renders rounded search bar by default with separate filter/sort icons, supports pill & glass variants", () => {
     const idle = mountHeader();
@@ -467,7 +511,7 @@ describe("SidebarHeader UI and compact invariants", () => {
 
     const active = mountHeader({
       filter: { query: "auth", statuses: ["running"], providers: ["claude"], hostId: "h1" },
-      matchedCount: 3,
+      matchedWorkspaces: 2, matchedChats: 3,
       g: {
         rowMinHeight: 36,
         rowPaddingY: 7,
@@ -488,38 +532,102 @@ describe("SidebarHeader UI and compact invariants", () => {
     assert.equal(activeInput.props?.style?.fontSize, 14);
     const strip = findAll(active.rendered.tree(), (n) => n.props?.testID === "sidebar-active-filter-strip");
     assert.equal(strip.length, 1);
-    assert.match(textOf(strip[0]), /filterMatches:3/);
+    assert.match(textOf(strip[0]), /filterMatchesWithChats:2/);
 
     const clearBtn = findAll(active.rendered.tree(), (n) => n.props?.testID === "sidebar-filter-clear-all")[0];
     clearBtn.props.onPress();
-    assert.deepEqual(active.events, [["clear"]]);
+    assert.deepEqual(plain(active.events), [["filter", { query: "auth", statuses: [], providers: [], hostId: null }]],
+      "clearing structured filters preserves the search term");
+    const overflow = findAll(active.rendered.tree(), n => n.props.testID === "sidebar-filter-more")[0];
+    assert.equal(textOf(overflow), "+1");
   });
 
-  test("waiting chips use the same muted hourglass in the filter picker and active strip", () => {
+  test("waiting chips use the same muted clock in the filter picker and active strip", () => {
     const view = mountHeader({ filter: { ...EMPTY_SIDEBAR_FILTER, statuses: ["waiting"] } });
-    const hourglasses = () => findAll(view.rendered.tree(), (n) => n.type === "Icon" && n.props.name === "Hourglass");
-    assert.equal(hourglasses().length, 1);
+    const clocks = () => findAll(view.rendered.tree(), (n) => n.type === "Icon" && n.props.name === "Clock");
+    assert.equal(clocks().length, 1);
     findAll(view.rendered.tree(), (n) => n.props?.testID === "sidebar-filter-button")[0]!.props.onPress();
-    assert.equal(hourglasses().length, 2);
-    assert.ok(hourglasses().every((mark) => mark.props.color === palette.muted));
+    assert.equal(clocks().length, 2);
+    assert.ok(clocks().every((mark) => mark.props.color === palette.muted));
   });
 
   test("opens dedicated filter and sort popovers independently and syncs projectSortMode", () => {
     const view = mountHeader();
     const filterBtn = findAll(view.rendered.tree(), (n) => n.props?.testID === "sidebar-filter-button")[0];
     filterBtn.props.onPress();
-    assert.deepEqual(view.events[0], ["popover", "filter"]);
-    const checkboxes = findAll(view.rendered.tree(), (n) => n.props?.accessibilityRole === "checkbox");
-    assert.ok(checkboxes.length >= 4, "filter popover renders status, provider, and host chips");
+    const statuses = findAll(view.rendered.tree(), (n) => n.props.testID?.startsWith("sidebar-filter-status-"));
+    assert.equal(statuses.length, 5);
+    assert.equal(findAll(view.rendered.tree(), n => n.props.testID?.startsWith("sidebar-filter-host-")).length, 2);
+    assert.equal(findAll(view.rendered.tree(), n => n.props.testID?.startsWith("sidebar-filter-provider-")).length, 2);
 
     const sortBtn = findAll(view.rendered.tree(), (n) => n.props?.testID === "sidebar-sort-button")[0];
     sortBtn.props.onPress();
-    assert.deepEqual(view.events[1], ["popover", "sort"]);
-
+    assert.equal(findAll(view.rendered.tree(), n => n.props.testID === "sidebar-filter-grid").length, 0);
     const radios = findAll(view.rendered.tree(), (n) => n.props?.accessibilityRole === "radio");
-    assert.equal(radios.length, 6, "3 project sort options + 3 session sort options");
-    radios[2].props.onPress(); // projectSortMode = last_activity
-    assert.deepEqual(view.events[2], ["projectSort", "last_activity"]);
+    assert.equal(radios.length, 6);
+    assert.deepEqual(radios.map(r => r.props.accessibilityLabel), [
+      "last_prompt", "last_activity", "manual", "last_prompt", "last_activity", "manual",
+    ]);
+    radios[4].props.onPress();
+    radios[1].props.onPress();
+    assert.deepEqual(view.events, [["patch", { projectSortMode: "last_activity" }], ["patch", { sortMode: "last_activity" }]]);
+    assert.equal(view.props.viewPage, "view", "selecting a mode leaves both sort controls available");
+  });
+
+  test("collapsed search keeps filters, view and a direct entry to the text input", () => {
+    const view = mountHeader({ settings: { ...DEFAULT_SIDEBAR_SETTINGS, showSearchBar: false } });
+    const button = (id: string) => findAll(view.rendered.tree(), n => n.props.testID === id)[0];
+    assert.equal(button("sidebar-search-input"), undefined);
+    assert.ok(button("sidebar-filter-button") && button("sidebar-sort-button"));
+    button("sidebar-search-reveal").props.onPress();
+    assert.ok(button("sidebar-search-input"));
+    button("sidebar-search-input").props.onBlur();
+    assert.ok(button("sidebar-search-reveal"));
+  });
+
+  test("explicit desktop open accepts several criteria, whereas a compact selection dismisses the sheet", () => {
+    for (const compact of [false, true]) {
+      const view = mountHeader({ compact });
+      const button = (id: string) => findAll(view.rendered.tree(), n => n.props.testID === id)[0];
+      button("sidebar-filter-button").props.onPress();
+      button("sidebar-filter-status-failed").props.onPress();
+      assert.equal(!!button("sidebar-filter-grid"), !compact);
+      if (compact) continue;
+      button("sidebar-filter-host-h2").props.onPress();
+      assert.deepEqual(plain(view.events.at(-1)), ["filter", {
+        query: "", statuses: ["failed"], providers: [], hostId: "h2",
+      }]);
+    }
+  });
+
+  test("pinned filters allow several consecutive selections and can be collapsed without losing them", () => {
+    const view = mountHeader({ compact: true, filtersPinned: true, matchedWorkspaces: 8, matchedChats: 13 });
+    const button = (id: string) => findAll(view.rendered.tree(), n => n.props.testID === id)[0];
+    assert.match(textOf(button("sidebar-active-filter-strip")), /filterMatchesWithChats:8/);
+    button("sidebar-filter-status-needs_input").props.onPress();
+    button("sidebar-filter-host-h1").props.onPress();
+    button("sidebar-filter-provider-codex").props.onPress();
+    assert.deepEqual(plain(view.events.at(-1)), ["filter", {
+      query: "", statuses: ["needs_input"], providers: ["codex"], hostId: "h1",
+    }]);
+    button("sidebar-filter-button").props.onPress();
+    assert.equal(button("sidebar-filter-grid"), undefined);
+    button("sidebar-filter-button").props.onPress();
+    button("sidebar-filter-pin").props.onPress();
+    assert.deepEqual(view.events.at(-1), ["pin"]);
+  });
+
+  test("typing reuses the pinned grid and its choices read the latest search draft", () => {
+    const view = mountHeader({ filtersPinned: true });
+    const grid = view.grid();
+    assert.ok(grid);
+    const button = (id: string) => findAll(view.rendered.tree(), n => n.props.testID === id)[0];
+    button("sidebar-search-input").props.onChangeText("live");
+    assert.equal(view.grid(), grid);
+    button("sidebar-filter-provider-claude").props.onPress();
+    assert.deepEqual(plain(view.events), [["filter", { query: "live", statuses: [], providers: ["claude"], hostId: null }]]);
+    view.rendered.update({ ...view.props, filter: view.events[0][1] });
+    assert.notEqual(view.grid(), grid);
   });
 
   test("subtree focus keeps session sorting and hides controls that change other projects", () => {
@@ -527,11 +635,11 @@ describe("SidebarHeader UI and compact invariants", () => {
     findAll(view.rendered.tree(), (n) => n.props?.testID === "sidebar-sort-button")[0]!.props.onPress();
     const menu = view.rendered.tree();
     assert.doesNotMatch(textOf(menu), /sortProjectsGroup|sortReorderProjects|sortCollapseAllProjects/);
-    assert.match(textOf(menu), /sortSessionsGroup/);
+    assert.match(textOf(menu), /row/);
     const radios = findAll(menu, (n) => n.props?.accessibilityRole === "radio");
     assert.equal(radios.length, 3);
     radios[1]!.props.onPress();
-    assert.deepEqual(view.events[1], ["sortMode", "last_activity"]);
+    assert.deepEqual(view.events[0], ["patch", { sortMode: "last_activity" }]);
   });
 
   test("disables desktop hover handlers in compact mode", () => {
@@ -543,14 +651,14 @@ describe("SidebarHeader UI and compact invariants", () => {
     assert.equal(withHover.length, 0);
   });
 
-  test("sort popover exposes collapse-all / expand-all projects toggle and wires onSearchBlur", () => {
+  test("sort popover exposes collapse-all / expand-all projects toggle and reports focus loss", () => {
     const toggleCalls: string[] = [];
     const blurs: number[] = [];
     const view = mountHeader({
       hasProjects: true,
       allProjectsCollapsed: false,
       onToggleAllProjects: () => toggleCalls.push("toggle"),
-      onSearchBlur: () => blurs.push(1),
+      onSearchFocusChange: (focused: boolean) => { if (!focused) blurs.push(1); },
     });
 
     const input = findAll(view.rendered.tree(), (n) => n.props?.testID === "sidebar-search-input")[0];
@@ -634,7 +742,7 @@ describe("SidebarHeader UI and compact invariants", () => {
     assert.equal(getInput().props.value, "abc", "stale parent filter.query must never roll back newer input");
 
     // 4. Pressing Enter commits "abc" immediately without waiting for the debounce timer.
-    getInput().props.onKeyDown({ key: "Enter" });
+    getInput().props.onKeyPress({ key: "Enter" });
     assert.deepEqual(committed, ["a", "abc"]);
 
     // 5. IME composition suppresses intermediate Pinyin searches until compositionEnd.
@@ -653,6 +761,18 @@ describe("SidebarHeader UI and compact invariants", () => {
     assert.equal(getInput().props.value, "");
     await new Promise((r) => setTimeout(r, 270));
     assert.deepEqual(committed, ["a", "abc", "搜索"], "external clearToken cancelled pending debounce");
+  });
+
+  test("Escape leaves the search results and restores the folded tree unless the IME is composing", () => {
+    const committed: string[] = [];
+    const view = mountHeader({ onCommitQuery: (q: string) => committed.push(q) });
+    const input = () => findAll(view.rendered.tree(), (n) => n.props?.testID === "sidebar-search-input")[0];
+    input().props.onChangeText("Atlas");
+    input().props.onKeyPress({ key: "Escape", nativeEvent: { isComposing: true } });
+    assert.equal(input().props.value, "Atlas");
+    input().props.onKeyPress({ key: "Escape" });
+    assert.equal(input().props.value, "");
+    assert.deepEqual(committed, [""]);
   });
 
   test("keeps search header surface consistent on web when entering search in both light and dark themes", () => {
@@ -677,7 +797,7 @@ describe("SidebarHeader UI and compact invariants", () => {
           p,
           surface,
           filter: { query: "abc", statuses: ["running"], providers: [], hostId: null },
-          matchedCount: 2,
+          matchedWorkspaces: 2, matchedChats: 0,
         });
         const header = findAll(active.rendered.tree(), (n) => n.props?.testID === "sidebar-micro-header")[0];
         assert.equal(header.props?.style?.position, "sticky", `${label}/${surface} sticks while filtering`);
@@ -729,11 +849,6 @@ describe("setProjectsCollapsed bulk collapse/expand helper", async () => {
 describe("Row ancestor dimming while filtering", () => {
   test("dims unmatched ancestor rows when filtering and restores full opacity for matched or active rows", () => {
     const { react, mount } = createReact();
-    const dimmedKeys = new Set(["parent-row"]);
-    const filterDimmed = {
-      get: (k: string) => (k ? dimmedKeys.has(k) : undefined),
-      subscribe: () => () => {},
-    };
     const emptyStore = { get: () => undefined, subscribe: () => () => {} };
     const { Row } = loadClient<Any>("client/tree/row.tsx", [], {
       react: { ...react, useContext: (c: Any) => c._default },
@@ -769,13 +884,10 @@ describe("Row ancestor dimming while filtering", () => {
       g: { rowMinHeight: 32, rowPaddingY: 5, rowGap: 2, titleLine: 19, elbowY: 14.5, slotX: () => 24, connectorX: () => 16 },
       settings: { selectionStyle: "accent-bar", rowLayout: "quiet" },
       compact: true,
-      flashing: emptyStore,
       dragItems: emptyStore,
-      filterDimmed,
       filtering: true,
       pinnedScope: false,
       selectionActive: false,
-      scrollToRow: () => {},
       guard: (fn: Any) => fn,
       register: () => {},
       pressed: () => {},
@@ -784,6 +896,7 @@ describe("Row ancestor dimming while filtering", () => {
       const m = mount(Row, {
         depth: 0,
         active: false,
+        contextOnly: true,
         label: "Row",
         onPress: () => {},
         ctx: baseCtx,
@@ -795,6 +908,7 @@ describe("Row ancestor dimming while filtering", () => {
     };
 
     assert.equal(renderOpacity(), 0.58, "unmatched ancestor row is dimmed while filtering");
+    assert.equal(renderOpacity({ contextOnly: false }), 1, "matching chat stays full opacity");
     assert.equal(renderOpacity({ active: true }), 1, "active row stays full opacity");
     assert.equal(renderOpacity({ ctx: { ...baseCtx, filtering: false } }), 1, "not dimmed when idle");
   });

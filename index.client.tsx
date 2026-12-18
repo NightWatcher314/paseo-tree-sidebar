@@ -3,6 +3,7 @@ import { BackgroundWorkPanel } from "./client/background-work-panel";
 import { NestedSidebar } from "./client/nested-sidebar";
 import { sidebarText } from "./client/sidebar-strings";
 import { SidebarSettingsScreen } from "./client/sidebar/settings-screen";
+import { registerHostFont } from "./client/web";
 import {
   OpenSettingsContext,
   SidebarViewContext,
@@ -120,7 +121,9 @@ export default function contribute(client: PluginClientContext) {
       }),
     );
   }
+  const removeHostFont = registerHostFont();
   return () => {
+    removeHostFont?.();
     void removeSidebar();
     void removeSettings();
     void removeBackgroundWorkPanel();

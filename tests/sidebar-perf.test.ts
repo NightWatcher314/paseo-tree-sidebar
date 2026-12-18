@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { ProjectTree } from "../shared/tree.ts";
+import { workspaceBuckets, projectActivity } from "../shared/workspace-activity.ts";
 import {
   ACTIVITY_BUCKET_MS,
-  PROJECT_INDICATOR_SEP,
   computeDescendantSummaries,
   shareUnchanged,
   shownBranches,
   computeProjectIndex,
-  computeProjectPendingPermissions,
-  computeProjectUrgency,
   quantizeActivityMs,
   type AgentStatusEntry,
 } from "../shared/sidebar-perf.ts";
@@ -46,7 +44,6 @@ describe("computeDescendantSummaries", () => {
               {
                 kind: "agent",
                 key: "ag-child-1",
-                ownsWorkspace: false,
                 children: [
                   {
                     kind: "workspace",
@@ -59,7 +56,6 @@ describe("computeDescendantSummaries", () => {
               {
                 kind: "agent",
                 key: "ag-child-2",
-                ownsWorkspace: false,
                 children: [],
               },
             ],
@@ -82,9 +78,9 @@ describe("computeDescendantSummaries", () => {
       totalCount: 0,
       runningCount: 0,
       waitingCount: 0,
+      unreadCount: 0,
       hasActiveDescendants: false,
       hasPendingPermission: false,
-      urgentBelow: "done",
       needsCount: 0,
       failedCount: 0,
     });
@@ -94,9 +90,9 @@ describe("computeDescendantSummaries", () => {
       totalCount: 1,
       runningCount: 0,
       waitingCount: 0,
+      unreadCount: 0,
       hasActiveDescendants: false,
       hasPendingPermission: true,
-      urgentBelow: "needs_input",
       needsCount: 1,
       failedCount: 0,
     });
@@ -107,15 +103,17 @@ describe("computeDescendantSummaries", () => {
       totalCount: 3,
       runningCount: 1,
       waitingCount: 0,
+      unreadCount: 0,
       hasActiveDescendants: true,
       hasPendingPermission: true,
-      urgentBelow: "needs_input",
       needsCount: 1,
       failedCount: 1,
     });
 
-    const pendingProjects = computeProjectPendingPermissions(blocks, summaries, status);
-    assert.equal(pendingProjects.has("p1"), true);
+    const pendingProjects = projectActivity(blocks, workspaceBuckets(blocks, status, summaries));
+    assert.deepEqual(pendingProjects.get("p1"), [
+      { bucket: "needs_input", count: 1 }, { bucket: "failed", count: 1 }, { bucket: "running", count: 1 },
+    ]);
   });
 
   test("distinguishes initializing activeTurn when bucket is needs_input or failed", () => {
@@ -128,7 +126,7 @@ describe("computeDescendantSummaries", () => {
             key: "ws-1",
             agentKey: null,
             children: [
-              { kind: "agent", key: "ag-1", ownsWorkspace: false, children: [] },
+              { kind: "agent", key: "ag-1", children: [] },
             ],
           },
         ],
@@ -142,16 +140,16 @@ describe("computeDescendantSummaries", () => {
       totalCount: 1,
       runningCount: 0,
       waitingCount: 0,
+      unreadCount: 0,
       hasActiveDescendants: true,
       hasPendingPermission: false,
-      urgentBelow: "needs_input",
       needsCount: 1,
       failedCount: 0,
     });
-    assert.equal(computeProjectPendingPermissions(blocks, summaries, status).has("p1"), false);
+    assert.equal(workspaceBuckets(blocks, status, summaries).get("ws-1")?.[0]?.bucket, "needs_input");
   });
 
-  test("aggregates waiting descendants and ranks waiting between running and attention", () => {
+  test("aggregates waiting and unread descendants independently", () => {
     const blocks: ProjectTree[] = [
       {
         projectKey: "p1",
@@ -161,8 +159,8 @@ describe("computeDescendantSummaries", () => {
             key: "ws-1",
             agentKey: "ag-root",
             children: [
-              { kind: "agent", key: "ag-wait", ownsWorkspace: false, children: [] },
-              { kind: "agent", key: "ag-att", ownsWorkspace: false, children: [] },
+              { kind: "agent", key: "ag-wait", children: [] },
+              { kind: "agent", key: "ag-att", children: [] },
             ],
           },
         ],
@@ -175,19 +173,15 @@ describe("computeDescendantSummaries", () => {
     ]);
     const summaries = computeDescendantSummaries(blocks, status);
     assert.equal(summaries.get("ws-1")?.waitingCount, 1);
-    assert.equal(summaries.get("ws-1")?.urgentBelow, "waiting");
 
-    const urgency = computeProjectUrgency([
-      { key: `p1${PROJECT_INDICATOR_SEP}attention`, items: [1] },
-      { key: `p1${PROJECT_INDICATOR_SEP}waiting`, items: [1] },
-      { key: `p2${PROJECT_INDICATOR_SEP}waiting`, items: [1] },
-      { key: `p2${PROJECT_INDICATOR_SEP}running`, items: [1] },
+    assert.equal(summaries.get("ws-1")?.unreadCount, 1);
+    const urgency = projectActivity(blocks, workspaceBuckets(blocks, status, summaries));
+    assert.deepEqual(urgency.get("p1"), [
+      { bucket: "attention", count: 1 }, { bucket: "waiting", count: 1 },
     ]);
-    assert.equal(urgency.get("p1"), "waiting");
-    assert.equal(urgency.get("p2"), "running");
   });
 
-  test("computeProjectPendingPermissions detects pending permission on root agent itself", () => {
+  test("project activity includes pending permission on the root agent itself", () => {
     const blocks: ProjectTree[] = [
       {
         projectKey: "p-root-perm",
@@ -207,8 +201,8 @@ describe("computeDescendantSummaries", () => {
       ["ag-clean", { bucket: "done", activeTurn: false, pendingPermission: false }],
     ]);
     const summaries = computeDescendantSummaries(blocks, status);
-    const pendingProjects = computeProjectPendingPermissions(blocks, summaries, status);
-    assert.equal(pendingProjects.has("p-root-perm"), true);
+    const pendingProjects = projectActivity(blocks, workspaceBuckets(blocks, status, summaries));
+    assert.deepEqual(pendingProjects.get("p-root-perm")?.[0], { bucket: "needs_input", count: 1 });
     assert.equal(pendingProjects.has("p-clean"), false);
   });
 });
@@ -231,20 +225,25 @@ describe("computeProjectIndex", () => {
   });
 });
 
-describe("computeProjectUrgency", () => {
-  test("picks highest urgency indicator per project and ignores empty or done groups", () => {
-    const result = computeProjectUrgency([
-      { key: `p1${PROJECT_INDICATOR_SEP}attention`, items: ["w1"] },
-      { key: `p1${PROJECT_INDICATOR_SEP}running`, items: ["w2"] },
-      { key: `p1${PROJECT_INDICATOR_SEP}failed`, items: [] }, // empty group ignored
-      { key: `p2${PROJECT_INDICATOR_SEP}done`, items: ["w3"] },
-      { key: `p3${PROJECT_INDICATOR_SEP}running`, items: ["w4"] },
-      { key: `p3${PROJECT_INDICATOR_SEP}needs_input`, items: ["w5"] },
-    ]);
-
-    assert.equal(result.get("p1"), "running");
+describe("projectActivity", () => {
+  test("counts workspaces once per displayed state, including loading workspaces, excluding moved pins", () => {
+    const ws = (key: string) => ({ kind: "workspace" as const, key, agentKey: null, children: [] });
+    const blocks = [
+      { projectKey: "p1", roots: [ws("w1"), ws("w2")], idle: [ws("loading")] },
+      { projectKey: "p2", roots: [ws("w3")] },
+      { projectKey: "p3", roots: [ws("w4"), ws("w5")] },
+    ];
+    const result = projectActivity(blocks, new Map([
+      ["w1", [{ bucket: "attention", count: 1 }]],
+      ["w2", [{ bucket: "running", count: 4 }]],
+      ["loading", [{ bucket: "running", count: 1 }]],
+      ["moved", [{ bucket: "failed", count: 1 }]],
+      ["w4", [{ bucket: "running", count: 1 }]],
+      ["w5", [{ bucket: "needs_input", count: 2 }]],
+    ]));
+    assert.deepEqual(result.get("p1"), [{ bucket: "attention", count: 1 }, { bucket: "running", count: 2 }]);
     assert.equal(result.has("p2"), false);
-    assert.equal(result.get("p3"), "needs_input");
+    assert.deepEqual(result.get("p3"), [{ bucket: "needs_input", count: 1 }, { bucket: "running", count: 1 }]);
   });
 });
 

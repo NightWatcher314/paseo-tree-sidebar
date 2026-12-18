@@ -1,9 +1,8 @@
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Modal as RNModal, Platform, Pressable, ScrollView, Text, View, type TextStyle, type ViewStyle } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Platform, Pressable, ScrollView, Text, View, type TextStyle, type ViewStyle } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
-import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import {
-  FILTER_STATUS_BUCKETS,
   activeSidebarFilterCount,
   isSidebarFilterActive,
   type FilterStatusBucket,
@@ -13,47 +12,31 @@ import type {
   SearchBarShape,
   SearchBarSurface,
   SidebarGeometry,
-  SidebarSortMode,
+  SidebarSettings,
 } from "../../shared/sidebar-settings";
 import { isDark, withAlpha, type Palette } from "../look";
-import { ProviderMark, StatusGlyph } from "../marks";
+import { HostMark, StatusGlyph } from "../marks";
 import { extText } from "./ext-strings";
+import { FilterGrid, type SidebarHostOption } from "./filter-grid";
+import { HeaderSurface, ViewPanel, type ViewPage, type PatchView } from "./header-panel";
+import type { ViewOptionsProps } from "./view-options";
+import type { OrderEditorData } from "./order-editor";
 
-export interface SidebarHostOption {
-  readonly id: string;
-  readonly label: string;
-}
+const ZERO_COUNTS = { running: 0, waiting: 0, needs_input: 0, failed: 0, attention: 0 };
 
-export type ActivePopover = "filter" | "sort" | null;
-
-const POPOVER_WIDTH = 252;
-const VIEWPORT_PAD = 8;
 /** Trailing idle delay so search runs after the user pauses typing instead of mid-word. */
 export const SEARCH_DEBOUNCE_MS = 240;
 
-function clampPopoverPosition(anchorRight: number, anchorBottom: number): { left: number; top: number } {
-  const win = typeof globalThis !== "undefined" ? (globalThis as { innerWidth?: number; innerHeight?: number }) : {};
-  const vw = typeof win.innerWidth === "number" ? win.innerWidth : 1200;
-  const vh = typeof win.innerHeight === "number" ? win.innerHeight : 800;
-  const rawLeft = anchorRight - POPOVER_WIDTH;
-  const left = Math.max(VIEWPORT_PAD, Math.min(rawLeft, vw - POPOVER_WIDTH - VIEWPORT_PAD));
-  const top = Math.max(VIEWPORT_PAD, Math.min(anchorBottom + 6, vh - 300));
-  return { left, top };
-}
+const STATUS_LABELS = {
+  running: "filterStatusRunning",
+  waiting: "filterStatusWaiting",
+  needs_input: "filterStatusNeedsInput",
+  attention: "filterStatusUnread",
+  failed: "filterStatusFailed",
+} as const;
 
-function statusLabelKey(bucket: FilterStatusBucket) {
-  switch (bucket) {
-    case "running":
-      return "filterStatusRunning" as const;
-    case "waiting":
-      return "filterStatusWaiting" as const;
-    case "needs_input":
-      return "filterStatusNeedsInput" as const;
-    case "attention":
-      return "filterStatusUnread" as const;
-    case "failed":
-      return "filterStatusFailed" as const;
-  }
+function toggle<T>(items: readonly T[], item: T): T[] {
+  return items.includes(item) ? items.filter(value => value !== item) : [...items, item];
 }
 
 function formatProviderLabel(provider: string): string {
@@ -81,12 +64,10 @@ export function searchBarVisualStyle({
 }): {
   capsule: ViewStyle;
   buttonRadius: number;
-  chipRadius: number;
 } {
   const pill = shape === "pill";
   const borderRadius = pill ? 999 : 8;
   const buttonRadius = pill ? 999 : 6;
-  const chipRadius = pill ? 999 : 6;
   const paddingLeft = pill ? 12 : 9;
   const paddingRight = pill ? 5 : 4;
   const webTransition =
@@ -133,7 +114,6 @@ export function searchBarVisualStyle({
         ...webTransition,
       } as unknown as ViewStyle,
       buttonRadius,
-      chipRadius,
     };
   }
 
@@ -157,7 +137,6 @@ export function searchBarVisualStyle({
       ...webTransition,
     } as unknown as ViewStyle,
     buttonRadius,
-    chipRadius,
   };
 }
 
@@ -171,15 +150,20 @@ export const SidebarHeader = memo(function SidebarHeader({
   filter,
   onChangeFilter,
   onCommitQuery,
-  onClearFilter,
   clearToken = 0,
-  matchedCount,
+  matchedWorkspaces,
+  matchedChats,
   focused: focusedSubtree = false,
-  projectSortMode,
-  sortMode,
-  onChangeProjectSort,
-  onChangeSortMode,
-  onStartReorder,
+  settings,
+  onPatch,
+  viewPage,
+  onViewPage,
+  counts,
+  filtersPinned,
+  onTogglePin,
+  onFilterVisible,
+  orderData,
+  affected,
   hasProjects = false,
   allProjectsCollapsed = false,
   onToggleAllProjects,
@@ -189,43 +173,42 @@ export const SidebarHeader = memo(function SidebarHeader({
   compact,
   p,
   g,
-  shape = "rounded",
-  surface = "normal",
   focusRef,
   onSearchFocusChange,
-  onSearchBlur,
-  onPopoverChange,
 }: {
   filter: SidebarFilter;
   onChangeFilter(next: SidebarFilter): void;
   onCommitQuery?: (query: string) => void;
-  onClearFilter(): void;
   clearToken?: number;
-  matchedCount: number;
+  matchedWorkspaces: number;
+  matchedChats: number;
   /** A focused subtree has no project sections to manage. */
   focused?: boolean;
-  projectSortMode: SidebarSortMode;
-  sortMode: SidebarSortMode;
-  onChangeProjectSort(mode: SidebarSortMode): void;
-  onChangeSortMode(mode: SidebarSortMode): void;
-  onStartReorder(): void;
+  settings: SidebarSettings;
+  onPatch: PatchView;
+  viewPage: ViewPage | null;
+  onViewPage(page: ViewPage | null): void;
+  counts?: Readonly<Record<FilterStatusBucket, number>>;
+  filtersPinned: boolean;
+  onTogglePin(): void;
+  onFilterVisible(visible: boolean): void;
+  orderData?: OrderEditorData;
+  affected?: ViewOptionsProps["affected"];
   hasProjects?: boolean;
   allProjectsCollapsed?: boolean;
-  onToggleAllProjects?: () => void;
+  onToggleAllProjects: () => void;
   onOpenSettings?: () => void;
   availableProviders: readonly string[];
   hosts: readonly SidebarHostOption[];
   compact: boolean;
   p: Palette;
   g: SidebarGeometry;
-  shape?: SearchBarShape;
-  surface?: SearchBarSurface;
   focusRef?: { current: (() => void) | null };
   onSearchFocusChange?: (focused: boolean) => void;
-  onSearchBlur?: () => void;
-  onPopoverChange?: (popover: ActivePopover) => void;
 }) {
   const { t } = useTranslation(extText);
+  const { searchBarShape: shape, searchBarSurface: surface, showSearchBar } = settings;
+  const [revealed, reveal] = useState(false);
   const [focused, setFocused] = useState(false);
   const [draftState, setDraftState] = useState<{ token: number; value: string }>(() => ({
     token: clearToken,
@@ -236,10 +219,16 @@ export const SidebarHeader = memo(function SidebarHeader({
   // external clearToken bump resets the input cleanly without calling setState in render.
   const draftQuery = draftState.token === clearToken ? draftState.value : "";
   const [capsuleHovered, setCapsuleHovered] = useState(false);
-  const [popover, setPopover] = useState<ActivePopover>(null);
-  const [anchor, setAnchor] = useState<{ right: number; bottom: number }>({ right: 268, bottom: 72 });
+  const [filterOpen, showFilters] = useState<"hover" | "click" | null>(null);
+  const [folded, fold] = useState(false);
+  const docked = filtersPinned && !folded;
+  const floating = !filtersPinned && filterOpen !== null && !viewPage;
+  const visible = docked || floating;
+  const searchVisible = showSearchBar || revealed || !!draftQuery;
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const filterBtnRef = useRef<View>(null);
   const sortBtnRef = useRef<View>(null);
+  const savingOrder = useRef(false);
   const inputRef = useRef<{ focus?: () => void; blur?: () => void } | null>(null);
   const filterRef = useRef(filter);
   filterRef.current = filter;
@@ -271,7 +260,7 @@ export const SidebarHeader = memo(function SidebarHeader({
     cancelDebounce();
   }, [clearToken, cancelDebounce]);
 
-  useEffect(() => () => cancelDebounce(), [cancelDebounce]);
+  useEffect(() => cancelDebounce, [cancelDebounce]);
 
   const commitQueryNow = useCallback(
     (next: string) => {
@@ -316,80 +305,64 @@ export const SidebarHeader = memo(function SidebarHeader({
 
   const clearQueryImmediate = useCallback(() => {
     composingRef.current = false;
-    cancelDebounce();
     setDraftQuery("");
-    if (onCommitQueryRef.current) {
-      onCommitQueryRef.current("");
-    } else if (filterRef.current.query.length > 0) {
-      onChangeFilterRef.current({ ...filterRef.current, query: "" });
-    }
-  }, [cancelDebounce, setDraftQuery]);
+    if (onCommitQueryRef.current || filterRef.current.query) commitQueryNow("");
+    else cancelDebounce();
+  }, [cancelDebounce, commitQueryNow, setDraftQuery]);
 
   const submitQueryImmediate = useCallback(() => {
     if (composingRef.current) return;
     commitQueryNow(draftQueryRef.current);
   }, [commitQueryNow]);
 
+  const focusSearch = useCallback(() => {
+    if (inputRef.current) inputRef.current.focus?.();
+    else reveal(true);
+  }, []);
   useEffect(() => {
     if (!focusRef) return;
-    focusRef.current = () => inputRef.current?.focus?.();
-    return () => {
-      focusRef.current = null;
-    };
-  }, [focusRef]);
-
-  const updatePopover = useCallback(
-    (next: ActivePopover) => {
-      setPopover(next);
-      onPopoverChange?.(next);
-    },
-    [onPopoverChange],
-  );
-
-  const closePopover = useCallback(() => updatePopover(null), [updatePopover]);
-
-  const openFrom = useCallback(
-    (kind: Exclude<ActivePopover, null>, ref: { current: View | null }) => {
-      if (popover === kind) {
-        updatePopover(null);
-        return;
-      }
-      if (!compact && Platform.OS === "web" && ref.current?.measureInWindow) {
-        ref.current.measureInWindow((x, y, width, height) => {
-          if (width > 0 || height > 0) setAnchor({ right: x + width, bottom: y + height });
-          updatePopover(kind);
-        });
-      } else {
-        updatePopover(kind);
-      }
-    },
-    [popover, compact, updatePopover],
-  );
-
+    focusRef.current = focusSearch;
+    return () => { focusRef.current = null; };
+  }, [focusRef, focusSearch]);
   useEffect(() => {
-    if (!popover || compact || Platform.OS !== "web") return;
-    const target = globalThis as unknown as {
-      addEventListener?: (type: string, fn: (e: { key?: string }) => void) => void;
-      removeEventListener?: (type: string, fn: (e: { key?: string }) => void) => void;
-    };
-    const onKey = (e: { key?: string }) => {
-      if (e.key === "Escape") closePopover();
-    };
-    const onDismiss = () => closePopover();
-    target.addEventListener?.("keydown", onKey);
-    target.addEventListener?.("resize", onDismiss);
-    target.addEventListener?.("blur", onDismiss);
-    return () => {
-      target.removeEventListener?.("keydown", onKey);
-      target.removeEventListener?.("resize", onDismiss);
-      target.removeEventListener?.("blur", onDismiss);
-    };
-  }, [popover, compact, closePopover]);
+    if (revealed) inputRef.current?.focus?.();
+  }, [revealed]);
+  useEffect(() => { onFilterVisible(visible); }, [visible, onFilterVisible]);
 
+  const stopHover = useCallback(() => {
+    if (hoverTimer.current !== null) clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  }, []);
+  useEffect(() => stopHover, [stopHover]);
+  const dismissFilter = useCallback(() => {
+    stopHover();
+    showFilters(null);
+  }, [stopHover]);
+  useEffect(() => { if (filtersPinned || viewPage) dismissFilter(); }, [filtersPinned, viewPage, dismissFilter]);
+  const canHover = !compact && Platform.OS === "web" && !filtersPinned;
+  const previewFilter = () => {
+    stopHover();
+    if (!filterOpen && !viewPage) hoverTimer.current = setTimeout(() => showFilters("hover"), 160);
+  };
+  const leaveFilter = () => {
+    stopHover();
+    if (filterOpen === "hover") hoverTimer.current = setTimeout(dismissFilter, 200);
+  };
+  const toggleFilter = () => {
+    if (savingOrder.current) return;
+    stopHover();
+    if (viewPage) onViewPage(null);
+    if (filtersPinned) fold(!folded);
+    else showFilters(filterOpen === "click" ? null : "click");
+  };
+  const toggleView = () => {
+    if (savingOrder.current) return;
+    dismissFilter();
+    onViewPage(viewPage ? null : "view");
+  };
   const filtering = isSidebarFilterActive(filter);
   const fCount = activeSidebarFilterCount(filter);
-  const nonDefaultSort = (!focusedSubtree && projectSortMode !== "manual") || sortMode !== "last_prompt";
-  const capsuleHeight = Math.max(34, Math.min(40, g.rowMinHeight + 2));
+  const capsuleHeight = compact ? 42 : Math.max(36, Math.min(40, g.rowMinHeight + 3));
   const visual = searchBarVisualStyle({
     shape,
     surface,
@@ -398,29 +371,20 @@ export const SidebarHeader = memo(function SidebarHeader({
     focused,
   });
 
-  const toggleStatus = (bucket: FilterStatusBucket) => {
+  const applyFilter = useCallback((changes: Partial<SidebarFilter>) => {
     cancelDebounce();
-    const exists = filter.statuses.includes(bucket);
-    const statuses = exists ? filter.statuses.filter((s) => s !== bucket) : [...filter.statuses, bucket];
-    onChangeFilter({ ...filter, query: draftQueryRef.current, statuses });
-  };
-
-  const toggleProvider = (provider: string) => {
-    cancelDebounce();
-    const exists = filter.providers.includes(provider);
-    const providers = exists ? filter.providers.filter((item) => item !== provider) : [...filter.providers, provider];
-    onChangeFilter({ ...filter, query: draftQueryRef.current, providers });
-  };
-
-  const toggleHost = (hostId: string) => {
-    cancelDebounce();
-    onChangeFilter({ ...filter, query: draftQueryRef.current, hostId: filter.hostId === hostId ? null : hostId });
-  };
-
-  const resetStructuredFilters = () => {
-    cancelDebounce();
-    onChangeFilter({ ...filter, query: draftQueryRef.current, statuses: [], providers: [], hostId: null });
-  };
+    const next = { ...filterRef.current, query: draftQueryRef.current, ...changes };
+    filterRef.current = next;
+    onChangeFilter(next);
+    if (compact || filterOpen === "hover") dismissFilter();
+  }, [cancelDebounce, onChangeFilter, compact, filterOpen, dismissFilter]);
+  const toggleStatus = useCallback((bucket: FilterStatusBucket) => {
+    applyFilter({ statuses: toggle(filterRef.current.statuses, bucket) });
+  }, [applyFilter]);
+  const toggleProvider = useCallback((provider: string) => {
+    applyFilter({ providers: toggle(filterRef.current.providers, provider) });
+  }, [applyFilter]);
+  const resetStructuredFilters = () => applyFilter({ statuses: [], providers: [], hostId: null });
 
   const inputStyle = {
     flex: 1,
@@ -444,238 +408,26 @@ export const SidebarHeader = memo(function SidebarHeader({
             composingRef.current = false;
             const latest =
               typeof e?.currentTarget?.value === "string" ? e.currentTarget.value : draftQueryRef.current;
-            if (latest !== draftQueryRef.current) {
-              draftQueryRef.current = latest;
-              setDraftQuery(latest);
-            }
+            if (latest !== draftQueryRef.current) setDraftQuery(latest);
             scheduleQueryCommit(latest);
           },
-          onKeyDown: (e: { key?: string; isComposing?: boolean; nativeEvent?: { isComposing?: boolean } }) => {
+          // React Native Web's TextInput routes keydown events to onKeyPress.
+          onKeyPress: (e: { key?: string; isComposing?: boolean; nativeEvent?: { isComposing?: boolean } }) => {
+            if (composingRef.current || e.isComposing || e.nativeEvent?.isComposing) return;
             if (e.key === "Escape") {
               if (draftQueryRef.current.length > 0 || filterRef.current.query.length > 0) clearQueryImmediate();
               inputRef.current?.blur?.();
               return;
             }
-            if (e.key === "Enter" && !composingRef.current && !e.isComposing && !e.nativeEvent?.isComposing) {
-              submitQueryImmediate();
-            }
+            if (e.key === "Enter") submitQueryImmediate();
           },
         } as Record<string, unknown>)
       : undefined;
 
-  const filterContent = (
-    <View style={{ gap: 10 }}>
-      <View style={{ gap: 6 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 2 }}>
-          <Text style={{ fontSize: 12, fontWeight: "600", color: p.muted }}>{t("filterStatusGroup")}</Text>
-          {fCount > 0 ? (
-            <Pressable accessibilityRole="button" onPress={resetStructuredFilters} hitSlop={6}>
-              <Text style={{ fontSize: 11.5, fontWeight: "500", color: p.accent }}>{t("filterReset")}</Text>
-            </Pressable>
-          ) : null}
-        </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          {FILTER_STATUS_BUCKETS.map((bucket) => (
-            <FilterChip
-              key={bucket}
-              selected={filter.statuses.includes(bucket)}
-              label={t(statusLabelKey(bucket))}
-              radius={visual.chipRadius}
-              leading={<StatusGlyph bucket={bucket} p={p} compact />}
-              onPress={() => toggleStatus(bucket)}
-              p={p}
-            />
-          ))}
-        </View>
-      </View>
-
-      {availableProviders.length > 0 ? (
-        <>
-          <View style={{ height: 1, backgroundColor: p.guide }} />
-          <View style={{ gap: 6 }}>
-            <Text style={{ fontSize: 12, fontWeight: "600", color: p.muted, paddingHorizontal: 2 }}>
-              {t("filterProviderGroup")}
-            </Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {availableProviders.map((provider) => (
-                <FilterChip
-                  key={provider}
-                  selected={filter.providers.includes(provider)}
-                  label={formatProviderLabel(provider)}
-                  radius={visual.chipRadius}
-                  leading={<ProviderMark provider={provider} p={p} />}
-                  onPress={() => toggleProvider(provider)}
-                  p={p}
-                />
-              ))}
-            </View>
-          </View>
-        </>
-      ) : null}
-
-      {hosts.length > 1 ? (
-        <>
-          <View style={{ height: 1, backgroundColor: p.guide }} />
-          <View style={{ gap: 6 }}>
-            <Text style={{ fontSize: 12, fontWeight: "600", color: p.muted, paddingHorizontal: 2 }}>
-              {t("filterHostGroup")}
-            </Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {hosts.map((host) => (
-                <FilterChip
-                  key={host.id}
-                  selected={filter.hostId === host.id}
-                  label={host.label}
-                  radius={visual.chipRadius}
-                  leading={<Icon name="Server" size={11} color={p.muted} />}
-                  onPress={() => toggleHost(host.id)}
-                  p={p}
-                />
-              ))}
-            </View>
-          </View>
-        </>
-      ) : null}
-    </View>
-  );
-
-  const projectSortOptions: readonly { readonly value: SidebarSortMode; readonly label: string }[] = [
-    { value: "manual", label: t("sortManual") },
-    { value: "last_prompt", label: t("sortLastPrompt") },
-    { value: "last_activity", label: t("sortLastActivity") },
-  ];
-  const sessionSortOptions: readonly { readonly value: SidebarSortMode; readonly label: string }[] = [
-    { value: "last_prompt", label: t("sortLastPrompt") },
-    { value: "last_activity", label: t("sortLastActivity") },
-    { value: "manual", label: t("sortManual") },
-  ];
-
-  const projectSortContent = focusedSubtree ? null : (
-    <>
-      <View style={{ gap: 2 }}>
-        <Text style={{ fontSize: 11.5, fontWeight: "600", color: p.muted, paddingHorizontal: 8, paddingBottom: 2 }}>
-          {t("sortProjectsGroup")}
-        </Text>
-        {projectSortOptions.map((opt) => (
-          <SortOptionRow
-            key={opt.value}
-            label={opt.label}
-            selected={projectSortMode === opt.value}
-            compact={compact}
-            onPress={() => {
-              onChangeProjectSort(opt.value);
-              closePopover();
-            }}
-            p={p}
-          />
-        ))}
-        {projectSortMode === "manual" ? (
-          <Pressable
-            testID="sidebar-sort-reorder-projects"
-            accessibilityRole="button"
-            onPress={() => {
-              closePopover();
-              onStartReorder();
-            }}
-            style={({ pressed }) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              paddingHorizontal: 8,
-              paddingVertical: 6,
-              borderRadius: 7,
-              backgroundColor: pressed ? p.pressed : "transparent",
-            })}
-          >
-            <Icon name="ArrowUpDown" size={12} color={p.accent} />
-            <Text style={{ fontSize: 12, fontWeight: "500", color: p.accent }}>{t("sortReorderProjects")}</Text>
-          </Pressable>
-        ) : null}
-        {hasProjects && onToggleAllProjects ? (
-          <Pressable
-            testID="sidebar-sort-toggle-all-projects"
-            accessibilityRole="button"
-            onPress={() => {
-              closePopover();
-              onToggleAllProjects();
-            }}
-            style={({ pressed }) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              paddingHorizontal: 8,
-              paddingVertical: 6,
-              borderRadius: 7,
-              backgroundColor: pressed ? p.pressed : "transparent",
-            })}
-          >
-            <Icon name={allProjectsCollapsed ? "ChevronsUpDown" : "ChevronsDownUp"} size={12} color={p.muted} />
-            <Text style={{ fontSize: 12, fontWeight: "500", color: p.foreground }}>
-              {allProjectsCollapsed ? t("sortExpandAllProjects") : t("sortCollapseAllProjects")}
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
-
-      <View style={{ height: 1, backgroundColor: p.guide }} />
-    </>
-  );
-
-  const sortContent = (
-    <View style={{ gap: 8 }}>
-      {projectSortContent}
-      <View style={{ gap: 2 }}>
-        <Text style={{ fontSize: 11.5, fontWeight: "600", color: p.muted, paddingHorizontal: 8, paddingBottom: 2 }}>
-          {t("sortSessionsGroup")}
-        </Text>
-        {sessionSortOptions.map((opt) => (
-          <SortOptionRow
-            key={opt.value}
-            label={opt.label}
-            selected={sortMode === opt.value}
-            compact={compact}
-            onPress={() => {
-              onChangeSortMode(opt.value);
-              closePopover();
-            }}
-            p={p}
-          />
-        ))}
-      </View>
-
-      {onOpenSettings ? (
-        <>
-          <View style={{ height: 1, backgroundColor: p.guide }} />
-          <Pressable
-            testID="sidebar-sort-open-settings"
-            accessibilityRole="button"
-            onPress={() => {
-              closePopover();
-              onOpenSettings();
-            }}
-            style={({ pressed }) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              paddingHorizontal: 8,
-              paddingVertical: compact ? 8 : 6,
-              borderRadius: 7,
-              backgroundColor: pressed ? p.pressed : "transparent",
-            })}
-          >
-            <Icon name="SlidersHorizontal" size={12} color={p.muted} />
-            <Text style={{ fontSize: 12, fontWeight: "500", color: p.foreground }}>{t("sortOpenSettings")}</Text>
-          </Pressable>
-        </>
-      ) : null}
-    </View>
-  );
-
-  const selectedHostLabel = filter.hostId ? hosts.find((h) => h.id === filter.hostId)?.label ?? filter.hostId : null;
-  const dark = isDark(p.background);
+  const selectedHost = filter.hostId ? hosts.find((h) => h.id === filter.hostId) : undefined;
   const glass = surface === "glass";
-  const sticky = filtering || glass;
-  const webStickyNormal = Platform.OS === "web" && filtering && !glass;
+  const sticky = !docked && (filtering || glass);
+  const webStickyNormal = Platform.OS === "web" && sticky && !glass;
 
   const containerStyle = {
     marginHorizontal: -8,
@@ -697,23 +449,37 @@ export const SidebarHeader = memo(function SidebarHeader({
     ...(Platform.OS === "web" && sticky ? { position: "sticky", top: 0, zIndex: 20 } : null),
   } as unknown as ViewStyle;
 
-  const glassSummaryPillStyle =
-    glass
-      ? ({
-          paddingHorizontal: 8,
-          height: 21,
-          borderRadius: visual.chipRadius,
-          borderWidth: 1,
-          borderColor: withAlpha(p.foreground, dark ? 0.12 : 0.08),
-          backgroundColor: dark ? withAlpha(p.hover, 0.76) : withAlpha(p.background, 0.8),
-          ...(Platform.OS === "web"
-            ? {
-                backdropFilter: "blur(14px) saturate(155%)",
-                WebkitBackdropFilter: "blur(14px) saturate(155%)",
-              }
-            : null),
-        } as unknown as ViewStyle)
-      : null;
+  // Typing changes only the local draft. Keep the docked choices and their web refs mounted as-is.
+  const grid = useMemo(() => visible ? (
+    <FilterGrid p={p} filter={filter} counts={counts ?? ZERO_COUNTS} compact={compact}
+      hosts={selectedHost || !filter.hostId ? hosts : [...hosts, { id: filter.hostId, label: filter.hostId }]}
+      availableProviders={filter.providers.length
+        ? [...new Set([...availableProviders, ...filter.providers])] : availableProviders}
+      pinned={filtersPinned} onTogglePin={() => { stopHover(); fold(false); onTogglePin(); }}
+      onToggleStatus={toggleStatus} onToggleProvider={toggleProvider}
+      onToggleHost={(id) => applyFilter({ hostId: id === filterRef.current.hostId ? null : id })} />
+  ) : null, [visible, p, filter, counts, compact, selectedHost, hosts, availableProviders, filtersPinned,
+    stopHover, onTogglePin, toggleStatus, toggleProvider, applyFilter]);
+
+  function activeChips() {
+    const chips: ReactNode[] = [];
+    const style = { radius: visual.buttonRadius, glass, p };
+    for (const bucket of filter.statuses) {
+      if (chips.length === 2) return chips;
+      chips.push(<ActiveChip key={"status-" + bucket} label={t(STATUS_LABELS[bucket])}
+        leading={<StatusGlyph bucket={bucket} p={p} compact />} onRemove={() => toggleStatus(bucket)} {...style} />);
+    }
+    if (filter.hostId && chips.length < 2) {
+      chips.push(<ActiveChip key="host" label={selectedHost?.label ?? filter.hostId}
+        leading={<HostMark name={selectedHost?.icon} size={12} p={p} />} onRemove={() => applyFilter({ hostId: null })} {...style} />);
+    }
+    for (const provider of filter.providers) {
+      if (chips.length === 2) break;
+      chips.push(<ActiveChip key={"provider-" + provider} label={formatProviderLabel(provider)}
+        onRemove={() => toggleProvider(provider)} {...style} />);
+    }
+    return chips;
+  }
 
   return (
     <View testID="sidebar-micro-header" style={containerStyle}>
@@ -731,6 +497,7 @@ export const SidebarHeader = memo(function SidebarHeader({
           visual.capsule,
         ]}
       >
+        {searchVisible ? <>
         <Icon
           name="Search"
           size={14}
@@ -754,7 +521,7 @@ export const SidebarHeader = memo(function SidebarHeader({
           onBlur={() => {
             setFocused(false);
             onSearchFocusChange?.(false);
-            if (draftQueryRef.current.length === 0) onSearchBlur?.();
+            reveal(false);
           }}
           onSubmitEditing={Platform.OS !== "web" ? submitQueryImmediate : undefined}
           style={inputStyle}
@@ -780,132 +547,93 @@ export const SidebarHeader = memo(function SidebarHeader({
           </Pressable>
         ) : null}
 
-        <View style={{ width: 1, height: 14, backgroundColor: p.guide, marginHorizontal: 1 }} />
+        <View style={{ width: 1, height: 15, backgroundColor: p.guide, marginHorizontal: 1 }} />
+        </> : <>
+          <Text numberOfLines={1} style={{ flex: 1, color: p.foreground, fontSize: g.titleFontSize, fontWeight: "600" }}>
+            {t("toolbarTitle")}
+          </Text>
+          <HeaderIconButton testID="sidebar-search-reveal" icon="Search" label={t("searchButton")}
+            active={false} radius={visual.buttonRadius} compact={compact} onPress={focusSearch} p={p} />
+        </>}
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-          <View ref={filterBtnRef} collapsable={false}>
+          <View ref={filterBtnRef} collapsable={false}
+            onPointerEnter={canHover ? previewFilter : undefined}
+            onPointerLeave={canHover ? leaveFilter : undefined}>
             <HeaderIconButton
               testID="sidebar-filter-button"
               icon="ListFilter"
               label={t("filterButton")}
-              active={fCount > 0 || popover === "filter"}
-              badgeCount={fCount}
+              active={fCount > 0 || visible}
+              badgeCount={docked ? 0 : fCount}
               radius={visual.buttonRadius}
               compact={compact}
-              onPress={() => openFrom("filter", filterBtnRef)}
+              onPress={toggleFilter}
               p={p}
             />
           </View>
           <View ref={sortBtnRef} collapsable={false}>
             <HeaderIconButton
               testID="sidebar-sort-button"
-              icon="ArrowUpDown"
-              label={t("sortButton")}
-              active={popover === "sort"}
-              showDot={nonDefaultSort}
+              icon="SlidersHorizontal"
+              label={t("sortTitle")}
+              active={!!viewPage}
               radius={visual.buttonRadius}
               compact={compact}
-              onPress={() => openFrom("sort", sortBtnRef)}
+              onPress={toggleView}
               p={p}
             />
           </View>
         </View>
       </View>
 
-      {filtering ? (
-        <View
-          testID="sidebar-active-filter-strip"
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: 4,
-            paddingHorizontal: 2,
-          }}
-        >
-          {filter.statuses.map((bucket) => (
-            <ActiveChip
-              key={`st:${bucket}`}
-              label={t(statusLabelKey(bucket))}
-              radius={visual.chipRadius}
-              glass={glass}
-              leading={<StatusGlyph bucket={bucket} p={p} compact />}
-              onRemove={() => toggleStatus(bucket)}
-              p={p}
-            />
-          ))}
-          {filter.providers.map((provider) => (
-            <ActiveChip
-              key={`pr:${provider}`}
-              label={formatProviderLabel(provider)}
-              radius={visual.chipRadius}
-              glass={glass}
-              onRemove={() => toggleProvider(provider)}
-              p={p}
-            />
-          ))}
-          {selectedHostLabel ? (
-            <ActiveChip
-              key="host"
-              label={selectedHostLabel}
-              radius={visual.chipRadius}
-              glass={glass}
-              onRemove={() => {
-                cancelDebounce();
-                onChangeFilter({ ...filter, query: draftQueryRef.current, hostId: null });
-              }}
-              p={p}
-            />
-          ) : null}
-          <View
-            style={[
-              { marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 6 },
-              glassSummaryPillStyle,
-            ]}
-          >
-            <Text style={{ fontSize: 11, color: p.muted }}>{t("filterMatches", { n: matchedCount })}</Text>
-            <Pressable
-              testID="sidebar-filter-clear-all"
-              accessibilityRole="button"
-              hitSlop={6}
-              onPress={() => {
-                composingRef.current = false;
-                cancelDebounce();
-                draftQueryRef.current = "";
-                setDraftQuery("");
-                onClearFilter();
-              }}
-            >
-              <Text style={{ fontSize: 11, fontWeight: "600", color: p.accent }}>{t("filterClearAll")}</Text>
+      {docked ? grid : null}
+      {!docked && fCount > 0 ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 2 }}>
+          {activeChips()}
+          {fCount > 2 ? (
+            <Pressable testID="sidebar-filter-more" accessibilityRole="button" accessibilityLabel={t("filterMore")}
+              hitSlop={5} onPress={toggleFilter} style={{ paddingHorizontal: 5 }}>
+              <Text style={{ color: p.accentText, fontSize: 11 }}>+{fCount - 2}</Text>
             </Pressable>
-          </View>
+          ) : null}
         </View>
       ) : null}
-
-      {popover ? (
-        <HeaderPopover
-          title={popover === "filter" ? t("filterTitle") : t("sortTitle")}
-          anchor={anchor}
-          compact={compact}
-          shape={shape}
-          surface={surface}
-          onClose={closePopover}
-          p={p}
-        >
-          {popover === "filter" ? filterContent : sortContent}
-        </HeaderPopover>
+      {filtering || docked ? (
+        <View testID="sidebar-active-filter-strip" style={{
+          flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 4, minHeight: compact ? 27 : 22,
+        }}>
+          <Text accessibilityLiveRegion="polite" numberOfLines={1} style={{ flex: 1, fontSize: 12, color: p.muted }}>
+            {matchedChats ? t("filterMatchesWithChats", { n: matchedWorkspaces, chats: matchedChats })
+              : t("filterMatches", { n: matchedWorkspaces })}
+          </Text>
+          {filtering ? (
+            <Pressable testID="sidebar-filter-clear-all" accessibilityRole="button" hitSlop={6}
+              onPress={fCount ? resetStructuredFilters : clearQueryImmediate}>
+              <Text style={{ fontSize: 12, fontWeight: "500", color: p.accentText }}>{t(fCount ? "filterClear" : "searchClear")}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {floating ? (
+        <HeaderSurface anchor={filterBtnRef} filter compact={compact} p={p} onClose={dismissFilter}
+          focus={filterOpen === "click" ? "filters" : undefined}
+          onEnter={canHover ? stopHover : undefined} onLeave={canHover ? leaveFilter : undefined}>
+          <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>{grid}</ScrollView>
+        </HeaderSurface>
+      ) : null}
+      {viewPage ? (
+        <ViewPanel anchor={sortBtnRef} p={p} compact={compact} settings={settings} onPatch={onPatch}
+          page={viewPage} navigate={onViewPage} savingOrder={savingOrder} orderData={orderData} affected={affected}
+          focusedSubtree={focusedSubtree} filtering={filtering} multiHost={hosts.length > 1}
+          hasProjects={hasProjects} allProjectsCollapsed={allProjectsCollapsed}
+          onToggleAllProjects={onToggleAllProjects} onOpenSettings={onOpenSettings} />
       ) : null}
     </View>
   );
 });
 
-export function SidebarFilterEmptyState({
-  onClear,
-  p,
-}: {
-  onClear(): void;
-  p: Palette;
-}) {
+export function SidebarFilterEmptyState({ p }: { p: Palette }) {
   const { t } = useTranslation(extText);
   return (
     <View
@@ -923,21 +651,6 @@ export function SidebarFilterEmptyState({
         {t("filterEmptyTitle")}
       </Text>
       <Text style={{ fontSize: 12, color: p.muted, textAlign: "center" }}>{t("filterEmptyHint")}</Text>
-      <Pressable
-        accessibilityRole="button"
-        onPress={onClear}
-        style={({ pressed }) => ({
-          marginTop: 6,
-          paddingHorizontal: 12,
-          paddingVertical: 6,
-          borderRadius: 999,
-          backgroundColor: pressed ? p.accentTintStrong : p.accentTint,
-          borderWidth: 1,
-          borderColor: p.accentBorder,
-        })}
-      >
-        <Text style={{ fontSize: 12.5, fontWeight: "600", color: p.accent }}>{t("filterEmptyAction")}</Text>
-      </Pressable>
     </View>
   );
 }
@@ -948,7 +661,6 @@ function HeaderIconButton({
   label,
   active,
   badgeCount = 0,
-  showDot = false,
   radius,
   compact,
   onPress,
@@ -959,7 +671,6 @@ function HeaderIconButton({
   label: string;
   active: boolean;
   badgeCount?: number;
-  showDot?: boolean;
   radius: number;
   compact: boolean;
   onPress(): void;
@@ -973,13 +684,13 @@ function HeaderIconButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: active }}
-      hitSlop={4}
+      hitSlop={compact ? 2 : 3}
       onPress={onPress}
       onPointerEnter={!compact && Platform.OS === "web" ? () => setHovered(true) : undefined}
       onPointerLeave={!compact && Platform.OS === "web" ? () => setHovered(false) : undefined}
       style={({ pressed }) => ({
-        width: 24,
-        height: 24,
+        width: compact ? 36 : 28,
+        height: compact ? 36 : 28,
         borderRadius: radius,
         alignItems: "center",
         justifyContent: "center",
@@ -994,8 +705,8 @@ function HeaderIconButton({
     >
       <Icon
         name={icon}
-        size={14}
-        color={active ? p.accent : hovered ? p.foreground : withAlpha(p.muted, 0.82)}
+        size={compact ? 17 : 16}
+        color={active ? p.accentText : hovered ? p.foreground : withAlpha(p.muted, 0.82)}
       />
       {badgeCount > 0 ? (
         <View
@@ -1016,59 +727,7 @@ function HeaderIconButton({
             {badgeCount}
           </Text>
         </View>
-      ) : showDot ? (
-        <View
-          style={{
-            position: "absolute",
-            top: 2.5,
-            right: 2.5,
-            width: 5,
-            height: 5,
-            borderRadius: 2.5,
-            backgroundColor: p.accent,
-          }}
-        />
       ) : null}
-    </Pressable>
-  );
-}
-
-function FilterChip({
-  selected,
-  label,
-  radius,
-  leading,
-  onPress,
-  p,
-}: {
-  selected: boolean;
-  label: string;
-  radius: number;
-  leading?: ReactNode;
-  onPress(): void;
-  p: Palette;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked: selected }}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 5,
-        paddingHorizontal: 9,
-        paddingVertical: 5,
-        borderRadius: radius,
-        borderWidth: 1,
-        borderColor: selected ? p.accentBorder : p.guide,
-        backgroundColor: pressed ? p.pressed : selected ? p.accentTint : p.hover,
-      })}
-    >
-      {leading}
-      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: selected ? "600" : "400", color: p.foreground }}>
-        {label}
-      </Text>
     </Pressable>
   );
 }
@@ -1103,10 +762,10 @@ function ActiveChip({
       onPress={onRemove}
       style={({ pressed }) => [
         {
-          flexDirection: "row",
+          flexDirection: "row", flexShrink: 1, minWidth: 0,
           alignItems: "center",
           gap: 4,
-          height: 21,
+          minHeight: 22,
           paddingHorizontal: 7,
           borderRadius: radius,
           borderWidth: 1,
@@ -1117,127 +776,10 @@ function ActiveChip({
       ]}
     >
       {leading}
-      <Text numberOfLines={1} style={{ fontSize: 11, color: p.foreground, maxWidth: 96 }}>
+      <Text numberOfLines={1} style={{ fontSize: 11, color: p.foreground, flexShrink: 1, maxWidth: 96 }}>
         {label}
       </Text>
       <Icon name="X" size={10} color={p.muted} />
     </Pressable>
-  );
-}
-
-function SortOptionRow({
-  label,
-  selected,
-  compact,
-  onPress,
-  p,
-}: {
-  label: string;
-  selected: boolean;
-  compact: boolean;
-  onPress(): void;
-  p: Palette;
-}) {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityState={{ checked: selected }}
-      onPress={onPress}
-      onPointerEnter={!compact && Platform.OS === "web" ? () => setHovered(true) : undefined}
-      onPointerLeave={!compact && Platform.OS === "web" ? () => setHovered(false) : undefined}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 8,
-        paddingHorizontal: 8,
-        paddingVertical: 6,
-        borderRadius: 7,
-        backgroundColor: pressed ? p.pressed : selected ? p.accentTint : hovered ? p.hover : "transparent",
-      })}
-    >
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: 12.5, fontWeight: selected ? "600" : "400", color: p.foreground }}>
-        {label}
-      </Text>
-      {selected ? <Icon name="Check" size={13} color={p.accent} /> : null}
-    </Pressable>
-  );
-}
-
-function HeaderPopover({
-  title,
-  anchor,
-  compact,
-  shape,
-  surface,
-  onClose,
-  p,
-  children,
-}: {
-  title: string;
-  anchor: { right: number; bottom: number };
-  compact: boolean;
-  shape: SearchBarShape;
-  surface: SearchBarSurface;
-  onClose(): void;
-  p: Palette;
-  children: ReactNode;
-}) {
-  if (compact || Platform.OS !== "web") {
-    return (
-      <Modal title={title} open onOpenChange={(open) => { if (!open) onClose(); }}>
-        <Modal.Content>{children}</Modal.Content>
-      </Modal>
-    );
-  }
-
-  const pos = clampPopoverPosition(anchor.right, anchor.bottom);
-  const dark = isDark(p.background);
-  const glass = surface === "glass";
-  const popoverStyle = {
-    position: "absolute",
-    left: pos.left,
-    top: pos.top,
-    width: POPOVER_WIDTH,
-    maxHeight: "75vh",
-    borderRadius: shape === "pill" ? 14 : 10,
-    borderWidth: 1,
-    borderColor: glass
-      ? withAlpha(p.foreground, dark ? 0.14 : 0.1)
-      : withAlpha(p.foreground, 0.12),
-    backgroundColor: glass
-      ? withAlpha(p.background, dark ? 0.84 : 0.88)
-      : p.background,
-    padding: 10,
-    ...(glass
-      ? {
-          backdropFilter: "blur(22px) saturate(170%)",
-          WebkitBackdropFilter: "blur(22px) saturate(170%)",
-          boxShadow: dark
-            ? "0 14px 36px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14)"
-            : "0 12px 32px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.85)",
-        }
-      : {
-          boxShadow: dark
-            ? "0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.22)"
-            : "0 10px 28px rgba(15, 23, 42, 0.11), 0 2px 6px rgba(15, 23, 42, 0.05)",
-        }),
-  } as unknown as ViewStyle;
-
-  return (
-    <RNModal transparent visible animationType="none" onRequestClose={onClose}>
-      <View style={{ flex: 1, width: "100%", height: "100%" }}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close"
-          onPress={onClose}
-          style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-        />
-        <View style={popoverStyle}>
-          <ScrollView showsVerticalScrollIndicator={false}>{children}</ScrollView>
-        </View>
-      </View>
-    </RNModal>
   );
 }

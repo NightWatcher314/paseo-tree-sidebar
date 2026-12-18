@@ -1,6 +1,7 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import {
   inspectBackgroundWork,
+  listHeartbeats,
   listProviderSubagents,
   markAgentsRead,
   markWorkspaceUnread,
@@ -103,7 +104,7 @@ export function registerAgent(
   });
 
   server.handle(markAgentsRead, async ({ hostId, agentIds }) => {
-    const done = await daemon.onHost(hostId, async (client) => {
+    const done = await daemon.onAgentHost(hostId, async (client) => {
       await client.clearAgentAttention([...new Set(agentIds)]);
       return true;
     });
@@ -121,7 +122,7 @@ export function registerAgent(
 
   server.handle(listProviderSubagents, async ({ hostId, parentAgentIds }) => {
     const ids = [...new Set(parentAgentIds)];
-    const listed = await daemon.onHost(hostId, async (client) => {
+    const listed = await daemon.onAgentHost(hostId, async (client) => {
       if (typeof client.listProviderSubagents !== "function") return null;
       const out: Record<string, ProviderSubagent[]> = {};
       await Promise.all(
@@ -140,6 +141,21 @@ export function registerAgent(
     });
     if (!listed) return { done: false, subagents: {} };
     return { done: true, subagents: listed };
+  });
+
+  server.handle(listHeartbeats, async ({ hostId, agentIds }) => {
+    const wanted = new Set(agentIds);
+    const items = await daemon.onAgentHost(hostId, async (client) => {
+      if (!client.scheduleList) return null;
+      // Older hosts and restricted tokens may not expose the schedule directory.
+      const data = await client.scheduleList().catch(() => null);
+      if (!data || data.error) return null;
+      return data.schedules.flatMap(({ id, target, status, name, createdAt, nextRunAt }) =>
+        status === "active" && target.type === "agent" && wanted.has(target.agentId)
+          ? [{ agentId: target.agentId, itemId: HEARTBEAT_PREFIX + id, name, createdAt, nextRunAt }]
+          : []);
+    });
+    return { done: items !== null, items: items ?? [] };
   });
 
   server.handle(inspectBackgroundWork, async ({ hostId, agentId, itemId, offset, maxBytes }, context) => {

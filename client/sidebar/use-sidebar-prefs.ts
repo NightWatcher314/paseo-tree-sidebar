@@ -4,7 +4,6 @@ import { useRpc, useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import {
   DEFAULT_SIDEBAR_SETTINGS,
-  patchSidebarSetting,
   sameSidebarSettings,
   sidebarSettings,
   type SidebarSettings,
@@ -20,6 +19,7 @@ import {
   type SidebarCollapseState,
   isGroupOpen as isGroupOpenIn,
 } from "../../shared/sidebar-state";
+import type { SidebarFilter } from "../../shared/sidebar-logic";
 import type { PinGroupAction } from "../../shared/pin-groups";
 import { extText } from "./ext-strings";
 import { markToggle } from "../tree/reveal";
@@ -28,12 +28,15 @@ const STATE_KEY = ["tree-sidebar", "sidebarState", 1] as const;
 
 export interface PatchSettingOptions {
   readonly debounceMs?: number;
+  /** A sort draft may already have been committed independently. */
+  readonly failureMessage?: string;
 }
 
 export function useSidebarSettingsValues(): {
   settings: SidebarSettings;
   saving: boolean;
   ready: boolean;
+  patchMany: (values: Partial<SidebarSettings>, options?: PatchSettingOptions) => Promise<boolean>;
   patch: <K extends keyof SidebarSettings>(
     key: K,
     value: SidebarSettings[K],
@@ -64,6 +67,7 @@ export function useSidebarSettingsValues(): {
 
   const draftRef = useRef<SidebarSettings | null>(null);
   const queuedRef = useRef<SidebarSettings | null>(null);
+  const queuedFailure = useRef<string | undefined>(undefined);
   const inFlightRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedRevRef = useRef<string | null>(null);
@@ -93,6 +97,8 @@ export function useSidebarSettingsValues(): {
     if (lastSavedRevRef.current !== null && currentRev === lastSavedRevRef.current) return true;
     const target = queuedRef.current;
     if (!target) return true;
+    const failure = queuedFailure.current;
+    queuedFailure.current = undefined;
     if (sameSidebarSettings(target, currentRemote)) {
       queuedRef.current = null;
       draftRef.current = null;
@@ -122,7 +128,8 @@ export function useSidebarSettingsValues(): {
         setDraft(null);
         setLocalSaving(false);
       }
-      currentToast.error(currentT("saveFailed"));
+      currentToast.error(queuedFailure.current ?? failure ?? currentT("saveFailed"));
+      queuedFailure.current = undefined;
       return false;
     }
     lastSavedRevRef.current = currentRev;
@@ -168,20 +175,21 @@ export function useSidebarSettingsValues(): {
     };
   }, [flush]);
 
-  const patch = useCallback(
-    async <K extends keyof SidebarSettings>(
-      key: K,
-      value: SidebarSettings[K],
-      options?: PatchSettingOptions,
-    ): Promise<boolean> => {
+  // A placement such as “both places” changes two coupled settings. Save a single revision.
+  const patchMany = useCallback(
+    async (values: Partial<SidebarSettings>, options?: PatchSettingOptions): Promise<boolean> => {
       const { revision: currentRev, remoteSettings: currentRemote } = latestRef.current;
-      if (currentRev === null) return false;
+      if (currentRev === null) {
+        if (options?.failureMessage) latestRef.current.toast.error(options.failureMessage);
+        return false;
+      }
       const base = draftRef.current ?? currentRemote;
-      const next = patchSidebarSetting(base, key, value);
+      const next = { ...base, ...values };
       if (sameSidebarSettings(next, base)) return true;
       draftRef.current = next;
       setDraft(next);
       queuedRef.current = next;
+      if (options?.failureMessage) queuedFailure.current = options.failureMessage;
       const debounceMs = options?.debounceMs ?? 0;
       if (debounceMs > 0) {
         clearTimer();
@@ -196,10 +204,17 @@ export function useSidebarSettingsValues(): {
     [clearTimer, flush],
   );
 
+  const patch = useCallback(
+    <K extends keyof SidebarSettings>(key: K, value: SidebarSettings[K], options?: PatchSettingOptions) =>
+      patchMany({ [key]: value } as Pick<SidebarSettings, K>, options),
+    [patchMany],
+  );
+
   const reset = useCallback(async (): Promise<boolean> => {
     clearTimer();
     epochRef.current += 1;
     queuedRef.current = null;
+    queuedFailure.current = undefined;
     lastSavedRevRef.current = null;
     const { state: currentState, toast: currentToast, t: currentT } = latestRef.current;
     const ok = await currentState.reset();
@@ -218,6 +233,7 @@ export function useSidebarSettingsValues(): {
     saving: state.saving || localSaving,
     ready: state.status === "ready",
     patch,
+    patchMany,
     reset,
   };
 }
@@ -232,13 +248,42 @@ export interface SidebarCollapseController {
   setNodeOpen(nodeKey: string, open: boolean): void;
   isGroupOpen(key: string): boolean;
   toggleGroup(key: string): void;
-  toggleLevelPin(nodeKey: string): void;
-  /** Pins agents (by ref key) to the pinned section, or unpins them. */
-  setTopPinned(agentKeys: readonly string[], pinned: boolean): void;
+  /** Workspace pins carry the sidebar or project scope. Agent refs stay in their workspace. */
+  setPins(keys: readonly string[], pinned: boolean): void;
+  setMainChat(workspaceKey: string, agentKey: string | null): void;
+  movePin(key: string, neighbor: string, after: boolean): void;
   editPinGroups(action: PinGroupAction): void;
 }
 
-export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCollapseController {
+/** A new search starts expanded. Only explicit pin actions go back to the saved controller. */
+export function useSearchCollapse(base: SidebarCollapseController, filter: SidebarFilter | null): SidebarCollapseController {
+  const [local, setLocal] = useState<{ filter: SidebarFilter; folds: SidebarCollapseState } | null>(null);
+  return useMemo(() => {
+    if (!filter) return base;
+    const folds = local?.filter === filter ? local.folds : EMPTY_COLLAPSE_STATE;
+    const change = (action: SidebarAction) => {
+      markToggle();
+      setLocal((prev) => ({
+        filter, folds: applySidebarAction(prev?.filter === filter ? prev.folds : EMPTY_COLLAPSE_STATE, action),
+      }));
+    };
+    return {
+      ...base,
+      state: { ...base.state, collapsedProjects: folds.collapsedProjects, expandedNodes: folds.expandedNodes,
+        collapsedNodes: folds.collapsedNodes },
+      isProjectOpen: (key) => isProjectExplicitlyOpen(key, folds),
+      isNodeOpen: (key, hasChildren) => isNodeExplicitlyOpen(key, hasChildren, folds, false),
+      isGroupOpen: (key) => isGroupOpenIn(key, folds),
+      toggleProject: (key) => change({ type: "toggle-project", key }),
+      setProjectsCollapsed: (keys, collapsed) => change({ type: "set-projects", keys: [...keys], collapsed }),
+      toggleNode: (key, hasChildren) => change({ type: "toggle-node", key, hasChildren, defaultClosed: false }),
+      setNodeOpen: (key, open) => change({ type: "set-node", key, open, defaultClosed: false }),
+      toggleGroup: (key) => change({ type: "toggle-group", key }),
+    };
+  }, [base, local, filter]);
+}
+
+export function useSidebarCollapse(defaultCollapseSubagents: boolean, agentWorkspace?: ReadonlyMap<string, string>): SidebarCollapseController {
   const get = useRpc(getSidebarState);
   const change = useRpc(changeSidebarState);
   const queryClient = useQueryClient();
@@ -284,6 +329,21 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
     }
     void flush();
   }, []);
+
+  // Resolve older pins once their host has loaded. A failed save must not loop.
+  const attempted = useRef(new Set<string>());
+  useEffect(() => {
+    if (!agentWorkspace) return;
+    const entries: [string, string][] = [];
+    for (const key of current.topPins) {
+      const owner = agentWorkspace.get(key);
+      if (owner && !attempted.current.has(key)) {
+        entries.push([key, owner]);
+        attempted.current.add(key);
+      }
+    }
+    if (entries.length) commit({ type: "resolve-pins", entries });
+  }, [current.topPins, agentWorkspace, commit]);
 
   const isProjectOpen = useCallback(
     (projectStableKey: string) => isProjectExplicitlyOpen(projectStableKey, current),
@@ -333,19 +393,26 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean): SidebarCo
     markToggle();
     commit({ type: "toggle-group", key });
   }, [commit]);
-  const toggleLevelPin = useCallback((key: string) => commit({ type: "toggle-level-pin", key }), [commit]);
-  const setTopPinned = useCallback(
-    (agentKeys: readonly string[], pinned: boolean) => commit({ type: "set-top-pins", keys: [...agentKeys], pinned }),
+  const setPins = useCallback(
+    (keys: readonly string[], pinned: boolean) => commit({ type: "set-pins", keys: [...keys], pinned }),
     [commit],
   );
 
+  const setMainChat = useCallback(
+    (workspaceKey: string, agentKey: string | null) => commit({ type: "set-main-chat", workspaceKey, agentKey }),
+    [commit],
+  );
+  const movePin = useCallback(
+    (key: string, neighbor: string, after: boolean) => commit({ type: "move-scoped-pin", key, neighbor, after }),
+    [commit],
+  );
   const editPinGroups = useCallback((action: PinGroupAction) => {
     if (action.type === "toggle") markToggle();
     commit({ type: "pin-group", action });
   }, [commit]);
 
   return useMemo(
-    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, toggleLevelPin, setTopPinned, editPinGroups }),
-    [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, toggleLevelPin, setTopPinned, editPinGroups],
+    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups }),
+    [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups],
   );
 }

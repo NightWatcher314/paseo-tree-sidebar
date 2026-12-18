@@ -2,6 +2,7 @@
 // React or react-native, so tests import it directly.
 import { legacyRoot } from "../shared/project-order";
 import { hiddenProjectKey, type HiddenProject } from "../shared/project-rpc";
+export { foldedHostStatus } from "../shared/workspace-activity";
 
 /** Host-scoped keys of the hidden projects: ids alone can repeat across hosts. */
 export function hiddenKeySet(hidden: readonly HiddenProject[]): ReadonlySet<string> {
@@ -23,6 +24,40 @@ export function visibleProjectBlocks<B extends { projectKey: string }>(
     const ref = projectRefs.get(b.projectKey);
     return ref !== undefined && !isHiddenProject(ref, hiddenKeys);
   });
+}
+
+// Hosts start open. Save only explicit folds alongside the other group flags.
+const HOST_FOLD = "host-folded:";
+export const hostFoldKey = (hostId: string) => HOST_FOLD + hostId;
+
+/** Opening a child group must not rebuild the host layout or the selection index. */
+export function foldedHostIds(groupKeys: readonly string[], previous: ReadonlySet<string>): ReadonlySet<string> {
+  const ids = groupKeys.filter((key) => key.startsWith(HOST_FOLD)).map((key) => key.slice(HOST_FOLD.length));
+  return ids.length === previous.size && ids.every((id) => previous.has(id)) ? previous : new Set(ids);
+}
+
+/** Keep a header for folded hosts, but exclude their projects from both rendering and selection. */
+export function projectSections<B extends { projectKey: string }>(
+  blocks: readonly B[],
+  hostOf: ((projectKey: string) => string | null) | null,
+  folded: ReadonlySet<string>,
+  generalHost: string | null = null,
+) {
+  if (!hostOf) return { sections: [{ host: null, projects: blocks, collapsed: false }], displayBlocks: blocks };
+  const byHost = new Map<string | null, B[]>();
+  for (const block of blocks) {
+    const host = hostOf(block.projectKey);
+    const group = byHost.get(host);
+    if (group) group.push(block);
+    else byHost.set(host, [block]);
+  }
+  // Before the first chat, General belongs to this plugin's host even if it has no other projects.
+  if (generalHost && !byHost.has(generalHost)) byHost.set(generalHost, []);
+  const sections = Array.from(byHost, ([host, projects]) => ({
+    host, projects, collapsed: host !== null && folded.has(host),
+  }));
+  const displayBlocks = sections.flatMap((s) => s.collapsed ? [] : s.projects);
+  return { sections, displayBlocks };
 }
 
 /**

@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paseo sidebar benchmark</title>
+<style>
+  body { display: flex; flex-wrap: wrap; align-items: start; gap: 24px; margin: 16px; font: 15px/1.5 system-ui; color: #20232b }
+  .preview { max-width: 100%; overflow: auto }
+  iframe { width: 390px; height: 844px; display: block; border: 1px solid #ccd3dd }
+  main { flex: 1; min-width: min(660px, 100%); max-width: 1000px; overflow: auto }
+  h1 { font-size: 22px; font-weight: 600 }
+  button, input { padding: 6px; font: inherit }
+  label, button { margin-right: 10px }
+  table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums }
+  th, td { padding: 6px 9px; border-bottom: 1px solid #dce1eb; text-align: right; white-space: nowrap }
+  td:first-child, th:first-child { text-align: left }
+  [data-failed] { color: #ab2525 }
+</style>
+<div class="preview"><iframe id="phone" title="Paseo compact web"></iframe></div>
+<main>
+  <h1>Paseo sidebar benchmark</h1>
+  <p id="version"></p>
+  <p>Allow the test plugin in the frame if prompted. Keep the page visible. In manual mode, follow the tap prompts.</p>
+  <form>
+    <label>Rounds <input id="rounds" type="number" min="1" max="100" required value="10"></label>
+    <label><input id="warm" type="checkbox"> Include retained workspaces</label>
+    <label><input id="manual" type="checkbox"> Tap rows manually</label>
+    <p>
+      <label><input id="reverse" type="checkbox"> Reverse starting order</label>
+      <label><input id="reopen" type="checkbox"> Reopen immediately</label>
+      <label><input id="prime" type="checkbox" checked> Warm up first</label>
+    </p>
+    <p><label>Build and settings <input id="notes" type="text" placeholder="Revision, options…" size="25"></label></p>
+    <button id="run" disabled>Run</button>
+    <button id="stop" type="button" hidden>Stop after sample</button>
+    <a id="save" hidden download="sidebar-samples.json">Save samples</a>
+  </form>
+  <p id="status" role="status">Loading fixture…</p>
+  <p>Median time in milliseconds. Each row covers a separate destination and mount state.</p>
+  <table>
+    <thead><tr><th>Chat</th><th>View</th><th>n</th><th>Open</th><th>Move</th><th>Message</th><th>Close</th><th>Visible</th><th>Max gap</th><th>Reopen</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</main>
+<script src="probe.js"></script>
+<script type="module">
+  const el = id => document.getElementById(id);
+  const status = el("status");
+  const fixture = await (await fetch("fixture.json")).json();
+  const keys = Object.keys(fixture.manifest).filter(key => key !== "Start");
+  const views = fixture.tree ? ["native", "tree"] : ["native"];
+  el("version").textContent = "Paseo " + fixture.version + " · 390 × 844 · " +
+    (fixture.extra + keys.length + 1) + " chats · " + views.join(" vs ");
+  el("phone").src = fixture.url;
+  el("reopen").onchange = () => {
+    if (el("reopen").checked) el("warm").checked = false;
+    el("warm").disabled = el("reopen").checked;
+  };
+  status.textContent = "Ready";
+  el("run").disabled = false;
+
+  function median(values) {
+    const sorted = values.sort((a, b) => a - b);
+    const i = sorted.length >> 1;
+    return sorted.length % 2 ? sorted[i] : (sorted[i - 1] + sorted[i]) / 2;
+  }
+
+  function show(samples) {
+    const table = document.querySelector("tbody");
+    table.replaceChildren();
+    for (const retained of [false, true]) for (const key of keys) for (const view of views) {
+      const group = samples.filter(s => s.retained === retained && s.key === key && s.view === view);
+      if (!group.length) continue;
+      const row = table.insertRow();
+      const values = ["open", "moved", "mounted", "closed", "ready", "maxGap"].map(k => median(group.map(s => s[k])));
+      const reopened = group[0].reopened ? median(group.map(s => s.reopened)) : "–";
+      for (const v of [key + (retained ? " (retained)" : ""), view, group.length, ...values, reopened]) row.insertCell().textContent = v;
+    }
+  }
+
+  function waitForPointer(row, title) {
+    status.textContent = "Tap the workspace row for " + title;
+    row.dataset.benchClick = "ready";
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        row.removeEventListener("pointerup", released, true);
+        delete row.dataset.benchClick;
+        reject(new Error("No tap on " + title));
+      }, 30000);
+      function released(event) {
+        if (!event.isTrusted) return;
+        const time = performance.now();
+        clearTimeout(timeout);
+        row.removeEventListener("pointerup", released, true);
+        delete row.dataset.benchClick;
+        resolve(time);
+      }
+      row.addEventListener("pointerup", released, true);
+    });
+  }
+  let stop = false;
+  el("stop").onclick = () => { stop = true; };
+  document.querySelector("form").onsubmit = async event => {
+    event.preventDefault();
+    const rounds = el("rounds").valueAsNumber;
+    const warm = el("warm").checked;
+    const tap = el("manual").checked ? waitForPointer : undefined;
+    const reopen = el("reopen").checked;
+    const reverse = el("reverse").checked;
+    const prime = el("prime").checked;
+    stop = false;
+    el("stop").hidden = false;
+    for (const input of document.querySelectorAll("input")) input.disabled = true;
+    const samples = [];
+    el("run").disabled = true;
+    el("save").hidden = true;
+    delete status.dataset.failed;
+    show([]);
+    try {
+      run: for (let i = prime ? -1 : 0; i < rounds; i++) {
+        for (let j = 0; j < keys.length; j++) {
+          const key = keys[(Math.max(i, 0) + j) % keys.length];
+          const order = (j + Math.floor(Math.max(i, 0) / keys.length) + Number(reverse)) % 2 ? [...views].reverse() : views;
+          for (const view of order) {
+            const progress = i < 0 ? "Warm-up" : "Round " + (i + 1) + " of " + rounds;
+            status.textContent = progress + " · " + key + " · " + view;
+            const results = await measureWorkspace(fixture, view, key,
+              { includeReturn: warm, waitForTap: i < 0 ? undefined : tap, reopen });
+            if (i < 0) {
+              if (stop) break run;
+              continue;
+            }
+            samples.push(...results.map(result => ({ round: i, ...result })));
+            show(samples);
+            if (stop) break run;
+          }
+        }
+      }
+      status.textContent = (stop ? "Stopped" : "Complete") + " · " + samples.length + " samples";
+      const cases = Object.entries(fixture.manifest).map(([key, { turns, entries, tail }]) => ({ key, turns, entries, tail }));
+      const data = { version: fixture.version, pluginVersion: fixture.pluginVersion, extra: fixture.extra, cases,
+        notes: el("notes").value, reverse, prime, warm, reopen, browser: navigator.userAgent, samples };
+      URL.revokeObjectURL(el("save").href);
+      el("save").href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      el("save").hidden = false;
+    } catch (error) {
+      status.dataset.failed = "";
+      status.textContent = String(error);
+      throw error;
+    } finally {
+      el("run").disabled = false;
+      el("stop").hidden = true;
+      for (const input of document.querySelectorAll("input")) input.disabled = false;
+      el("warm").disabled = el("reopen").checked;
+    }
+  };
+</script>
+</html>

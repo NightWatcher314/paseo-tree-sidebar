@@ -1,6 +1,7 @@
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 import { useAgents, useProjects, useWorkspaces } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginProjectSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import type { ProjectTree, TreeNode } from "../../shared/tree";
 import type { SidebarSortMode } from "../../shared/sidebar-settings";
 import {
   parseTimestampMs,
@@ -9,7 +10,7 @@ import {
   type SearchRowMeta,
 } from "../../shared/sidebar-logic";
 import { quantizeActivityMs } from "../../shared/sidebar-perf";
-import { workspaceCustomTitle } from "../workspace-naming";
+import { workspaceCustomTitle, workspaceRowLabel } from "../workspace-naming";
 
 const SEP = "\u001f";
 const NEVER = () => false;
@@ -22,12 +23,14 @@ const EMPTY_PROVIDERS: readonly string[] = [];
 export function useSidebarIndex({
   inTree,
   visibleAgent,
+  creationGroups,
   sortMode,
   projectSortMode = "manual",
   agentStatus,
 }: {
   inTree: (w: PluginWorkspaceSnapshot) => boolean;
   visibleAgent: (a: PluginAgentSnapshot) => boolean;
+  creationGroups: readonly { key: string; items: readonly { key: string }[] }[];
   sortMode: SidebarSortMode;
   projectSortMode?: SidebarSortMode;
   agentStatus?: ReadonlyMap<string, { readonly historySortMs?: number }>;
@@ -35,33 +38,23 @@ export function useSidebarIndex({
   const needTimestamps = sortMode !== "manual" || projectSortMode !== "manual";
   const needActivity = sortMode === "last_activity" || projectSortMode === "last_activity";
 
-  const workspaceWhere = useCallback(
-    (w: PluginWorkspaceSnapshot) => (needTimestamps ? inTree(w) : false),
-    [needTimestamps, inTree],
-  );
-  const agentWhere = useCallback(
-    (a: PluginAgentSnapshot) => (needTimestamps ? visibleAgent(a) : false),
-    [needTimestamps, visibleAgent],
-  );
-
   // Manual mode never subscribes to timestamps (where returns false -> constant []).
   const workspaceGroups = useWorkspaces({
-    where: needTimestamps ? workspaceWhere : NEVER,
+    where: needTimestamps ? inTree : NEVER,
     groupBy: (w) => [w.lastPromptAt ?? "", w.createdAt ?? ""].join(SEP),
   });
 
   // In `last_prompt` mode, omit `lastActivityAt` entirely so streaming turns never trigger sidebar
   // re-renders. In `last_activity` mode, quantize `lastActivityAt` to coarse 15s buckets so rapid
   // token/tool ticks within the same window keep group keys identical.
-  const agentGroups = useAgents({
-    where: needTimestamps ? agentWhere : NEVER,
-    groupBy: needActivity
-      ? (a) => {
-          const activity = agentStatus?.get(a.ref.key)?.historySortMs ?? parseTimestampMs(a.lastActivityAt);
-          return [String(quantizeActivityMs(activity)), a.createdAt, a.workspace.key].join(SEP);
-        }
-      : (a) => a.createdAt,
+  const activityGroups = useAgents({
+    where: needActivity ? visibleAgent : NEVER,
+    groupBy: (a) => {
+      const activity = agentStatus?.get(a.ref.key)?.historySortMs ?? parseTimestampMs(a.lastActivityAt);
+      return [String(quantizeActivityMs(activity)), a.createdAt, a.workspace.key].join(SEP);
+    },
   });
+  const agentGroups = needActivity ? activityGroups : creationGroups;
 
   return useMemo(() => {
     if (!needTimestamps) return EMPTY_NODE_META;
@@ -134,7 +127,7 @@ export function useSidebarSearchIndex({
   needProviders,
   inTree,
   visibleAgent,
-  rowAgentByWorkspace,
+  tree,
   rowBranches,
   isChatProject,
   chatTitle,
@@ -143,7 +136,7 @@ export function useSidebarSearchIndex({
   needProviders: boolean;
   inTree: (w: PluginWorkspaceSnapshot) => boolean;
   visibleAgent: (a: PluginAgentSnapshot) => boolean;
-  rowAgentByWorkspace: ReadonlyMap<string, string>;
+  tree: readonly ProjectTree[];
   rowBranches: ReadonlyMap<string, { readonly label: string }>;
   isChatProject: (projectKey: string) => boolean;
   chatTitle: string;
@@ -157,7 +150,7 @@ export function useSidebarSearchIndex({
 
   const workspaceGroups = useWorkspaces({
     where: active ? inTree : NEVER,
-    groupBy: (w) => [workspaceCustomTitle(w) ?? "", w.name, w.branch ?? ""].join(SEP),
+    groupBy: (w) => [workspaceCustomTitle(w) ?? "", w.title ?? w.name, w.branch ?? ""].join(SEP),
   });
 
   const agentGroups = useAgents({
@@ -222,21 +215,32 @@ export function useSidebarSearchIndex({
       });
     }
 
+    // Only compact rows borrow their chat's provider. Pinning the only chat
+    // gives it a separate row, while its title may still name the workspace.
+    const workspaceRows = new Map<string, Extract<TreeNode, { kind: "workspace" }>>();
+    for (const block of tree) for (const node of block.roots) {
+      if (node.kind === "workspace") workspaceRows.set(node.key, node);
+    }
     for (const group of workspaceGroups) {
       const [customTitle = "", name = "", branch = ""] = String(group.key).split(SEP);
       for (const ref of group.items) {
-        const rootAgentKey = rowAgentByWorkspace.get(ref.key);
+        const row = workspaceRows.get(ref.key);
+        const rootAgentKey = row?.agentKey ?? row?.primaryAgentKey;
         const rootAgent = rootAgentKey ? agentInfo.get(rootAgentKey) : undefined;
-        const title = customTitle || rootAgent?.title || name || rootAgent?.provider || "";
+        const title = workspaceRowLabel({
+          customTitle, name, singleAgent: !!row?.agentKey, agentTitle: rootAgent?.title,
+          primaryTitle: row?.primaryAgentKey ? rootAgent?.title : null,
+        });
         const liveBranch = rowBranches.get(ref.key)?.label ?? (branch || null);
         rowMeta.set(ref.key, {
           title,
+          ...(row?.agentKey && rootAgent?.title && rootAgent.title !== title ? { chatTitle: rootAgent.title } : {}),
           branch: liveBranch,
-          provider: rootAgent?.provider ?? null,
+          provider: row?.agentKey ? rootAgent?.provider ?? null : null,
         });
       }
     }
 
     return { projectMeta, rowMeta, availableProviders };
-  }, [active, needProviders, projectGroups, workspaceGroups, agentGroups, rowAgentByWorkspace, rowBranches, isChatProject, chatTitle]);
+  }, [active, needProviders, projectGroups, workspaceGroups, agentGroups, tree, rowBranches, isChatProject, chatTitle]);
 }

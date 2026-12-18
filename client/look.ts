@@ -80,6 +80,8 @@ export interface Palette {
   selected: string;
   accent: string;
   accentForeground: string;
+  /** Readable accent ink on neutral and lightly tinted control backgrounds. */
+  accentText: string;
   accentTint: string;
   accentTintStrong: string;
   accentBorder: string;
@@ -135,6 +137,8 @@ export function palette(c: Colors): Palette {
   const dark = isDark(c.surface0);
   const dot = dark ? DOT.dark : DOT.light;
   const accent = c.accent || dot.running;
+  const rgb = dark && parseRgb(accent);
+  const accentText = rgb ? "rgb(" + rgb.map((v) => Math.round(v + (255 - v) * 0.46)).join(", ") + ")" : accent;
   return {
     background: c.surface0,
     foreground: c.foreground,
@@ -145,6 +149,7 @@ export function palette(c: Colors): Palette {
     pressed: c.surface2,
     selected: c.surface2,
     accent,
+    accentText,
     accentForeground: c.accentForeground || c.foreground,
     accentTint: withAlpha(accent, dark ? 0.18 : 0.12),
     accentTintStrong: withAlpha(accent, dark ? 0.28 : 0.18),

@@ -1,6 +1,8 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { sidebarSettings } from "./shared/sidebar-settings";
 import { createLocalDaemonPool } from "./server/core/local-daemon";
+import { registerArchiveUndo } from "./server/archive-undo";
+import { registerLiveWorkspaces } from "./server/live-workspaces";
 import { registerChat } from "./server/chat";
 import { registerAgent } from "./server/agent";
 import { registerProject } from "./server/project";
@@ -13,6 +15,8 @@ export default function contribute(server: PluginServerContext) {
   const daemon = createLocalDaemonPool();
   server.registerSettings(sidebarSettings);
   registerChat(server);
+  registerArchiveUndo(server, daemon);
+  registerLiveWorkspaces(server, daemon);
   registerAgent(server, daemon);
   registerProject(server, daemon);
   registerProjectOrder(server);

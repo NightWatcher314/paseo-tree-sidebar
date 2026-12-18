@@ -9,15 +9,11 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { type TreeNode } from "../../shared/tree";
 import { HOVER_ACTIONS, type HoverAction, type SidebarGeometry } from "../../shared/sidebar-settings";
 import { type NodeDescendantSummary } from "../../shared/sidebar-perf";
-import { StatusRing } from "../marks";
+import { CountedMark, StatusGlyph, StatusRing } from "../marks";
 import { selectionColors, type Palette } from "../look";
 import { capsuleCounts } from "../../shared/session-status";
-import { type KeyedStore, useKeyed } from "../keyed-store";
-
-const NOOP_FLAG_STORE: KeyedStore<boolean> = {
-  get: () => undefined,
-  subscribe: () => () => {},
-};
+import { leadingActivity } from "../../shared/workspace-activity";
+import { useKeyed } from "../keyed-store";
 import { ContextMenuArea, type ContextMenuItem } from "../sidebar/context-menu";
 import { extText } from "../sidebar/ext-strings";
 import { type SelectionModifiers } from "../../shared/sidebar-selection";
@@ -48,9 +44,9 @@ export function ForeignProjectChip({ projectKey, ctx }: { projectKey: string; ct
   );
 }
 
-/** The project a pinned leaf row names, undefined elsewhere. */
+/** The owning project remains visible after moving an entire workspace to the top. */
 export function pinnedProject(node: TreeNode, depth: number, ctx: Ctx): string | undefined {
-  if (!ctx.pinnedScope || depth > 0 || node.children.length > 0) return undefined;
+  if (!ctx.pinnedScope || depth > 0) return undefined;
   const workspace = node.kind === "workspace" ? node.key : ctx.agentWorkspace.get(node.key);
   return workspace ? ctx.workspaceProject.get(workspace) : undefined;
 }
@@ -128,6 +124,7 @@ export const ELBOW_PIN_HEIGHT = 18;
 export const ELBOW_PIN_HALF = ELBOW_PIN_HEIGHT / 2;
 
 export interface RowPin {
+  readonly trailing?: boolean;
   /** Pinned to the top section (accent color). Takes precedence over `level` in the single elbow slot. */
   readonly global: boolean;
   /** Pinned within its sibling level. */
@@ -142,11 +139,14 @@ export interface RowPin {
 type PinState = Pick<RowPin, "global" | "level">;
 
 function pinStyle(depth: number, g: SidebarGeometry) {
+  const center = g.connectorX(g.clampedDepth(depth));
+  // The pin in the outer gutter has less room. Never cover the provider's click target.
+  const half = Math.min(8, g.slotX(depth) - center);
   return {
     position: "absolute",
-    left: g.connectorX(g.clampedDepth(depth)) - 8,
+    left: center - half,
     top: Math.round(g.elbowY - ELBOW_PIN_HALF),
-    width: 16,
+    width: half * 2,
     height: ELBOW_PIN_HEIGHT,
     alignItems: "center",
     justifyContent: "center",
@@ -197,7 +197,7 @@ export function ElbowPin({
   pin: RowPin;
   interactive: boolean;
   rowHovered?: boolean;
-  ctx: Ctx;
+  ctx: Pick<Ctx, "g" | "p" | "guard">;
 }) {
   const [hovered, setHovered] = useState(false);
   useEffect(() => {
@@ -209,11 +209,12 @@ export function ElbowPin({
   const activeHover = hovered && rowHovered;
   const { p, g } = ctx;
   if (!interactive) return staticElbowPin(depth, pin, g, p);
+  const style = pinStyle(depth, g);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={pin.label}
-      hitSlop={{ top: 4, bottom: 4, left: 4, right: 2 }}
+      hitSlop={{ top: 4, bottom: 4, left: 4, right: Math.min(2, g.slotX(depth) - style.left - style.width) }}
       onPress={(e) => {
         e.stopPropagation();
         ctx.guard(pin.onPress)();
@@ -221,7 +222,7 @@ export function ElbowPin({
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       style={{
-        ...pinStyle(depth, g),
+        ...style,
         borderRadius: 5,
         backgroundColor: activeHover ? p.pressed : "transparent",
       }}
@@ -319,7 +320,7 @@ export function readSelectionModifiers(event?: GestureResponderEvent): Selection
 }
 
 /** The preview and pressable rows must indent and align their first line identically. */
-export function rowFrameStyle(g: SidebarGeometry, depth: number) {
+export function rowFrameStyle(g: SidebarGeometry, depth: number, singleLine = false) {
   return {
     minHeight: g.rowMinHeight,
     paddingVertical: g.rowPaddingY,
@@ -328,18 +329,66 @@ export function rowFrameStyle(g: SidebarGeometry, depth: number) {
     borderRadius: 7,
     marginBottom: g.rowGap,
     flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 7,
+    alignItems: singleLine ? "center" : "flex-start",
+    gap: 6,
   } as const;
+}
+
+/** Painting a border on the row itself shifts its icons and connectors on selection. */
+export function RowOutline({ color }: { color: string }) {
+  return (
+    <View pointerEvents="none" style={{
+      position: "absolute", left: 0, right: 0, top: 0, bottom: 0,
+      borderWidth: 1, borderRadius: 7, borderColor: color,
+    }} />
+  );
+}
+
+// A drop can move a hovered DOM node without firing pointerleave. While a row is
+// hovered, the next pointerover outside it also dismisses its buttons and card.
+export function useRowHover(compact: boolean, card?: { open(): void; close(): void }) {
+  const [hovered, setHovered] = useState(false);
+  const element = useRef<{ contains?(target: unknown): boolean } | null>(null);
+  const close = card?.close;
+  const leave = useCallback(() => {
+    setHovered(false);
+    close?.();
+  }, [close]);
+  useEffect(() => {
+    if (!hovered || compact || !element.current?.contains) return;
+    const target = globalThis as unknown as {
+      addEventListener?(type: string, fn: (event: { target: unknown }) => void, capture: boolean): void;
+      removeEventListener?(type: string, fn: (event: { target: unknown }) => void, capture: boolean): void;
+    };
+    const reconcile = (event: { target: unknown }) => {
+      if (!element.current?.contains?.(event.target)) leave();
+    };
+    target.addEventListener?.("pointerover", reconcile, true);
+    return () => target.removeEventListener?.("pointerover", reconcile, true);
+  }, [hovered, compact, leave]);
+  return {
+    hovered: hovered && !compact,
+    onPointerEnter: compact ? undefined : (event: { currentTarget: unknown; nativeEvent?: { buttons?: number } }) => {
+      if (event?.nativeEvent?.buttons) return;
+      element.current = event?.currentTarget as typeof element.current;
+      setHovered(true);
+      card?.open();
+    },
+    onPointerLeave: compact ? undefined : leave,
+  };
 }
 
 export function Row({
   depth,
+  singleLine,
   active,
+  contextOnly = false,
+  expanded,
   selected = false,
   onToggleSelect,
   pin,
   label,
+  hint,
   onPress,
   onLongPress,
   onContextMenu,
@@ -349,11 +398,15 @@ export function Row({
   children,
 }: {
   depth: number;
+  singleLine?: boolean;
   active: boolean;
+  contextOnly?: boolean;
+  expanded?: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
   pin?: RowPin;
   label: string;
+  hint?: string;
   onPress(event?: GestureResponderEvent): void;
   onLongPress?: () => void;
   onContextMenu?: (x: number, y: number) => void;
@@ -362,77 +415,65 @@ export function Row({
   /** Opens the hover card regardless of `settings.rowLayout` (used by compact running-work rows). */
   cardAlways?: boolean;
   ctx: Ctx;
-  children: (hovered: boolean) => ReactNode;
+  children: (hovered: boolean, pinButton?: ReactNode) => ReactNode;
 }) {
-  // pointerenter/leave ignore moves between the row and the controls inside it, so the row
-  // stays hovered while the pointer is on its archive button or chevron and back again.
-  const [hovered, setHovered] = useState(false);
   const { p, g, settings } = ctx;
   const sel = selectionColors(p, settings.selectionStyle);
   const target = useContext(DragTargetContext);
   const dragSource = useDragSource(target, ctx);
-  const flashEntry = useKeyed(ctx.flashing, target?.key ?? "");
-  const flashing = target !== null && flashEntry === true;
-  const dimmed =
-    useKeyed(ctx.filterDimmed ?? NOOP_FLAG_STORE, ctx.filtering && !ctx.pinnedScope && target ? target.key : "") ===
-    true;
-  const scrollToRow = ctx.scrollToRow;
-  useEffect(() => {
-    // After the project opened and the row laid out.
-    if (!flashing || !target) return;
-    const timer = setTimeout(() => scrollToRow(target.key), 60);
-    return () => clearTimeout(timer);
-  }, [flashing, target, scrollToRow]);
-  const showBorder = selected || flashing || (active && sel.borderColor !== "transparent");
+  const dimmed = contextOnly && ctx.filtering;
+  const showBorder = selected || (active && sel.borderColor !== "transparent");
   const opacity = useReveal();
   const details = useRowCard(card !== undefined && !ctx.compact && (cardAlways || settings.rowLayout !== "single"));
+  const { hovered, onPointerEnter, onPointerLeave } = useRowHover(ctx.compact, details);
   const pinInteractive = !ctx.compact && !ctx.selectionActive;
   const isPinned = Boolean(pin && (pin.global || pin.level));
-  const showElbowPin = Boolean(pin && (isPinned || (hovered && pinInteractive && pin.showOnHover)));
+  const showPin = !(ctx.pinnedScope && depth === 0) &&
+    Boolean(pin && (isPinned || (hovered && pinInteractive && pin.showOnHover)));
+  const showElbowPin = showPin && !pin?.trailing;
+  const pinButton = pin?.trailing && showPin ? (
+    <Pressable accessibilityRole="button" accessibilityLabel={pin.label}
+      disabled={ctx.selectionActive} hitSlop={ctx.compact ? 5 : 2}
+      onPress={(e) => { e.stopPropagation(); ctx.guard(pin.onPress)(); }}
+      style={{ height: g.titleLine, width: 18, alignItems: "center", justifyContent: "center" }}>
+      {({ hovered: over }: { pressed: boolean; hovered?: boolean }) => (
+        // Keep the pointer target stable when the pin glyph changes between down and up.
+        <View pointerEvents="none">
+          {pin.level && !over ? <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={p.accent} />
+            : <Icon name={pin.level ? "PinOff" : "Pin"} size={13} color={p.muted} />}
+        </View>
+      )}
+    </Pressable>
+  ) : null;
   const inner = (
     <View {...dragSource}>
     <Pressable
       ref={details.ref}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected: selected || active }}
+      accessibilityHint={hint}
+      aria-expanded={expanded}
+      accessibilityState={{ selected: selected || active, expanded }}
       onPress={ctx.guard((e: GestureResponderEvent) => onPress(e))}
       // Desktop rows use right-click & hover buttons; compact layouts open the unified menu on long-press.
       onLongPress={onLongPress && ctx.compact ? onLongPress : undefined}
       onPressIn={ctx.compact ? undefined : details.close}
-      onPointerEnter={
-        ctx.compact
-          ? undefined
-          : () => {
-              setHovered(true);
-              details.open();
-            }
-      }
-      onPointerLeave={
-        ctx.compact
-          ? undefined
-          : () => {
-              setHovered(false);
-              details.close();
-            }
-      }
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
       // Indent is row padding, so hover and selection still span the full width.
       style={({ pressed }) => ({
-        ...rowFrameStyle(g, depth),
-        borderWidth: showBorder ? 1 : 0,
-        borderColor: selected || flashing ? p.accentBorder : active ? sel.borderColor : "transparent",
+        ...rowFrameStyle(g, depth, singleLine),
         opacity: dimmed && !hovered && !active && !selected ? 0.58 : 1,
-        backgroundColor: selected || flashing
+        backgroundColor: selected
           ? p.accentTint
           : active
             ? sel.backgroundColor
             : pressed
               ? p.pressed
-              : hovered
-                ? p.hover
-                : "transparent",
+              : hovered ? p.hover : "transparent",
       })}
     >
+      {showBorder ? <RowOutline color={selected ? p.accentBorder : sel.borderColor} /> : null}
       <Connectors ctx={ctx} pinOccupied={showElbowPin} />
       {showElbowPin && pin ? (
         <ElbowPin depth={depth} pin={pin} interactive={pinInteractive} rowHovered={hovered} ctx={ctx} />
@@ -476,8 +517,8 @@ export function Row({
         </Pressable>
       ) : null}
       {card && !ctx.compact ? (
-        <DismissRowCard.Provider value={details.close}>{children(hovered)}</DismissRowCard.Provider>
-      ) : children(hovered)}
+        <DismissRowCard.Provider value={details.close}>{children(hovered, pinButton)}</DismissRowCard.Provider>
+      ) : children(hovered, pinButton)}
     </Pressable>
     </View>
   );
@@ -489,32 +530,34 @@ export function Row({
   );
 }
 
-/**
- * The one control on a row for everything under it, and its only fold. It counts the row's nested
- * sessions and the agent's own running work (provider sub-agents, shells, monitors, heartbeats)
- * as one set: "2 / 27" is how many are busy (or wait for input) out of how many. Waiting
- * heartbeats count as idle. Folded, it turns amber or red when one below waits or failed.
- * A row with nested sessions folds them with its running work; a row without folds the work alone.
- */
+/** Workspace capsules count conversations, chat capsules include their own background items.
+ * Both use the same button for folding and activity details. */
 export function RowCapsule({
   node,
   open,
+  mainVisible,
   summary,
   running,
   ctx,
 }: {
   node: TreeNode;
   open: boolean;
+  mainVisible?: boolean;
   summary: NodeDescendantSummary | undefined;
   running: RunningBadge | null;
   ctx: Ctx;
 }) {
   const nested = summary?.totalCount ?? 0;
-  if (!nested && !running?.count) return null;
+  const entries = useKeyed(ctx.schedules, nested || running?.count ? node.key : "");
+  const scheduled = Math.max(entries?.length ?? 0, running?.scheduledCount ?? 0);
+  if (!nested && !running?.count && !running?.tabCount) return null;
   const toggle = nested ? () => ctx.toggleNode(node.key, true) : running?.toggle;
   return (
     <SessionCapsule
       source={{ node, ctx, running }}
+      scheduled={scheduled}
+      hideCalendar={open && mainVisible && node.kind === "workspace" && entries?.length === 1 &&
+        entries[0]!.agentKey === node.primaryAgentKey}
       summary={summary}
       running={running}
       open={nested ? open : (running?.open ?? false)}
@@ -531,6 +574,8 @@ export function SessionCapsule({
   source,
   summary,
   running = null,
+  scheduled = 0,
+  hideCalendar,
   open,
   p,
   fontSize,
@@ -540,6 +585,8 @@ export function SessionCapsule({
   source?: CapsuleSource;
   summary: Parameters<typeof capsuleCounts>[0];
   running?: Parameters<typeof capsuleCounts>[1];
+  scheduled?: number;
+  hideCalendar?: boolean;
   open: boolean;
   p: Palette;
   fontSize: number;
@@ -547,48 +594,61 @@ export function SessionCapsule({
   compact?: boolean;
 }) {
   const { t } = useTranslation(extText);
-  const { total, busy, needs, failed } = capsuleCounts(summary, running);
-  const details = useCapsulePopover(source, () => t("capsuleDetailsTitle", { n: total }));
-  if (!total) return null;
-  const tone = open ? null : needs > 0 ? "needs" : failed > 0 ? "failed" : null;
-  const bg = tone === "needs" ? p.warningTint : tone === "failed" ? p.dangerTint : p.hover;
-  const muted = tone === "needs" ? p.warning : tone === "failed" ? p.danger : p.muted;
-  const lead = needs > 0 ? { n: needs, color: p.warning } : busy > 0 ? { n: busy, color: p.running } : null;
-  const num = { fontSize, lineHeight: fontSize + 3, fontVariant: ["tabular-nums" as const] };
+  const { total, busy, needs, failed, waiting, unread } = capsuleCounts(summary, running);
+  const workspace = source?.node.kind === "workspace" && !!source.node.primaryAgentKey;
+  const foldCount = total + (source?.running?.tabCount ?? 0);
+  const details = useCapsulePopover(total ? source : undefined, () => workspace
+    ? t("workspaceActivityTitle", { n: summary?.totalCount ?? 0 })
+    : t("capsuleDetailsTitle", { n: total }));
+  if (!foldCount) return null;
+  const marks = leadingActivity({ needs_input: needs, failed, attention: unread, running: busy, waiting });
+  const showCalendar = !marks && scheduled > 0 && !hideCalendar;
+  // Keep the entire disclosure on one surface. Secondary information and
+  // totals remain in the detail popover, including suppressed schedules.
   const style = {
-    height: 20,
-    paddingLeft: 7,
-    paddingRight: 5,
+    height: Math.max(20, fontSize + 3),
     borderRadius: 10,
-    backgroundColor: bg,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    alignSelf: "center",
+    flexDirection: "row", alignItems: "center", alignSelf: "center", gap: 5,
+    paddingLeft: 7, paddingRight: 5, flexShrink: 0,
+    backgroundColor: workspace && open && !marks && !showCalendar ? "transparent" : p.hover,
   } as const;
   const content = (
     <>
-      {lead ? (
-        <>
-          {needs > 0 ? (
-            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: lead.color }} />
-          ) : (
-            <StatusRing color={lead.color} hollow />
-          )}
-          <Text style={{ ...num, color: lead.color, fontWeight: "600" }}>{lead.n}</Text>
-          <Text style={{ ...num, color: p.muted, opacity: 0.55 }}>/</Text>
-        </>
-      ) : null}
-      <Text style={{ ...num, color: lead ? p.muted : muted, fontWeight: lead ? "500" : "600" }}>{total}</Text>
-      <Icon name={open ? "ChevronDown" : "ChevronRight"} size={11} color={muted} />
+      {marks?.map((mark) => {
+        const { bucket, count } = mark;
+        if (bucket !== "running" && bucket !== "waiting") {
+          return <CountedMark key={bucket} mark={mark} p={p} fontSize={fontSize} showCount={bucket !== "attention"} />;
+        }
+        const active = bucket === "running";
+        return (
+          <View key={bucket} style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+            {active ? <StatusRing color={p.running} hollow /> : <StatusGlyph bucket="waiting" compact p={p} />}
+            {active || count > 1 ? (
+              <Text numberOfLines={1} style={{ fontSize, lineHeight: fontSize + 3, fontWeight: "500",
+                fontVariant: ["tabular-nums"], color: active ? p.running : p.muted }}>{count}</Text>
+            ) : null}
+          </View>
+        );
+      })}
+      {showCalendar ? <Icon name="CalendarDays" size={13} color={p.muted} /> : null}
+      <Icon name={open ? "ChevronDown" : "ChevronRight"} size={11} color={p.muted} />
     </>
   );
   if (!onPress) return <View style={style}>{content}</View>;
+  const labels = [t(open ? "collapseChildren" : "expandChildren", { n: foldCount })];
+  for (const mark of marks ?? []) {
+    const status = t(mark.bucket === "needs_input" ? "workspaceWaiting" : mark.bucket === "failed" ? "workspaceFailed" :
+      mark.bucket === "attention" ? "filterStatusUnread" : mark.bucket === "running" ? "filterStatusRunning" : "filterStatusWaiting");
+    labels.push(t(workspace ? "chatActivityCount" : "itemActivityCount", { n: mark.count, status }));
+  }
+  if (scheduled) labels.push(t("scheduledCount", { n: scheduled }));
   const button = (
     <Pressable
       {...details?.trigger}
       accessibilityRole="button"
-      accessibilityLabel={t("subagentCapsuleLabel", { n: total, running: busy, waiting: needs })}
+      accessibilityLabel={labels.filter(Boolean).join(" · ")}
+      accessibilityHint={workspace ? t("viewActivity") : undefined}
+      aria-expanded={open}
       accessibilityState={{ expanded: open }}
       hitSlop={compact ? 10 : 6}
       onPress={(e) => {
@@ -598,7 +658,7 @@ export function SessionCapsule({
       }}
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
         ...style,
-        backgroundColor: pressed ? p.pressed : hovered ? p.accentTint : bg,
+        backgroundColor: pressed ? p.pressed : hovered ? p.accentTint : style.backgroundColor,
       })}
     >
       {content}
@@ -619,13 +679,17 @@ export const HOVER_ICON: Record<HoverAction, string> = {
 /**
  * The row's trailing hover buttons: the actions of its own menu that the settings turn on, so a
  * button does exactly what the menu item does and is left out where the menu leaves it out or
- * disables it. Pinning lives in the left elbow slot (`ElbowPin`) rather than here.
+ * disables it. A top pin has no elbow, so unpinning lives here on its root row.
  */
-export function HoverActions({ items, ctx }: { items: readonly ContextMenuItem[]; ctx: Ctx }) {
+export function HoverActions({ items, depth, ctx }: { items: readonly ContextMenuItem[]; depth: number; ctx: Ctx }) {
   const enabled = new Set<string>(ctx.settings.hoverActions);
   const byId = new Map(items.map((item) => [item.id, item]));
+  const unpin = ctx.pinnedScope && depth === 0 && !ctx.selectionActive ? byId.get("pin") : undefined;
   return (
     <>
+      {unpin?.icon === "PinOff" && !unpin.disabled ? (
+        <HoverButton icon="PinOff" label={unpin.label} onPress={ctx.guard(unpin.onPress)} ctx={ctx} />
+      ) : null}
       {HOVER_ACTIONS.map((id) => {
         if (id === "level-pin") return null;
         const item = byId.get(id);
@@ -645,17 +709,6 @@ export function HoverActions({ items, ctx }: { items: readonly ContextMenuItem[]
   );
 }
 
-/** The menu item that pins a row within its level, or unpins it. */
-export function levelPinItem(nodeKey: string, ctx: Ctx, te: (key: "pinLevel" | "unpinLevel") => string): ContextMenuItem {
-  const pinned = ctx.levelPinned.get(nodeKey) === true;
-  return {
-    id: "level-pin",
-    label: pinned ? te("unpinLevel") : te("pinLevel"),
-    icon: pinned ? "PinOff" : "Pin",
-    onPress: () => ctx.toggleLevelPin(nodeKey),
-  };
-}
-
 export function HoverButton({
   icon,
   hoverIcon,
@@ -670,7 +723,7 @@ export function HoverButton({
   color?: string;
   label: string;
   onPress(): void;
-  ctx: Ctx;
+  ctx: Pick<Ctx, "g" | "p">;
 }) {
   const [hovered, setHovered] = useState(false);
   const { p } = ctx;
@@ -694,7 +747,7 @@ export function HoverButton({
         backgroundColor: hovered ? p.pressed : "transparent",
       }}
     >
-      <View style={{ transform: [{ translateY: opticalOffset(hovered && hoverIcon ? hoverIcon : icon) }] }}>
+      <View pointerEvents="none" style={{ transform: [{ translateY: opticalOffset(hovered && hoverIcon ? hoverIcon : icon) }] }}>
         <Icon name={hovered && hoverIcon ? hoverIcon : icon} size={13} color={hovered ? p.foreground : (color ?? p.muted)} />
       </View>
     </Pressable>

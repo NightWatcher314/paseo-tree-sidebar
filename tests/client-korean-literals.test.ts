@@ -6,7 +6,12 @@ import { fileURLToPath, URL } from "node:url";
 import ts from "typescript";
 
 const root = fileURLToPath(new URL("../client/", import.meta.url));
-const resources = new Set(["sidebar-strings.ts", "chat-strings.ts", join("sidebar", "ext-strings.ts")]);
+const resources = new Set([
+  join("sidebar", "workspace-tab-strings.ts"),
+  join("sidebar", "context-menu-strings.ts"),
+  "sidebar-strings.ts", "chat-strings.ts", join("sidebar", "ext-strings.ts"),
+  join("sidebar", "filter-grid-strings.ts"), join("sidebar", "view-options-strings.ts"), join("sidebar", "order-strings.ts"),
+]);
 
 async function files(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true });

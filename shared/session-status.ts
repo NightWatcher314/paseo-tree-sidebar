@@ -8,7 +8,7 @@ export type FilterStatusBucket = (typeof FILTER_STATUS_BUCKETS)[number];
 
 export type SidebarBucket = FilterStatusBucket | "done";
 
-/** Priority for aggregated project and descendant summaries. */
+/** Order of the separate sections in the activity popover. */
 export const URGENT_BUCKETS: readonly SidebarBucket[] = [
   "needs_input",
   "failed",
@@ -49,14 +49,14 @@ export function agentBucket(a: AgentState, activity?: AgentActivity): SidebarBuc
 
 /** Keep initialization distinct from running so provider startup cannot mask the first real turn.
  * Only closed agents carry a timestamp. Streaming turns keep their key. */
-export function agentStatusKey(a: AgentState & Pick<PluginAgentSnapshot, "lastActivityAt">, activity?: AgentActivity): string {
+export function agentStatusKey(a: AgentState & Pick<PluginAgentSnapshot, "lastActivityAt"> & { backgroundWork?: { count: number } }, activity?: AgentActivity): string {
   const unread = a.requiresAttention && a.attentionReason === "finished";
   const closed = a.status === "closed" ? a.lastActivityAt || "closed" : "";
-  return `${agentBucket(a, activity)}|${a.status}|${activity === "needs_input" ? 1 : 0}|${unread ? 1 : 0}|${closed}`;
+  return `${agentBucket(a, activity)}|${a.status}|${activity === "needs_input" ? 1 : 0}|${unread ? 1 : 0}|${closed}|${a.backgroundWork?.count ?? 0}`;
 }
 
-export function parseAgentStatusKey(key: string): AgentStatusEntry & { readonly unread: boolean } {
-  const [bucket, lifecycle, pending, unread, closed] = key.split("|");
+export function parseAgentStatusKey(key: string): AgentStatusEntry & { readonly unread: boolean; readonly backgroundCount: number } {
+  const [bucket, lifecycle, pending, unread, closed, background] = key.split("|");
   const lastActivityMs = closed ? Date.parse(closed) : undefined;
   return {
     bucket: bucket as SidebarBucket,
@@ -64,9 +64,15 @@ export function parseAgentStatusKey(key: string): AgentStatusEntry & { readonly 
     initializing: lifecycle === "initializing",
     pendingPermission: pending === "1",
     unread: unread === "1",
+    backgroundCount: Number(background) || 0,
     closed: Boolean(closed),
     lastActivityMs: Number.isFinite(lastActivityMs) ? lastActivityMs : undefined,
   };
+}
+
+/** A terminal error can carry a stale permission flag. All display surfaces use the same state. */
+export function displayBucket(status: AgentStatusEntry): SidebarBucket {
+  return status.pendingPermission && status.bucket !== "failed" ? "needs_input" : status.bucket;
 }
 
 export function matchesStatusFilter(
@@ -74,7 +80,7 @@ export function matchesStatusFilter(
   statuses: ReadonlySet<FilterStatusBucket>,
 ): boolean {
   if (!status) return false;
-  const bucket = status.pendingPermission && status.bucket !== "failed" ? "needs_input" : status.bucket;
+  const bucket = displayBucket(status);
   return bucket !== "done" && statuses.has(bucket);
 }
 
@@ -114,30 +120,21 @@ export interface NodeDescendantSummary {
   readonly runningCount: number;
   /** Number of descendant agents currently waiting on background work or sub-agents. */
   readonly waitingCount: number;
+  /** Finished conversations needing attention. Finished workers stay quiet. */
+  readonly unreadCount: number;
   /** True if any descendant agent has an active turn (`running` or `initializing`). */
   readonly hasActiveDescendants: boolean;
   /** True if any descendant agent currently has a pending permission request. */
   readonly hasPendingPermission: boolean;
-  /** Most urgent bucket across all descendant agents, or `"done"` if none is urgent. */
-  readonly urgentBelow: SidebarBucket;
   /** Descendant agents waiting for input (a permission or a question). */
   readonly needsCount: number;
   /** Descendant agents whose last turn failed. */
   readonly failedCount: number;
 }
 
-export function urgentRank(bucket: SidebarBucket): number {
-  const idx = URGENT_BUCKETS.indexOf(bucket);
-  return idx === -1 ? URGENT_BUCKETS.length : idx;
-}
-
-export function rankToBucket(rank: number): SidebarBucket {
-  return rank < URGENT_BUCKETS.length ? URGENT_BUCKETS[rank]! : "done";
-}
-
 /**
  * Single bottom-up O(N) pass over the project forest that computes each node's descendant
- * count, running count, active-turn flag, pending-permission flag, and most urgent state.
+ * counts by status, active turns and pending permissions.
  * Replaces per-row `useAgents` subscriptions and recursive render-time tree walks.
  */
 export function computeDescendantSummaries(
@@ -150,36 +147,36 @@ export function computeDescendantSummaries(
     let totalCount = 0;
     let runningCount = 0;
     let waitingCount = 0;
+    let unreadCount = 0;
     let needsCount = 0;
     let failedCount = 0;
     let hasActiveDescendants = false;
     let hasPendingPermission = false;
-    let bestRank = URGENT_BUCKETS.length;
 
     for (const child of node.children) {
       const childSummary = visit(child);
-      totalCount += 1 + childSummary.totalCount;
+      totalCount += (child.contextOnly ? 0 : 1) + childSummary.totalCount;
       runningCount += childSummary.runningCount;
       waitingCount += childSummary.waitingCount;
+      unreadCount += childSummary.unreadCount;
       needsCount += childSummary.needsCount;
       failedCount += childSummary.failedCount;
       if (childSummary.hasActiveDescendants) hasActiveDescendants = true;
       if (childSummary.hasPendingPermission) hasPendingPermission = true;
-      const childBelowRank = urgentRank(childSummary.urgentBelow);
-      if (childBelowRank < bestRank) bestRank = childBelowRank;
 
+      if (child.contextOnly) continue;
       const childAgentKey = child.kind === "agent" ? child.key : child.agentKey;
       if (childAgentKey) {
         const status = agentStatus.get(childAgentKey);
         if (status) {
-          if (status.bucket === "running") runningCount += 1;
-          else if (status.bucket === "waiting") waitingCount += 1;
-          else if (status.bucket === "needs_input") needsCount += 1;
-          else if (status.bucket === "failed") failedCount += 1;
+          const bucket = displayBucket(status);
+          if (bucket === "running") runningCount += 1;
+          else if (bucket === "waiting") waitingCount += 1;
+          else if (bucket === "attention") unreadCount += 1;
+          else if (bucket === "needs_input") needsCount += 1;
+          else if (bucket === "failed") failedCount += 1;
           if (status.activeTurn) hasActiveDescendants = true;
           if (status.pendingPermission) hasPendingPermission = true;
-          const ownRank = urgentRank(status.bucket);
-          if (ownRank < bestRank) bestRank = ownRank;
         }
       }
     }
@@ -188,9 +185,9 @@ export function computeDescendantSummaries(
       totalCount,
       runningCount,
       waitingCount,
+      unreadCount,
       hasActiveDescendants,
       hasPendingPermission,
-      urgentBelow: rankToBucket(bestRank),
       needsCount,
       failedCount,
     };
@@ -212,23 +209,56 @@ export function sameDescendantSummary(a: NodeDescendantSummary, b: NodeDescendan
     a.totalCount === b.totalCount &&
     a.runningCount === b.runningCount &&
     a.waitingCount === b.waitingCount &&
+    a.unreadCount === b.unreadCount &&
     a.needsCount === b.needsCount &&
     a.failedCount === b.failedCount &&
     a.hasActiveDescendants === b.hasActiveDescendants &&
-    a.hasPendingPermission === b.hasPendingPermission &&
-    a.urgentBelow === b.urgentBelow
+    a.hasPendingPermission === b.hasPendingPermission
   );
 }
 
 /** Count descendants and work directly owned by the row. A waiting agent is not busy. */
 export function capsuleCounts(
-  summary?: Partial<Pick<NodeDescendantSummary, "totalCount" | "runningCount" | "needsCount" | "failedCount">> | null,
+  summary?: Partial<Pick<NodeDescendantSummary, "totalCount" | "runningCount" | "needsCount" | "failedCount" | "waitingCount" | "unreadCount">> | null,
   running?: { readonly count?: number; readonly active?: number; readonly failedCount?: number } | null,
 ) {
   return {
     total: (summary?.totalCount ?? 0) + (running?.count ?? 0),
     busy: (summary?.runningCount ?? 0) + (running?.active ?? 0),
     needs: summary?.needsCount ?? 0,
+    waiting: summary?.waitingCount ?? 0,
+    unread: summary?.unreadCount ?? 0,
     failed: (summary?.failedCount ?? 0) + (running?.failedCount ?? 0),
   };
+}
+
+/** Archive cascades through Paseo's agent parents, even across different workspaces. */
+export function archiveLineage(
+  parents: ReadonlyMap<string, string | null>,
+  status: ReadonlyMap<string, AgentStatusEntry>,
+): ReadonlyMap<string, Pick<NodeDescendantSummary, "totalCount" | "hasActiveDescendants">> {
+  const result = new Map<string, { totalCount: number; hasActiveDescendants: boolean }>();
+  const remaining = new Map<string, number>();
+  for (const parent of parents.values()) {
+    if (parent && parents.has(parent)) remaining.set(parent, (remaining.get(parent) ?? 0) + 1);
+  }
+  const leaves = [...parents.keys()].filter((key) => !remaining.has(key));
+  while (leaves.length) {
+    const child = leaves.pop()!;
+    const parent = parents.get(child);
+    if (!parent || !parents.has(parent)) continue;
+    const below = result.get(child);
+    const summary = result.get(parent) ?? { totalCount: 0, hasActiveDescendants: false };
+    summary.totalCount += 1 + (below?.totalCount ?? 0);
+    summary.hasActiveDescendants ||= Boolean(status.get(child)?.activeTurn || below?.hasActiveDescendants);
+    result.set(parent, summary);
+    const pending = remaining.get(parent)! - 1;
+    if (!pending) {
+      remaining.delete(parent);
+      leaves.push(parent);
+    } else remaining.set(parent, pending);
+  }
+  // A cyclic graph has no safe cascade.
+  for (const key of remaining.keys()) result.set(key, { totalCount: 0, hasActiveDescendants: true });
+  return result;
 }

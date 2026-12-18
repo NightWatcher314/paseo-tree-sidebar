@@ -129,6 +129,8 @@ describe("workspace row naming (U-5)", () => {
     assert.equal(workspaceRowLabel({ ...base, customTitle: "Mine", singleAgent: true }), "Mine");
     assert.equal(workspaceRowLabel({ ...base, singleAgent: true }), "Fix login");
     assert.equal(workspaceRowLabel(base), "main", "several agents: the workspace keeps its own name");
+    assert.equal(workspaceRowLabel({ ...base, primaryTitle: "Debug layout" }), "Debug layout");
+    assert.equal(workspaceRowLabel({ ...base, primaryTitle: "Debug layout", customTitle: "Overview" }), "Overview");
     assert.equal(workspaceRowLabel({ ...base, singleAgent: true, agentTitle: null }), "main");
     assert.equal(workspaceRowLabel({ ...base, singleAgent: true, agentTitle: undefined }), "main");
     assert.equal(workspaceRowLabel({ ...base, singleAgent: true, agentTitle: "" }), "main");
@@ -347,10 +349,12 @@ describe("reordering one host leaves the others' keys in place, saved or not", (
 
 
 describe("latestActivityDay: a row is older only when nothing under it was active", () => {
-  const agent = (key: string, children: TreeNode[] = []): TreeNode => ({ kind: "agent", key, ownsWorkspace: false, children });
+  const agent = (key: string, children: TreeNode[] = []): TreeNode => ({ kind: "agent", key, children });
   const days = new Map([["old", 10], ["new", 20], ["older", 5]]);
   test("the newest day among the row and every row below it", () => {
     assert.equal(latestActivityDay(agent("old"), days), 10);
+    assert.equal(latestActivityDay(agent("old", [agent("older")]), days, new Map([["older", 1]])), Infinity,
+      "the owning workspace of a live timer stays out of bulk Inactive archive");
     assert.equal(latestActivityDay(agent("old", [agent("older"), agent("new")]), days), 20);
     assert.equal(latestActivityDay({ kind: "workspace", key: "ws", agentKey: "older", children: [agent("old")] }, days), 10);
   });

@@ -1,12 +1,11 @@
-// The two kinds of session row: a workspace row (its first agent) and an agent row, with their menus.
+// Workspace titles open the main chat. Only explicit resume and empty workspaces restore the layout.
 import { memo, useEffect, useMemo } from "react";
 import { Text, View } from "react-native";
-import { useAgent, usePaseo, useTranslation, useWorkspace, type AgentRef, type TerminalRef, type WorkspaceRef } from "@getpaseo/plugin/client";
-import type { PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import { useAgent, usePaseo, useTranslation, useWorkspace, type AgentRef, type TerminalRef } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { worktreeKey, type WorktreeInfo } from "../../shared/project-rpc";
 import { type Lane, type TreeNode } from "../../shared/tree";
-import { workspacePinKey } from "../../shared/pin-groups";
+import { projectPinKey, workspacePinKey } from "../../shared/pin-groups";
 import { shownBranches } from "../../shared/sidebar-perf";
 import { worktreeBadge, worktreeColor, type Palette, type WorktreeBadgeSpec } from "../look";
 import { renderSessionContent, TerminalCount } from "./session-content";
@@ -30,7 +29,6 @@ import {
   type RowPin,
   RowCapsule,
   HoverActions,
-  levelPinItem,
   titleStyle,
   Glyph,
 } from "./row";
@@ -49,7 +47,7 @@ export function TerminalChips({ workspaceKey, height, ctx }: { workspaceKey: str
         height={height ?? ctx.g.titleLine}
         p={ctx.p}
         g={ctx.g}
-        action={{ label, open: () => ctx.getView().navigation.openTerminal(refs[0]) }}
+        action={{ label, open: () => ctx.beginNavigation().navigation.openTerminal(refs[0]) }}
       />
     ) : null;
   return (
@@ -60,32 +58,10 @@ export function TerminalChips({ workspaceKey, height, ctx }: { workspaceKey: str
   );
 }
 
-function addReadAction(
-  items: ContextMenuItem[],
-  key: string,
-  workspace: WorkspaceRef | null,
-  ctx: Ctx,
-  t: (key: "markRead" | "markReadBelow" | "markUnread", options?: { n: number }) => string,
-) {
-  const unread = ctx.unreadUnder(key);
-  if (unread.length > 0) {
-    items.push({
-      id: "mark-read",
-      label: unread.length === 1 ? t("markRead") : t("markReadBelow", { n: unread.length }),
-      icon: "CheckCheck",
-      onPress: () => ctx.markRead(unread),
-    });
-  } else if (workspace && workspace.hostId === ctx.ownHost) {
-    items.push({
-      id: "mark-unread",
-      label: t("markUnread"),
-      icon: "Mail",
-      onPress: () => ctx.markUnread(workspace),
-    });
-  }
-}
-
 interface WorkspaceRowProps {
+  panelFocused?: boolean;
+  mainVisible?: boolean;
+  mergedMain?: string;
   node: Extract<TreeNode, { kind: "workspace" }>;
   depth: number;
   open: boolean;
@@ -103,7 +79,8 @@ interface RootAgentSnapshot {
 
 /** Empty workspaces skip `useAgent` completely so they never subscribe to Paseo's global state source for an agent. */
 export const WorkspaceRow = memo(function WorkspaceRow(props: WorkspaceRowProps) {
-  const rootAgent = props.node.agentKey ? props.ctx.agentRefs.get(props.node.agentKey) : undefined;
+  const key = props.node.agentKey ?? props.node.primaryAgentKey;
+  const rootAgent = key ? props.ctx.agentRefs.get(key) : undefined;
   if (rootAgent) return <WorkspaceRowWithAgent {...props} rootAgent={rootAgent} />;
   return <WorkspaceRowBody {...props} rootAgent={undefined} root={null} />;
 });
@@ -114,7 +91,9 @@ function WorkspaceRowWithAgent(props: WorkspaceRowProps & { rootAgent: AgentRef 
     title: a.title,
     activeTurn: isAgentTurnActive(a.status),
   }));
-  return <WorkspaceRowBody {...props} root={root} />;
+  // A grouped workspace can borrow a missing title from its primary chat, but its actions
+  // must stay on the workspace itself.
+  return <WorkspaceRowBody {...props} rootAgent={props.node.agentKey ? props.rootAgent : undefined} root={root} />;
 }
 
 function WorkspaceRowBody({
@@ -124,6 +103,9 @@ function WorkspaceRowBody({
   lane,
   runningBadge,
   ctx,
+  panelFocused,
+  mainVisible,
+  mergedMain,
   rootAgent,
   root,
 }: WorkspaceRowProps & { rootAgent: AgentRef | undefined; root: RootAgentSnapshot | null }) {
@@ -144,75 +126,54 @@ function WorkspaceRowBody({
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
   const { t: te } = useTranslation(extText);
-  const summary = useKeyed(ctx.descendantSummary, node.key);
-  const hasActiveDescendants = summary?.hasActiveDescendants ?? false;
+  const time = useKeyed(ctx.times, ctx.settings.showSessionTime ? node.key : "");
+  const fullSummary = useKeyed(ctx.descendantSummary, node.key);
+  const matched = useKeyed(ctx.searchSummary ?? ctx.descendantSummary, ctx.filtering ? node.key : "");
+  const summary = ctx.filtering ? matched : fullSummary;
+  const hasActiveDescendants = fullSummary?.hasActiveDescendants ?? false;
   const activeSelf = useKeyed(ctx.activeRow, node.key) === true;
-  const activeRoot = useKeyed(ctx.activeRow, rootAgent?.key ?? "") === true;
+  const activeRoot = useKeyed(ctx.activeRow, rootAgent?.key ?? mergedMain ?? "") === true;
   const ownBucket = useKeyed(ctx.agentBuckets, rootAgent?.key ?? "");
-  const active = activeRoot || activeSelf;
-  const topPinned = useKeyed(ctx.topPinned, rootAgent?.key ?? "") === true;
+  const foldedChat = useKeyed(ctx.activeNodeChild, !open && node.primaryAgentKey ? node.key : "");
+  const active = !panelFocused && (activeRoot || activeSelf || foldedChat !== undefined);
+  const topPinned = useKeyed(ctx.topPinned, node.key) === true;
   const levelPinned = useKeyed(ctx.levelPinned, node.key) === true;
-  // One name per row: the workspace's own title when it has one (usually the better, AI-made
-  // one), else the agent's name, else the name Paseo derives. Renaming here sets both.
   const label = ws
-    ? workspaceRowLabel({ customTitle: ws.customTitle, name: ws.label, singleAgent: !!rootAgent, agentTitle: root?.title })
+    ? workspaceRowLabel({
+        customTitle: ws.customTitle, name: ws.label, singleAgent: !!rootAgent,
+        agentTitle: root?.title, primaryTitle: node.primaryAgentKey ? root?.title : null,
+      })
     : undefined;
-  // Pinned on the agent; a workspace pinned before pins moved to agents still counts.
-  const rowPinned = ws ? (rootAgent ? topPinned || ws.pinned : ws.pinned) : false;
-  // Archiving an agent row archives the agent (and, in Paseo, its sub-sessions) and nothing else:
-  // its workspace stays, as an empty row, until it is cleaned up on purpose. Cleaning up is the
-  // archive of an empty row, or the owning row's "clean up worktree" once nothing runs there.
-  const workspaceTarget: ArchiveTarget | null = useMemo(
-    () =>
-      reference && ws
-        ? {
-            kind: "workspace",
-            ref: reference,
-            rootAgent: null,
-            worktree: ws.kind === "worktree",
-            hasChanges: (ws.additions ?? 0) + (ws.deletions ?? 0) > 0,
-          }
-        : null,
+  const rowPinned = topPinned || !!ws?.pinned;
+  const primary = rootAgent ?? (node.primaryAgentKey ? ctx.agentRefs.get(node.primaryAgentKey) : undefined);
+  const grouped = !!node.primaryAgentKey;
+  const target: ArchiveTarget | null = useMemo(
+    () => reference && ws
+      ? { kind: "workspace", ref: reference, worktree: ws.kind === "worktree",
+        hasChanges: (ws.additions ?? 0) + (ws.deletions ?? 0) > 0 }
+      : null,
     [reference, ws?.kind, ws?.additions, ws?.deletions],
   );
-  const target: ArchiveTarget | null = useMemo(
-    () => (rootAgent ? { kind: "agent", ref: rootAgent } : workspaceTarget),
-    [rootAgent, workspaceTarget],
+  const chat = rootAgent ?? (mergedMain ? primary : undefined);
+  const chatTarget: ArchiveTarget | null = useMemo(
+    () => chat ? { kind: "agent", ref: chat } : null,
+    [chat],
   );
-  const archive = useArchive(target);
-  const cleanup = useArchive(rootAgent && ws?.kind === "worktree" ? workspaceTarget : null);
+  const archive = useArchive(target, ctx.archiveGuard);
+  const chatArchive = useArchive(chatTarget, ctx.archiveGuard);
   const rename = useCarrierRename(reference ?? null, rootAgent ?? null, ws?.title ?? null, ctx.ownHost);
   const beginRename = rename.begin;
   const togglePin = () => {
     if (!reference) return;
-    const work: Promise<unknown>[] = [];
-    if (rootAgent) {
-      ctx.setTopPinned([rootAgent.key], !rowPinned);
-      if (rowPinned && ws?.pinned) work.push(paseo.workspaces.ref(reference).setPinned(false));
-    } else {
-      work.push(paseo.workspaces.ref(reference).setPinned(!rowPinned));
+    ctx.setPins([workspacePinKey(reference.key)], !rowPinned);
+    if (rowPinned && ws?.pinned) {
+      void paseo.workspaces.ref(reference).setPinned(false).catch(() => toast.error(te("pinFailed")));
     }
-    Promise.all(work).then(() => {
-      if (rowPinned && ws?.pinned) ctx.forgetWorkspacePin(reference.key);
-    }).catch(() => toast.error(te("pinFailed")));
   };
   const open_ = () => {
-    if (reference) {
-      if (ctx.openWorkspaceRow) {
-        ctx.openWorkspaceRow(reference, rootAgent ?? null);
-      } else {
-        const nav = ctx.getView().navigation;
-        if (rootAgent) nav.openAgent(rootAgent);
-        else nav.openWorkspace(reference);
-      }
-    } else if (rootAgent) {
-      if (ctx.openAgentRow) ctx.openAgentRow(rootAgent);
-      else ctx.getView().navigation.openAgent(rootAgent);
-    }
+    if (reference) ctx.openWorkspaceRow(reference, root ? primary : undefined);
   };
-  const canArchive = ws ? (rootAgent ? !root?.activeTurn : ws.indicator !== "running") && !hasActiveDescendants : false;
-  // A worktree goes only when no session runs in it or under its row.
-  const canCleanUp = ws ? ws.indicator !== "running" && !root?.activeTurn && !hasActiveDescendants : false;
+  const canArchive = !!ws && ws.indicator !== "running" && !root?.activeTurn && !hasActiveDescendants;
   const rowSelected = useKeyed(ctx.selectedRows, node.key) === true;
   const terminals = useKeyed(ctx.workspaceTerminals, node.key);
   const hasTerminals = !!terminals && terminals.scripts.length + terminals.terminals.length > 0;
@@ -231,6 +192,7 @@ function WorkspaceRowBody({
       workspaceRef: reference,
       agentRef: rootAgent ?? null,
       pinned: rowPinned,
+      nativePinned: ws.pinned,
       canArchive,
       worktree: ws.kind === "worktree",
       hasChanges: (ws.additions ?? 0) + (ws.deletions ?? 0) > 0,
@@ -242,6 +204,7 @@ function WorkspaceRowBody({
     setRowDescriptor,
     node.key,
     rowPinned,
+    ws?.pinned,
     ws?.kind,
     ws?.additions,
     ws?.deletions,
@@ -256,30 +219,28 @@ function WorkspaceRowBody({
   useEffect(() => () => setRowDescriptor(node.key, null), [setRowDescriptor, node.key]);
   if (!ws || !reference || label === undefined) return null;
   const { p, g, settings } = ctx;
-  const totalChildren = summary?.totalCount ?? 0;
-  const bucket = rootAgent ? (ownBucket ?? "done") : ws.indicator;
+  // The header icon and the default click target always use the same chat.
+  // Workspace rename and bulk selection keep their original targets.
+  const mark = primary && root?.provider
+    ? <ProviderMark provider={root.provider} hostId={primary.hostId} p={p} />
+    : <Glyph name={grouped ? "Layers" : "FolderGit2"} ctx={ctx} />;
+  const bucket = ownBucket ?? (ws.indicator === "attention" ? "done" : ws.indicator);
   const modal = archive.confirming && target ? (
     <ArchiveModal
       state={archive}
       title={label}
       target={target}
-      descendants={totalChildren}
-      danger={target.kind === "workspace" && target.worktree}
-      p={p}
-    />
-  ) : null;
-  const cleanupModal = cleanup.confirming && workspaceTarget ? (
-    <ArchiveModal
-      state={cleanup}
-      title={label}
-      warning={[t(workspaceTarget.hasChanges ? "archiveWorktreeChanges" : "archiveWorktree"), t("cleanUpWorktreeAgents")]
-        .map((part) => `• ${part}`)
-        .join("\n")}
+      descendants={fullSummary?.totalCount ?? 0}
       danger
-      labels={{ heading: t("cleanUpWorktreeTitle"), icon: "FolderX", confirm: t("cleanUpWorktree"), pending: t("archiving"), cancel: t("cancel") }}
+      labels={{ heading: te("workspaceArchive"), icon: "Archive", confirm: te("workspaceArchive"), pending: t("archiving"), cancel: t("cancel") }}
       p={p}
     />
   ) : null;
+  const chatModal = chatArchive.confirming && chatTarget ? (
+    <ArchiveModal state={chatArchive} title={root?.title || label} target={chatTarget}
+      descendants={ctx.archiveStore.get(chatTarget.ref.key)?.totalCount ?? 0} danger={false} p={p} />
+  ) : null;
+
   const canRetitle = ctx.retitleAvailable(reference.hostId);
   const triggerAiRetitle = () => runAiRetitle(paseo, reference, rootAgent?.id, toast, te);
   const renameModal = rename.editing ? (
@@ -305,26 +266,67 @@ function WorkspaceRowBody({
         icon: rowSelected ? "Square" : "CheckSquare",
         onPress: () => ctx.toggleSelectRow(node.key, true),
       },
-      {
-        id: "pin",
-        label: rowPinned ? te("unpin") : te("pin"),
-        icon: rowPinned ? "PinOff" : "Pin",
-        separatorBefore: true,
-        onPress: togglePin,
-      },
-      levelPinItem(node.key, ctx, te),
     ];
-    if (settings.showPinnedSection && (rootAgent || ws.pinned)) {
-      const key = rootAgent && (topPinned || !ws.pinned) ? rootAgent.key : workspacePinKey(reference.key);
+    if (settings.showPinnedSection || rowPinned) {
+      items.push({
+        id: "pin", label: rowPinned ? te("unpin") : te("pin"),
+        icon: rowPinned ? "PinOff" : "Pin", separatorBefore: true, onPress: togglePin,
+      });
+    }
+    if (primary) {
+      items.unshift({ id: "resume-workspace", label: te("resumeWorkspace"), icon: "History",
+        onPress: () => ctx.resumeWorkspace(reference) });
+      if (chat) {
+        items.push({ id: "pin-chat", label: te("pinMainChat"), icon: "Pin", onPress: () => {
+          ctx.setPins([chat.key], true);
+          if (!ctx.nodeOpen.get(node.key)) ctx.toggleNode(node.key, true);
+        } });
+      }
+    }
+    items.push({
+      id: "project-pin", label: te(levelPinned ? "removeProjectPriority" : "pinToProject"),
+      icon: levelPinned ? "PinOff" : "FolderUp",
+      onPress: () => ctx.setPins([projectPinKey(node.key)], !levelPinned),
+    });
+    // A saved chat can be absent or folded into a single workspace row. Keep reset reachable.
+    const manual = ctx.mainChats.get(node.key) !== undefined;
+    if (manual || chat) {
+      items.push({ id: "workspace-main", label: te(manual ? "autoMainChat" : "setMainChat"),
+        icon: manual ? "RotateCcw" : "MessageSquare",
+        onPress: () => ctx.setMainChat(node.key, manual ? null : chat!.key) });
+    }
+    if (!levelPinned && ctx.legacyPins.get(node.key)) {
+      items.push({ id: "level-pin", label: te("forgetLegacyPin"), icon: "PinOff",
+        onPress: () => ctx.setPins([node.key], false) });
+    }
+    if (settings.showPinnedSection) {
+      const key = workspacePinKey(reference.key);
       items.push({
         id: "pin-group", label: te(rowPinned ? "pinGroupChoose" : "pinGroupAdd"), icon: "FolderInput",
         onPress: () => ctx.choosePinGroup(key, label),
       });
     }
-    if (rootAgent && ctx.focusedKey !== node.key) {
-      items.unshift({ id: "focus-session", label: te("focusSession"), icon: "Focus", onPress: () => ctx.focusSession(node.key, label) });
+    if (primary && ctx.focusedKey !== node.key) {
+      items.unshift({ id: "focus-session", label: te("focusWorkspace"), icon: "Focus", onPress: () => ctx.focusSession(node.key, label) });
     }
-    addReadAction(items, node.key, bucket === "done" && rootAgent && ws.indicator === "done" ? reference : null, ctx, t);
+    const unread = ctx.unreadUnder(node.key);
+    if (unread.length > 0) {
+      items.push({
+        id: "mark-read",
+        label: unread.length === 1 ? t("markRead") : t("markReadBelow", { n: unread.length }),
+        icon: "CheckCheck",
+        onPress: () => ctx.markRead(unread),
+      });
+    } else if (reference.hostId === ctx.ownHost && primary && bucket === "done" && ws.indicator === "done" &&
+        !root?.activeTurn && !hasActiveDescendants) {
+      // The daemon picks an eligible root chat, independently of the configured main chat.
+      items.push({
+        id: "mark-unread",
+        label: t("markUnread"),
+        icon: "Mail",
+        onPress: () => ctx.markUnread(reference),
+      });
+    }
     items.push(
       {
         id: "rename",
@@ -340,17 +342,6 @@ function WorkspaceRowBody({
         label: te("aiRetitle"),
         icon: "Sparkles",
         onPress: triggerAiRetitle,
-      });
-    }
-    const foldCount = totalChildren + (runningBadge?.count ?? 0);
-    const foldOpen = totalChildren > 0 ? open : (runningBadge?.open ?? false);
-    const toggleFold = totalChildren > 0 ? () => ctx.toggleNode(node.key, true) : runningBadge?.toggle;
-    if (foldCount > 0 && toggleFold) {
-      items.push({
-        id: "toggle-children",
-        label: foldOpen ? te("collapseChildren", { n: foldCount }) : te("expandChildren", { n: foldCount }),
-        icon: foldOpen ? "ChevronUp" : "ChevronDown",
-        onPress: toggleFold,
       });
     }
     items.push(
@@ -374,7 +365,7 @@ function WorkspaceRowBody({
       },
       {
         id: "archive",
-        label: t("archive"),
+        label: te("workspaceArchive"),
         icon: "Archive",
         separatorBefore: true,
         disabled: !canArchive,
@@ -383,15 +374,15 @@ function WorkspaceRowBody({
         onPress: archive.begin,
       },
     );
-    if (rootAgent && ws.kind === "worktree") {
+    if (chat) {
       items.push({
-        id: "clean-up-worktree",
-        label: t("cleanUpWorktree"),
-        icon: "FolderX",
-        disabled: !canCleanUp,
-        disabledReason: !canCleanUp ? te("archiveBlocked") : undefined,
+        id: "archive-chat",
+        label: t("archiveChat"),
+        icon: "Archive",
+        disabled: !canArchive,
+        disabledReason: !canArchive ? te("archiveBlocked") : undefined,
         danger: true,
-        onPress: cleanup.begin,
+        onPress: chatArchive.begin,
       });
     }
     return items;
@@ -399,6 +390,7 @@ function WorkspaceRowBody({
 
   const detailLines = (
     <>
+      {time ? <CardLine icon="Clock" p={p}>{te("sessionTimeDetail", { time: time.full })}</CardLine> : null}
       <CardProject projectKey={pinnedProject(node, depth, ctx)} ctx={ctx} />
       <CardBranch worktree={worktree} badge={badge} fallback={ws.branch} p={p} />
       <CardLine icon="Folder" p={p}>{ws.directory}</CardLine>
@@ -408,19 +400,21 @@ function WorkspaceRowBody({
   );
 
   const showHoverPin =
-    settings.hoverActions.includes("level-pin") && !archive.confirming && !cleanup.confirming && !rename.editing;
+    settings.hoverActions.includes("level-pin") && !archive.confirming && !chatArchive.confirming && !rename.editing;
+  const projectPin = levelPinned && !ctx.pinnedScope;
+  const projectOnly = !settings.showPinnedSection && !rowPinned;
   const rowPin: RowPin = {
-    global: rowPinned,
+    global: rowPinned && !projectPin,
     level: levelPinned,
     showOnHover: showHoverPin,
-    label: rowPinned ? te("unpin") : levelPinned ? te("unpinLevel") : te("pinLevel"),
-    onPress: rowPinned ? togglePin : () => ctx.toggleLevelPin(node.key),
+    label: projectPin ? te("removeProjectPriority") : rowPinned ? te("unpin") : te(projectOnly ? "pinToProject" : "pin"),
+    onPress: projectPin || projectOnly ? () => ctx.setPins([projectPinKey(node.key)], !levelPinned) : togglePin,
   };
 
   return (
     <>
     {modal}
-    {cleanupModal}
+    {chatModal}
     {renameModal}
     <Row
       depth={depth}
@@ -429,6 +423,7 @@ function WorkspaceRowBody({
       onToggleSelect={() => ctx.toggleSelectRow(node.key)}
       pin={rowPin}
       label={t("openRow", { name: label })}
+      hint={time ? te("sessionTimeDetail", { time: time.full }) : undefined}
       onPress={(e) => {
         if (ctx.handleRowSelect(node.key, readSelectionModifiers(e))) open_();
       }}
@@ -444,25 +439,21 @@ function WorkspaceRowBody({
       }
       card={() => (
         <>
-          <CardTitle
-            mark={rootAgent && root?.provider ? <ProviderMark provider={root.provider} hostId={rootAgent.hostId} p={p} /> : <Glyph name="FolderGit2" ctx={ctx} />}
-            title={label}
-            p={p}
-          />
+          <CardTitle mark={mark} title={label} p={p} />
           {detailLines}
         </>
       )}
       ctx={ctx}
     >
       {(hovered) => {
-        const actions = hovered && !archive.confirming && !cleanup.confirming && !rename.editing;
+        const actions = hovered && !archive.confirming && !chatArchive.confirming && !rename.editing;
         const title = (
           <Text
             numberOfLines={1}
             style={{
-              ...titleStyle(ctx, hovered || active, active),
+              ...titleStyle(ctx, hovered || active || (open && grouped), active),
               // An empty workspace is a place, not a session: it reads quieter than the rows around it.
-              ...(rootAgent || hovered || active ? null : { color: p.muted, fontStyle: "italic" as const }),
+              ...(rootAgent || grouped || runningBadge?.tabCount || hovered || active ? null : { color: p.muted, fontStyle: "italic" as const }),
             }}
           >
             {label}
@@ -474,17 +465,12 @@ function WorkspaceRowBody({
         return (
           <>
             {badgeMode !== "hidden" && !active && worktree && badge?.tone === "linked" ? <WorktreeBar info={worktree} lane={lane} p={p} /> : null}
-            {/* The harness's logo always: the capsule folds and opens the row. */}
-            {rootAgent && root?.provider ? (
-              <ProviderMark provider={root.provider} hostId={rootAgent.hostId} p={p} />
-            ) : (
-              <Glyph name="FolderGit2" ctx={ctx} />
-            )}
+            {mark}
             {renderSessionContent({
-              layout, g, p, title,
-              status: bucket,
-              actions: actions ? <HoverActions items={buildMenuItems()} ctx={ctx} /> : null,
-              capsule: <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />,
+              layout, g, p, title, time: time?.short,
+              status: grouped ? undefined : bucket,
+              actions: actions ? <HoverActions items={buildMenuItems()} depth={depth} ctx={ctx} /> : null,
+              capsule: <RowCapsule node={node} open={open} mainVisible={mainVisible} summary={summary} running={runningBadge} ctx={ctx} />,
               project: project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null,
               worktree: worktree && badge && badgeMode !== "hidden"
                 ? { info: worktree, spec: badge, iconOnly: badgeMode === "icon" || !!lane?.joinAbove }
@@ -504,87 +490,23 @@ function WorkspaceRowBody({
   );
 }
 
-interface AgentRowProps {
+/** A conversation never owns workspace actions, even when focused or pinned. */
+export const AgentRow = memo(function AgentRow({
+  node, depth, open, lane, runningBadge, ctx,
+}: {
   node: Extract<TreeNode, { kind: "agent" }>;
   depth: number;
   open: boolean;
-  /** The agent's workspace when it differs from its parent's; shown under the title. */
-  away: string | null;
-  /** Null with no badge. When it joins the row above, the badge shrinks to its icon on the title line. */
   lane: Lane | null;
   runningBadge: RunningBadge | null;
   ctx: Ctx;
-}
-
-interface OwnWorkspaceSnapshot {
-  readonly kind: string;
-  readonly indicator: PluginWorkspaceSnapshot["indicator"];
-  readonly branch: string | null;
-  readonly additions: number | null;
-  readonly deletions: number | null;
-}
-
-/** Plain agent rows skip `useWorkspace` completely; only rows owning a foreign workspace subscribe. */
-export const AgentRow = memo(function AgentRow(props: AgentRowProps) {
-  const agentWsKey = props.ctx.agentWorkspace.get(props.node.key);
-  const agentWsRef = agentWsKey ? (props.ctx.workspaceRefs.get(agentWsKey) ?? null) : null;
-  const ownWorkspace = props.away && props.node.ownsWorkspace ? props.away : null;
-  const ownWsRef = ownWorkspace ? agentWsRef : null;
-  if (ownWorkspace && ownWsRef) {
-    return (
-      <AgentRowWithOwnWorkspace
-        {...props}
-        agentWsRef={agentWsRef}
-        ownWorkspace={ownWorkspace}
-        ownWsRef={ownWsRef}
-      />
-    );
-  }
-  return (
-    <AgentRowBody
-      {...props}
-      agentWsRef={agentWsRef}
-      ownWorkspace={ownWorkspace}
-      ownWsRef={ownWsRef}
-      ownWs={null}
-    />
-  );
-});
-
-function AgentRowWithOwnWorkspace(
-  props: AgentRowProps & { agentWsRef: WorkspaceRef | null; ownWorkspace: string; ownWsRef: WorkspaceRef },
-) {
-  const ownWs = useWorkspace(props.ownWsRef, (w) => ({
-    kind: w.kind,
-    indicator: w.indicator,
-    branch: w.branch,
-    additions: w.diffStat?.additions ?? null,
-    deletions: w.diffStat?.deletions ?? null,
-  }));
-  return <AgentRowBody {...props} ownWs={ownWs} />;
-}
-
-function AgentRowBody({
-  node,
-  depth,
-  open,
-  away,
-  lane,
-  runningBadge,
-  ctx,
-  agentWsRef,
-  ownWorkspace,
-  ownWsRef,
-  ownWs,
-}: AgentRowProps & {
-  agentWsRef: WorkspaceRef | null;
-  ownWorkspace: string | null;
-  ownWsRef: WorkspaceRef | null;
-  ownWs: OwnWorkspaceSnapshot | null;
 }) {
+  const agentWsKey = ctx.agentWorkspace.get(node.key);
+  const agentWsRef = agentWsKey ? ctx.workspaceRefs.get(agentWsKey) : undefined;
   const reference = ctx.agentRefs.get(node.key);
-  const pinned = useKeyed(ctx.topPinned, node.key) === true;
-  const levelPinned = useKeyed(ctx.levelPinned, node.key) === true;
+  const pinned = useKeyed(ctx.levelPinned, node.key) === true;
+  const chosen = useKeyed(ctx.mainChats, agentWsRef?.key ?? "");
+  const main = chosen ? chosen === node.key : !!node.primary;
   const agent = useAgent(reference ?? node.key, (a) => ({
     label: a.title ?? a.provider,
     title: a.title,
@@ -593,49 +515,32 @@ function AgentRowBody({
     cwd: a.cwd,
   }));
   const active = useKeyed(ctx.activeRow, node.key) === true;
+  const time = useKeyed(ctx.times, ctx.settings.showSessionTime ? node.key : "");
+  // Focus can show the main chat without its workspace header.
+  const underHeader = main && depth > 0 && (!ctx.focusedKey || ctx.focusedKey === agentWsKey);
+  const headerTime = useKeyed(ctx.times, underHeader && time && agentWsKey ? agentWsKey : "");
   const bucket = useKeyed(ctx.agentBuckets, reference?.key ?? "") ?? "done";
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
   const { t: te } = useTranslation(extText);
-  const summary = useKeyed(ctx.descendantSummary, node.key);
-  const hasActiveDescendants = summary?.hasActiveDescendants ?? false;
+  const summary = useKeyed(ctx.filtering ? ctx.searchSummary : ctx.descendantSummary, node.key);
+  const archiveScope = useKeyed(ctx.archiveStore ?? ctx.descendantSummary, node.key);
+  const hasActiveDescendants = archiveScope?.hasActiveDescendants ?? false;
   const target: ArchiveTarget | null = useMemo(
     () => (reference ? { kind: "agent", ref: reference } : null),
     [reference],
   );
   const rename = useAgentRename(reference ?? null, agent?.title ?? null, ctx.ownHost);
   const togglePin = () => {
-    if (reference) ctx.setTopPinned([reference.key], !pinned);
+    if (!reference) return;
+    ctx.setPins([reference.key], !pinned);
+    if (pinned && node.sourceParent && !ctx.nodeOpen.get(node.sourceParent)) {
+      ctx.toggleNode(node.sourceParent, true);
+    }
   };
-  const ownDiff =
-    ownWs && ownWs.additions !== null && ownWs.deletions !== null
-      ? { additions: ownWs.additions, deletions: ownWs.deletions }
-      : null;
-  const isOwnWorktree = !!ownWsRef && ownWs?.kind === "worktree";
-  const ownHasChanges = ownDiff !== null && ownDiff.additions + ownDiff.deletions > 0;
-  const cleanupTarget: ArchiveTarget | null = useMemo(
-    () =>
-      isOwnWorktree && ownWsRef
-        ? {
-            kind: "workspace",
-            ref: ownWsRef,
-            rootAgent: reference ?? null,
-            worktree: true,
-            hasChanges: ownHasChanges,
-          }
-        : null,
-    [isOwnWorktree, ownWsRef, reference, ownHasChanges],
-  );
-  const archive = useArchive(target);
-  const cleanup = useArchive(cleanupTarget);
+  const archive = useArchive(target, ctx.archiveGuard);
   const canArchive = agent ? !isAgentTurnActive(agent.status) && !hasActiveDescendants : false;
-  const canCleanUp =
-    isOwnWorktree && agent
-      ? ownWs!.indicator !== "running" && !isAgentTurnActive(agent.status) && !hasActiveDescendants
-      : false;
   const rowSelected = useKeyed(ctx.selectedRows, node.key) === true;
-  const ownTerminals = useKeyed(ctx.workspaceTerminals, ownWorkspace ?? "");
-  const hasTerminals = !!ownWorkspace && !!ownTerminals && ownTerminals.scripts.length + ownTerminals.terminals.length > 0;
   const worktree = useKeyed(ctx.worktrees, reference && agent ? worktreeKey(reference.hostId, agent.cwd) : "") ?? null;
   const branchesBelow = useKeyed(ctx.branchesBelow, node.key) ?? null;
   const setRowDescriptor = ctx.setRowDescriptor;
@@ -648,12 +553,12 @@ function AgentRowBody({
       key: node.key,
       kind: "agent",
       label: agent.label,
-      workspaceRef: node.ownsWorkspace ? agentWsRef : null,
+      workspaceRef: null,
       agentRef: reference,
       pinned,
       canArchive,
-      worktree: isOwnWorktree,
-      hasChanges: ownHasChanges,
+      worktree: false,
+      hasChanges: false,
       archiveTarget: target,
       activeTurn: isAgentTurnActive(agent.status),
       copyRefId: reference.id,
@@ -661,15 +566,11 @@ function AgentRowBody({
   }, [
     setRowDescriptor,
     node.key,
-    node.ownsWorkspace,
     agent?.label,
     agent?.status,
     pinned,
     reference,
-    agentWsRef,
     canArchive,
-    isOwnWorktree,
-    ownHasChanges,
     target,
   ]);
   useEffect(() => () => setRowDescriptor(node.key, null), [setRowDescriptor, node.key]);
@@ -683,24 +584,11 @@ function AgentRowBody({
       state={archive}
       title={agent.label}
       target={target}
-      descendants={totalChildren}
+      descendants={archiveScope?.totalCount ?? totalChildren}
       danger={false}
       p={p}
     />
   ) : null;
-  const cleanupModal = cleanup.confirming && cleanupTarget ? (
-    <ArchiveModal
-      state={cleanup}
-      title={agent.label}
-      warning={[t(cleanupTarget.hasChanges ? "archiveWorktreeChanges" : "archiveWorktree"), t("cleanUpWorktreeAgents")]
-        .map((part) => `• ${part}`)
-        .join("\n")}
-      danger
-      labels={{ heading: t("cleanUpWorktreeTitle"), icon: "FolderX", confirm: t("cleanUpWorktree"), pending: t("archiving"), cancel: t("cancel") }}
-      p={p}
-    />
-  ) : null;
-
   const buildMenuItems = (): ContextMenuItem[] => {
     const items: ContextMenuItem[] = [
       {
@@ -711,23 +599,30 @@ function AgentRowBody({
       },
       {
         id: "pin",
-        label: pinned ? te("unpin") : te("pin"),
+        label: pinned ? te("unpinLevel") : te("pinLevel"),
         icon: pinned ? "PinOff" : "Pin",
         separatorBefore: true,
         onPress: togglePin,
       },
-      levelPinItem(node.key, ctx, te),
     ];
-    if (settings.showPinnedSection) {
-      items.push({
-        id: "pin-group", label: te(pinned ? "pinGroupChoose" : "pinGroupAdd"), icon: "FolderInput",
-        onPress: () => ctx.choosePinGroup(reference.key, agent.label),
-      });
+    if (agentWsRef && agentWsRef.hostId === reference.hostId) {
+      const manual = chosen === node.key;
+      items.push({ id: "main-chat", label: te(manual ? "autoMainChat" : "setMainChat"),
+        icon: manual ? "RotateCcw" : "MessageSquare",
+        onPress: () => ctx.setMainChat(agentWsRef.key, manual ? null : node.key) });
     }
     if (ctx.focusedKey !== node.key) {
       items.unshift({ id: "focus-session", label: te("focusSession"), icon: "Focus", onPress: () => ctx.focusSession(node.key, agent.label) });
     }
-    addReadAction(items, node.key, bucket === "done" && ownWs?.indicator === "done" ? ownWsRef : null, ctx, t);
+    const unread = ctx.unreadUnder(node.key);
+    if (unread.length > 0) {
+      items.push({
+        id: "mark-read",
+        label: unread.length === 1 ? t("markRead") : t("markReadBelow", { n: unread.length }),
+        icon: "CheckCheck",
+        onPress: () => ctx.markRead(unread),
+      });
+    }
     items.push({
       id: "rename",
       label: t("rename"),
@@ -736,17 +631,6 @@ function AgentRowBody({
       disabledReason: rename.available ? undefined : t("renameOtherHost"),
       onPress: rename.begin,
     });
-    const foldCount = totalChildren + (runningBadge?.count ?? 0);
-    const foldOpen = totalChildren > 0 ? open : (runningBadge?.open ?? false);
-    const toggleFold = totalChildren > 0 ? () => ctx.toggleNode(node.key, true) : runningBadge?.toggle;
-    if (foldCount > 0 && toggleFold) {
-      items.push({
-        id: "toggle-children",
-        label: foldOpen ? te("collapseChildren", { n: foldCount }) : te("expandChildren", { n: foldCount }),
-        icon: foldOpen ? "ChevronUp" : "ChevronDown",
-        onPress: toggleFold,
-      });
-    }
     items.push(
       {
         id: "copy-path",
@@ -769,7 +653,7 @@ function AgentRowBody({
       },
       {
         id: "archive",
-        label: t("archive"),
+        label: t("archiveChat"),
         icon: "Archive",
         separatorBefore: true,
         disabled: !canArchive,
@@ -778,44 +662,32 @@ function AgentRowBody({
         onPress: archive.begin,
       },
     );
-    if (isOwnWorktree) {
-      items.push({
-        id: "clean-up-worktree",
-        label: t("cleanUpWorktree"),
-        icon: "FolderX",
-        disabled: !canCleanUp,
-        disabledReason: !canCleanUp ? te("archiveBlocked") : undefined,
-        danger: true,
-        onPress: cleanup.begin,
-      });
-    }
     return items;
   };
 
   const detailLines = (
     <>
-      <CardProject projectKey={pinnedProject(node, depth, ctx) ?? node.foreignProject} ctx={ctx} />
-      <CardBranch worktree={worktree} badge={badge} fallback={ownWs?.branch} p={p} />
+      {time ? <CardLine icon="Clock" p={p}>{te("sessionTimeDetail", { time: time.full })}</CardLine> : null}
+      <CardProject projectKey={pinnedProject(node, depth, ctx)} ctx={ctx} />
+      <CardBranch worktree={worktree} badge={badge} p={p} />
       <CardLine icon="Folder" p={p}>{agent.cwd}</CardLine>
-      {ownDiff ? <CardDiff additions={ownDiff.additions} deletions={ownDiff.deletions} p={p} /> : null}
-      <CardTerminals workspaceKey={ownWorkspace} ctx={ctx} />
     </>
   );
 
   const showHoverPin =
-    settings.hoverActions.includes("level-pin") && !archive.confirming && !cleanup.confirming && !rename.editing;
+    settings.hoverActions.includes("level-pin") && !archive.confirming && !rename.editing;
   const rowPin: RowPin = {
-    global: pinned,
-    level: levelPinned,
+    global: false,
+    trailing: true,
+    level: pinned,
     showOnHover: showHoverPin,
-    label: pinned ? te("unpin") : levelPinned ? te("unpinLevel") : te("pinLevel"),
-    onPress: pinned ? togglePin : () => ctx.toggleLevelPin(node.key),
+    label: pinned ? te("unpinLevel") : te("pinLevel"),
+    onPress: togglePin,
   };
 
   return (
     <>
     {modal}
-    {cleanupModal}
     {rename.editing ? <RenameModal state={rename} p={p} /> : null}
     <Row
       depth={depth}
@@ -823,11 +695,13 @@ function AgentRowBody({
       selected={rowSelected}
       onToggleSelect={() => ctx.toggleSelectRow(node.key)}
       pin={rowPin}
+      contextOnly={node.contextOnly}
       label={t("openAgentRow", { name: agent.label })}
+      hint={time ? te("sessionTimeDetail", { time: time.full }) : undefined}
       onPress={(e) => {
         if (ctx.handleRowSelect(node.key, readSelectionModifiers(e))) {
           if (ctx.openAgentRow) ctx.openAgentRow(reference);
-          else ctx.getView().navigation.openAgent(reference);
+          else ctx.beginNavigation().navigation.openAgent(reference);
         }
       }}
       onLongPress={() =>
@@ -848,34 +722,30 @@ function AgentRowBody({
       )}
       ctx={ctx}
     >
-      {(hovered) => {
-        const actions = hovered && !archive.confirming && !cleanup.confirming && !rename.editing;
+      {(hovered, pinButton) => {
+        const actions = hovered && !archive.confirming && !rename.editing;
         const title = (
           <Text numberOfLines={1} style={titleStyle(ctx, hovered || active, active)}>
             {agent.label}
+            {node.sourceParent ? <SourceParent parentKey={node.sourceParent} ctx={ctx} /> : null}
           </Text>
         );
         const layout = settings.rowLayout;
         const project = pinnedProject(node, depth, ctx);
-        const showTerminals = layout !== "quiet" && hasTerminals && settings.terminalDisplay === "chip";
         return (
           <>
             {badgeMode !== "hidden" && !active && worktree && badge?.tone === "linked" ? <WorktreeBar info={worktree} lane={lane} p={p} /> : null}
-            <ProviderMark provider={agent.provider} hostId={reference.hostId} p={ctx.p} />
+            {underHeader ? <Glyph name="MessageSquare" ctx={ctx} />
+              : <ProviderMark provider={agent.provider} hostId={reference.hostId} p={ctx.p} />}
             {renderSessionContent({
-              layout, g, p, title,
+              layout, g, p, title, time: time?.short === headerTime?.short ? undefined : time?.short, pinButton,
               status: bucket,
-              actions: actions ? <HoverActions items={buildMenuItems()} ctx={ctx} /> : null,
+              actions: actions ? <HoverActions items={buildMenuItems()} depth={depth} ctx={ctx} /> : null,
               capsule: <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />,
               project: project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null,
               worktree: worktree && badge && badgeMode !== "hidden"
                 ? { info: worktree, spec: badge, iconOnly: badgeMode === "icon" || !!lane?.joinAbove }
                 : null,
-              terminals: ownWorkspace && showTerminals
-                ? <TerminalChips workspaceKey={ownWorkspace} height={layout === "two-line" ? g.subLine : g.titleLine} ctx={ctx} />
-                : null,
-              foreign: node.foreignProject ? <ForeignProjectChip projectKey={node.foreignProject} ctx={ctx} /> : null,
-              diff: ownDiff,
               below: <BranchesBelow branches={branchesBelow} open={open} ctx={ctx} />,
             })}
           </>
@@ -884,7 +754,7 @@ function AgentRowBody({
     </Row>
     </>
   );
-}
+});
 
 // ── Running background work and provider sub-agents ────────────────────
 
@@ -894,6 +764,13 @@ function AgentRowBody({
  * branches first and how many more. Shown only while the row is collapsed: expanded, the nested
  * rows show their own badges and color bars.
  */
+/** A promoted child keeps a reference to the conversation that started it. */
+function SourceParent({ parentKey, ctx }: { parentKey: string; ctx: Ctx }) {
+  const parent = ctx.agentRefs.get(parentKey);
+  const title = useAgent(parent ?? parentKey, (a) => a.title ?? a.provider);
+  return title ? <Text style={{ color: ctx.p.muted, fontSize: ctx.g.subFontSize }}>  ↳ {title}</Text> : null;
+}
+
 export function BranchesBelow({ branches, open, ctx }: { branches: readonly BranchBelow[] | null; open: boolean; ctx: Ctx }) {
   const { t } = useTranslation(sidebarText);
   if (!branches || branches.length === 0) return null;

@@ -4,7 +4,7 @@ import { closedGroupKey, type ClosedPartition } from "../../shared/closed-sessio
 import type { CappedSessionsResult } from "../../shared/sidebar-logic";
 import { type TreeNode } from "../../shared/tree";
 import { capEntries, entryTrails, isWaitingEntry, runningOpenByDefault } from "../../shared/running-items";
-import { useKeyed } from "../keyed-store";
+import { useKeyed, EMPTY_KEYED_STORE } from "../keyed-store";
 import {
   type Trail,
   EMPTY_LAST_TRAIL,
@@ -17,18 +17,18 @@ import {
   type RunningBadge,
 } from "./context";
 import { DragItem } from "./row";
+import { WorkspaceLink } from "./workspace-links";
+import { WorkspacePanels } from "./workspace-tab-rows";
 import { ClosedGroupRow } from "./closed-group-row";
 import { SessionBatchRow } from "./batch-row";
 import { runningFoldKeys, useRunning, RunningRow, RunningMoreRow } from "./running";
 import { WorkspaceRow, AgentRow } from "./session-rows";
-import { NO_TERMINAL_ITEMS, TerminalMoreRow, TerminalRow } from "./terminal-rows";
+import { NO_TERMINAL_ITEMS } from "./terminal-rows";
 
-/** `place`: the workspace the parent row lives in, so a row names its own only when it differs. */
 export const Node = memo(function Node({
   node,
   group,
   depth,
-  place,
   trailContinues,
   trailLast,
   pinDrag,
@@ -38,7 +38,6 @@ export const Node = memo(function Node({
   /** The group it is dragged in: its parent's key, or its project's for a top row. */
   group: string;
   depth: number;
-  place: string | null;
   trailContinues: readonly boolean[];
   trailLast: boolean;
   pinDrag?: PinDrag;
@@ -47,36 +46,36 @@ export const Node = memo(function Node({
   const hasChildren = node.children.length > 0;
   const open = useKeyed(ctx.nodeOpen, hasChildren ? node.key : "") === true;
   const activeChildKey = useKeyed(ctx.activeNodeChild, hasChildren && !open ? node.key : "") ?? null;
-  const partition = useKeyed(ctx.closedPartitions, open && !ctx.filtering ? node.key : "");
+  const grouped = node.kind === "workspace" && node.primaryAgentKey;
+  const partition = useKeyed(ctx.closedPartitions, (open || grouped) && !ctx.filtering ? node.key : "");
+  const hasClosed = open && !!partition?.closed.length;
+  const mergedMain = partition?.mergedMain;
   const rawVisibleChildren = open
     ? (partition?.regular ?? node.children)
-    : hasChildren && ctx.settings.keepActiveVisibleWhenCollapsed && activeChildKey !== null
+    : node.kind === "agent" && hasChildren && ctx.settings.keepActiveVisibleWhenCollapsed && activeChildKey !== null
       ? node.children.filter((child) => child.key === activeChildKey)
       : NO_NODES;
   const childBatchKey = `${ctx.pinnedScope ? "pin:" : ""}node:${node.key}`;
   const cappedChildren = useKeyed(ctx.groupCaps, open && hasChildren ? childBatchKey : "") ?? null;
-  const hasVisibleChildren = (cappedChildren?.visible ?? rawVisibleChildren).length > 0;
+  const visibleChildren = cappedChildren?.visible ?? rawVisibleChildren;
+  const hasVisibleChildren = visibleChildren.length > 0;
+  const mainVisible = open && node.kind === "workspace" && !!node.primaryAgentKey &&
+    visibleChildren.some(child => child.key === node.primaryAgentKey);
   const lane = useKeyed(ctx.lanes, node.key) ?? null;
-  const here = node.kind === "workspace" ? node.key : (ctx.agentWorkspace.get(node.key) ?? place);
   const trail = useMemo<Trail>(() => ({ continues: trailContinues, last: trailLast }), [trailContinues, trailLast]);
   const childContinues = useMemo(() => [...trailContinues, !trailLast], [trailContinues, trailLast]);
   const target = useMemo(() => pinDrag?.target ?? { group, key: node.key }, [pinDrag, group, node.key]);
-  // Only this pin's own header initiates dragging. Children keep the inert pinned context.
+  // Dragging the header moves its entire pin. Children keep their workspace sibling list.
   const rowCtx = useMemo(() => pinDrag ? {
     ...ctx, register: pinDrag.ctx.register, pressed: pinDrag.ctx.pressed, dragItems: pinDrag.ctx.dragItems,
   } : ctx, [pinDrag, ctx]);
-  const runningRef = node.kind === "agent" ? ctx.agentRefs.get(node.key) : node.agentKey ? ctx.agentRefs.get(node.agentKey) : undefined;
+  // Keep a search path navigable without adding an unmatched parent's own jobs back in.
+  const agentKey = node.kind === "agent" ? node.key : node.agentKey ?? (open ? mergedMain : undefined);
+  const runningRef = agentKey && !node.contextOnly ? ctx.agentRefs.get(agentKey) : undefined;
   const running = useRunning(runningRef ?? null, ctx);
   const [showAllRunning, setShowAllRunning] = useState(false);
-  const [showAllTerminals, setShowAllTerminals] = useState(false);
-  const ownedWorkspaceKey =
-    node.kind === "workspace"
-      ? node.key
-      : node.ownsWorkspace && here !== null && here !== place
-        ? here
-        : null;
-  const terminalRowsEnabled = ctx.settings.terminalDisplay === "rows" && ownedWorkspaceKey !== null;
-  const workspaceTerminals = useKeyed(ctx.workspaceTerminals, terminalRowsEnabled ? ownedWorkspaceKey : "");
+  const workspaceKey = node.kind === "workspace" && ctx.settings.terminalDisplay === "rows" ? node.key : "";
+  const workspaceTerminals = useKeyed(ctx.workspaceTerminals, workspaceKey);
   const terminalItems = useMemo(
     () =>
       workspaceTerminals && (workspaceTerminals.scripts.length > 0 || workspaceTerminals.terminals.length > 0)
@@ -87,14 +86,16 @@ export const Node = memo(function Node({
         : NO_TERMINAL_ITEMS,
     [workspaceTerminals],
   );
-  const terminalRowCount = terminalRowsEnabled ? terminalItems.length : 0;
+  const terminalRowCount = terminalItems.length;
+  const tabs = useKeyed(ctx.workspaceTabs, node.kind === "workspace" && !ctx.filtering ? node.key : "");
+  const tabCount = tabs?.items.length ?? 0;
   const ownItemCount = running.length + terminalRowCount;
   // A row with nested sessions folds its running work and workspace terminals with them.
   // A row without folds them on its own: open by default while something works or a terminal is
   // open, folded when it only waits (a heartbeat).
   const runningKeys = runningFoldKeys(node.key, ctx.pinnedScope);
-  const ownDefaultOpen = runningOpenByDefault(running) || terminalRowCount > 0;
-  const ownWatchKey = ownItemCount > 0 && !hasChildren ? (ownDefaultOpen ? runningKeys.closed : runningKeys.opened) : "";
+  const ownDefaultOpen = runningOpenByDefault(running) || terminalRowCount > 0 || tabCount > 0;
+  const ownWatchKey = (ownItemCount > 0 || tabCount > 0) && !hasChildren ? (ownDefaultOpen ? runningKeys.closed : runningKeys.opened) : "";
   const ownGroupFlag = useKeyed(ctx.groupOpen, ownWatchKey) === true;
   const ownOpen = ownDefaultOpen ? !ownGroupFlag : ownGroupFlag;
   const toggleOwn = useCallback(
@@ -104,48 +105,52 @@ export const Node = memo(function Node({
   const focusedEntryKey = useKeyed(ctx.focusedSubagentEntry, runningRef?.key ?? "") ?? null;
   const holdsFocusedSubagent = focusedEntryKey !== null;
   const keepFocusedSubagentOpen = holdsFocusedSubagent && ctx.settings.keepActiveVisibleWhenCollapsed;
-  const runningShown = running.length > 0 && ((hasChildren ? open : ownOpen) || keepFocusedSubagentOpen);
-  const terminalsShown = terminalRowCount > 0 && (hasChildren ? open : ownOpen);
-  const terminalCap = ctx.settings.maxRunningRows;
-  const visibleTerminals =
-    !terminalsShown
-      ? NO_TERMINAL_ITEMS
-      : showAllTerminals || terminalItems.length <= terminalCap + 1
-        ? terminalItems
-        : terminalItems.slice(0, terminalCap);
-  const hiddenTerminals = terminalsShown ? Math.max(0, terminalItems.length - visibleTerminals.length) : 0;
+  // A sleeping heartbeat stays on the title calendar, with its detail action intact.
+  const rows = useMemo(() => mergedMain
+    ? running.filter(entry => entry.key === focusedEntryKey || entry.type !== "background" || entry.item.kind !== "heartbeat")
+    : running, [mergedMain, running, focusedEntryKey]);
+  const runningShown = rows.length > 0 && ((hasChildren ? open : ownOpen) || keepFocusedSubagentOpen);
+  const expanded = hasChildren ? open : ownOpen;
+  const panelGroup = expanded && (terminalRowCount || tabCount)
+    ? `${ctx.pinnedScope ? "pin:" : ""}panels:${node.key}` : "";
+  const panelsOpen = useKeyed(ctx.groupOpen, panelGroup) === true;
+  const focusedTerminalId = useKeyed(ctx.focusedTerminal, panelsOpen && terminalRowCount ? workspaceKey : "");
+  const activeWorkspace = useKeyed(ctx.activeRow, panelsOpen && tabs?.focusedTabId ? node.key : "");
+  const focusedTabId = activeWorkspace ? tabs?.focusedTabId ?? undefined : undefined;
   const capped = showAllRunning
-    ? { visible: running, hidden: 0 }
-    : capEntries(running, ctx.settings.maxRunningRows, focusedEntryKey);
-  const hasRowsAfterTerminals = hasVisibleChildren || !!partition;
-  const hasRowsAfterRunning = visibleTerminals.length > 0 || hasRowsAfterTerminals;
+    ? { visible: rows, hidden: 0 }
+    : capEntries(rows, ctx.settings.maxRunningRows, focusedEntryKey);
+  const hasPanels = !!panelGroup;
+  const hasRowsAfterRunning = hasVisibleChildren || hasPanels || hasClosed;
   const runningTrails = runningShown
     ? entryTrails(capped.visible, capped.hidden > 0 || hasRowsAfterRunning)
     : [];
-  const runningBadge = useMemo<RunningBadge | null>(
-    () =>
-      ownItemCount > 0
-        ? {
-            count: ownItemCount,
-            entries: running,
-            terminals: terminalItems,
-            active: running.filter((e) => !isWaitingEntry(e) && !(e.type === "subagent" && e.subagent.status === "failed")).length,
-            failedCount: running.filter((e) => e.type === "subagent" && e.subagent.status === "failed").length,
-            open: runningShown || terminalsShown,
-            toggle: hasChildren ? () => ctx.toggleNode(node.key, true) : toggleOwn,
-          }
-        : null,
-    [ownItemCount, running, terminalItems, runningShown, terminalsShown, hasChildren, toggleOwn, ctx, node.key],
-  );
+  const runningBadge = useMemo<RunningBadge | null>(() => {
+    if (!ownItemCount && !tabCount) return null;
+    let active = 0;
+    let failedCount = 0;
+    let scheduledCount = 0;
+    for (const entry of running) {
+      if (entry.type === "background" && entry.item.kind === "heartbeat") scheduledCount++;
+      else if (entry.type === "subagent" && entry.subagent.status === "failed") failedCount++;
+      else if (!isWaitingEntry(entry)) active++;
+    }
+    return {
+      count: ownItemCount, tabCount, entries: running, terminals: terminalItems,
+      active, failedCount, scheduledCount, open: runningShown || hasPanels,
+      toggle: hasChildren ? () => ctx.toggleNode(node.key, true) : toggleOwn,
+    };
+  }, [ownItemCount, tabCount, hasPanels, running, terminalItems, runningShown, hasChildren, toggleOwn, ctx, node.key]);
   // The row and everything under it move as one.
   return (
     <DragItem target={target} inset={ctx.g.slotX(depth) - 6} ctx={rowCtx}>
       <TrailContext.Provider value={trail}>
         <DragTargetContext.Provider value={target}>
           {node.kind === "workspace" ? (
-            <WorkspaceRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} ctx={rowCtx} />
+            <WorkspaceRow node={node} depth={depth} open={open} mainVisible={mainVisible} mergedMain={mergedMain}
+              panelFocused={!!focusedTabId || !!focusedTerminalId} lane={lane} runningBadge={runningBadge} ctx={rowCtx} />
           ) : (
-            <AgentRow node={node} depth={depth} open={open} away={here !== place ? here : null} lane={lane} runningBadge={runningBadge} ctx={rowCtx} />
+            <AgentRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} ctx={rowCtx} />
           )}
         </DragTargetContext.Provider>
       </TrailContext.Provider>
@@ -164,24 +169,6 @@ export const Node = memo(function Node({
           <RunningMoreRow hidden={capped.hidden} depth={depth + 1} onPress={() => setShowAllRunning(true)} ctx={ctx} />
         </TrailContext.Provider>
       ) : null}
-      {terminalsShown
-        ? visibleTerminals.map((item, i) => (
-            <TrailContext.Provider
-              key={`term:${item.ref.key}`}
-              value={{
-                continues: childContinues,
-                last: i === visibleTerminals.length - 1 && hiddenTerminals === 0 && !hasRowsAfterTerminals,
-              }}
-            >
-              <TerminalRow item={item} depth={depth + 1} ctx={ctx} />
-            </TrailContext.Provider>
-          ))
-        : null}
-      {terminalsShown && hiddenTerminals > 0 ? (
-        <TrailContext.Provider value={{ continues: childContinues, last: !hasRowsAfterTerminals }}>
-          <TerminalMoreRow hidden={hiddenTerminals} depth={depth + 1} onPress={() => setShowAllTerminals(true)} ctx={ctx} />
-        </TrailContext.Provider>
-      ) : null}
       {hasVisibleChildren ? (
         <ChildRows
           nodes={rawVisibleChildren}
@@ -189,14 +176,19 @@ export const Node = memo(function Node({
           batchKey={childBatchKey}
           group={node.key}
           depth={depth + 1}
-          place={here}
           continues={childContinues}
-          last={!partition}
+          last={!hasClosed && !hasPanels}
           ctx={ctx}
         />
       ) : null}
-      {partition ? (
-        <ClosedGroup parentKey={node.key} partition={partition} depth={depth + 1} place={here} continues={childContinues} ctx={ctx} />
+      {hasPanels ? (
+        <WorkspacePanels workspaceKey={node.key} group={panelGroup} open={panelsOpen}
+          terminals={terminalItems} tabs={tabs?.items ?? []} depth={depth + 1}
+          focusedTerminalId={focusedTerminalId} focusedTabId={focusedTabId}
+          continues={childContinues} last={!hasClosed} ctx={ctx} />
+      ) : null}
+      {hasClosed ? (
+        <ClosedGroup parentKey={node.key} partition={partition} depth={depth + 1} continues={childContinues} ctx={ctx} />
       ) : null}
     </DragItem>
   );
@@ -204,14 +196,13 @@ export const Node = memo(function Node({
 
 interface ChildListProps {
   depth: number;
-  place: string | null;
   continues: readonly boolean[];
   ctx: Ctx;
 }
 
 /** Both lists use the same batching and connector geometry, with independent limits. */
 const ChildRows = memo(function ChildRows({
-  nodes, capped, batchKey, group, depth, place, continues, last, ctx,
+  nodes, capped, batchKey, group, depth, continues, last, ctx,
 }: ChildListProps & {
   nodes: readonly TreeNode[];
   capped: CappedSessionsResult | null;
@@ -223,18 +214,26 @@ const ChildRows = memo(function ChildRows({
   const hasBatch = capped && (capped.hiddenCount > 0 || capped.canCollapse);
   return (
     <>
-      {visible.map((child, i) => (
-        <Node
+      {visible.map((child, i) => {
+        const trailLast = last && i === visible.length - 1 && !hasBatch;
+        if (child.kind === "workspace" && child.shortcut) {
+          const ref = ctx.workspaceRefs.get(child.key);
+          return ref ? (
+            <TrailContext.Provider key={child.key} value={{ continues, last: trailLast }}>
+              <WorkspaceLink reference={ref} depth={depth} ctx={ctx} />
+            </TrailContext.Provider>
+          ) : null;
+        }
+        return <Node
           key={child.key}
           node={child}
           group={group}
           depth={depth}
-          place={place}
           trailContinues={continues}
-          trailLast={last && i === visible.length - 1 && !hasBatch}
+          trailLast={trailLast}
           ctx={ctx}
-        />
-      ))}
+        />;
+      })}
       {hasBatch ? (
         <TrailContext.Provider value={{ continues, last }}>
           <SessionBatchRow
@@ -253,7 +252,7 @@ const ChildRows = memo(function ChildRows({
 });
 
 const ClosedGroup = memo(function ClosedGroup({
-  parentKey, partition, depth, place, continues, ctx,
+  parentKey, partition, depth, continues, ctx,
 }: ChildListProps & { parentKey: string; partition: ClosedPartition }) {
   const groupKey = closedGroupKey(parentKey, ctx.pinnedScope);
   const open = useKeyed(ctx.groupOpen, groupKey) === true;
@@ -281,7 +280,6 @@ const ClosedGroup = memo(function ClosedGroup({
           group={groupKey}
           batchKey={groupKey}
           depth={depth + 1}
-          place={place}
           continues={childContinues}
           last
           ctx={closedCtx}
@@ -295,16 +293,21 @@ export interface PinDrag { target: DragTarget; ctx: Ctx }
 
 /** A pinned row from the tree, with the rows under it, in the pinned section (see `pinnedCtx`). */
 export function PinnedTreeRow({ node, ctx, pinDrag }: { node: TreeNode; ctx: Ctx; pinDrag?: PinDrag }) {
+  // When both pin scopes are set, the copy under the project owns child drag targets.
+  // The top header still reorders through pinDrag and never shares its sibling list.
+  const mirrored = useKeyed(ctx.levelPinned, ctx.settings.pinnedLeaveProject ? node.key : "");
+  const memberCtx = useMemo(() => mirrored ? {
+    ...ctx, dragItems: EMPTY_KEYED_STORE, canDragSessions: false, register: () => {}, pressed: () => {},
+  } : ctx, [ctx, mirrored]);
   return (
     <Node
       node={node}
       group={PINNED_GROUP}
       pinDrag={pinDrag}
       depth={0}
-      place={null}
       trailContinues={EMPTY_LAST_TRAIL.continues}
       trailLast
-      ctx={ctx}
+      ctx={memberCtx}
     />
   );
 }

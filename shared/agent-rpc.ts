@@ -21,15 +21,14 @@ export const renameAgent = defineRpc({
   output: z.object({ ok: z.literal(true) }),
 });
 
-/**
- * Clears the unread mark of agents on the daemon this plugin runs in. The plugin SDK has no call
- * for it, so the server talks to its own daemon. Other hosts' agents are left alone: `done` false.
- */
+export const MAX_MARK_READ_AGENTS = 500;
+
+/** Clears unread marks on the local daemon or a host it has connected. */
 export const markAgentsRead = defineRpc({
   name: "agent.mark-read",
   input: z.object({
     hostId: projectHostIdSchema,
-    agentIds: z.array(z.string().min(1).max(256)).min(1).max(500),
+    agentIds: z.array(z.string().min(1).max(256)).min(1).max(MAX_MARK_READ_AGENTS),
   }),
   output: z.object({ done: z.boolean() }),
 });
@@ -54,11 +53,7 @@ export const providerSubagentSchema = z.object({
   updatedAt: z.string(),
 });
 
-/**
- * Lists live and failed provider sub-agents for parent sessions on this plugin's own host, filling
- * the gap where `getPaseoClient()` exposes `agent.provider_subagents.update` events but no list
- * call. Other hosts return `done: false` without touching any remote daemon.
- */
+/** Lists running and failed provider sub-agents for one host at a time. */
 export const listProviderSubagents = defineRpc({
   name: "agent.provider-subagents.list",
   input: z.object({
@@ -70,6 +65,21 @@ export const listProviderSubagents = defineRpc({
     subagents: z.record(z.string(), z.array(providerSubagentSchema)),
   }),
 });
+
+/** A host-wide lookup, restricted to agents with live background work. Never send prompts or run history. */
+export const listHeartbeats = defineRpc({
+  name: "agent.heartbeats.list",
+  input: z.object({ hostId: projectHostIdSchema, agentIds: z.array(z.string().min(1).max(256)).min(1) }),
+  output: z.object({
+    done: z.boolean(),
+    items: z.array(z.object({
+      agentId: z.string(), itemId: z.string(), name: z.string().nullable(),
+      createdAt: z.string(), nextRunAt: z.string().nullable(),
+    })),
+  }),
+});
+
+export type HeartbeatTime = z.infer<typeof listHeartbeats.output>["items"][number];
 
 export const backgroundWorkLogSliceSchema = z.object({
   chunk: z.string(),

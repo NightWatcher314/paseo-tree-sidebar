@@ -24,7 +24,7 @@ test("pin groups keep their own order and retain hidden hosts across moves, fold
   state = edit(state, { type: "create", id: "a", name: "  Alpha  ", key: local });
   state = edit(state, { type: "move-pin", key: offline, groupId: "a" });
   state = edit(state, { type: "create", id: "b", name: "Beta", key: legacy });
-  assert.deepEqual(state.topPins, [local, offline]);
+  assert.deepEqual(state.topPins, [local, offline, legacy]);
   state = edit(state, { type: "move-pin", key: other, groupId: "a", beforeKey: local });
   state = edit(state, { type: "move-pin", key: local, groupId: "a", beforeKey: null });
   state = edit(state, { type: "move-group", id: "b", beforeId: "a" });
@@ -41,7 +41,7 @@ test("pin groups keep their own order and retain hidden hosts across moves, fold
   state = edit(state, { type: "move-group", id: "b", beforeId: null });
   state = edit(state, { type: "delete", id: "a" });
   assert.deepEqual(state.pinGroups, [{ id: "b", name: "Work", collapsed: false, keys: [local] }]);
-  assert.deepEqual(state.topPins, [local, offline, other]);
+  assert.deepEqual(state.topPins, [local, offline, legacy, other]);
   assert.deepEqual(state.levelPins, []);
   assert.deepEqual(state.expandedNodes, []);
 });

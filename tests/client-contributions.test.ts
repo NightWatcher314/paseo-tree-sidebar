@@ -130,6 +130,39 @@ describe("contributed ids follow the app's rule (R-1)", () => {
   });
 });
 
+describe("host heading typography", () => {
+  test("the client registers one private Inter face on web and removes it on unload", () => {
+    class FontFace {
+      constructor(readonly family: string, readonly source: string, readonly options: { weight: string }) {}
+    }
+    const fonts = new Set<FontFace>();
+    const web = loadClient("client/web.ts", [], {
+      modules: {
+        "react-native": { Platform: { OS: "web" } },
+        "./fonts/inter-medium": loadClient("client/fonts/inter-medium.ts"),
+      },
+      globals: { FontFace, document: { fonts } },
+    });
+    const cleanup = loadEntry([], { "./client/web": web })(fakeClient().client);
+    assert.equal(fonts.size, 1);
+    const [face] = fonts;
+    assert.equal(face!.family, "TreeSidebarInter");
+    assert.equal(web.HOST_FONT_FAMILY.split(",")[0], face!.family);
+    assert.equal(face!.options.weight, "500");
+    assert.match(face!.source, /^url\(data:font\/woff2;base64,d09GMg/);
+    cleanup();
+    assert.equal(fonts.size, 0);
+  });
+
+  test("native uses the system face and registration needs no browser globals", () => {
+    for (const OS of ["ios", "android", "web"]) {
+      const web = loadClient("client/web.ts", [], { modules: { "react-native": { Platform: { OS } } } });
+      if (OS !== "web") assert.equal(web.HOST_FONT_FAMILY, undefined);
+      assert.equal(web.registerHostFont(), undefined);
+    }
+  });
+});
+
 describe("the optional worktree badge cannot take the client down (R-1, 6d13626)", () => {
   test("when the host refuses the badge, everything else still registers and the failure is only a warning", () => {
     const warnings: unknown[][] = [];

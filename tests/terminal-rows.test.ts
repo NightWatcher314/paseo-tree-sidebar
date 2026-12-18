@@ -58,6 +58,7 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
 
   test("TerminalRow renders terminal/script icon and title and opens the clicked terminal ref", () => {
     const opened: Any[] = [];
+    const folded: string[] = [];
     const snapshots = new Map<string, { title: string; isScript: boolean; createdAt: string | null }>([
       ["term:1", { title: "zsh", isScript: false, createdAt: "2026-12-11T10:00:00Z" }],
       ["script:1", { title: "", isScript: true, createdAt: null }],
@@ -84,12 +85,13 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
     const ctx = {
       p: { muted: "#888", foreground: "#111" },
       g: { titleLine: 18, titleFontSize: 13, subFontSize: 11 },
-      getView: () => ({ navigation: { openTerminal: (ref: Any) => opened.push(ref) } }),
+      toggleGroup: (key: string) => folded.push(key),
+      beginNavigation: () => ({ navigation: { openTerminal: (ref: Any) => opened.push(ref) } }),
       openContextMenu: () => {},
     };
 
     const termRef = { key: "term:1", id: "t1", hostId: "h1" };
-    const mTerm = mount(mod.TerminalRow, { item: { ref: termRef, isScript: false }, depth: 1, ctx });
+    const mTerm = mount(mod.TerminalRow, { item: { ref: termRef, isScript: false }, depth: 2, ctx });
     const termRow = mTerm.tree();
     assert.equal(termRow.props.label, "zsh");
     const termIcons = findElements(termRow.props.children(false), (el) => el.type === "Icon");
@@ -105,6 +107,7 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
     assert.equal(scriptIcons[0]?.props.name, "Play");
     scriptRow.props.onPress();
     assert.deepEqual(opened, [termRef, scriptRef]);
+    assert.deepEqual(folded, [], "switching terminals does not change panel disclosure");
   });
 
   test("Node folds workspace terminal rows through RowCapsule/runningBadge like sub-agents", async () => {
@@ -146,11 +149,8 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
           RunningMoreRow: "RunningMoreRow",
         },
         "./session-rows": { WorkspaceRow: "WorkspaceRow", AgentRow: "AgentRow" },
-        "./terminal-rows": {
-          NO_TERMINAL_ITEMS: [],
-          TerminalRow: "TerminalRow",
-          TerminalMoreRow: "TerminalMoreRow",
-        },
+        "./terminal-rows": { NO_TERMINAL_ITEMS: [] },
+        "./workspace-tab-rows": { WorkspacePanels: "WorkspacePanels" },
       },
     });
 
@@ -187,6 +187,9 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
       agentWorkspace: new Map(),
       agentRefs: new Map(),
       workspaceTerminals,
+      workspaceTabs: makeStore(),
+      focusedTerminal: makeStore(new Map([["ws:1", "t1"]])),
+      activeRow: makeStore(),
       groupOpen,
       focusedSubagentEntry,
       toggleGroup: (key: string) => {
@@ -203,7 +206,7 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
 
     const leafWsNode = { kind: "workspace", key: "ws:1", agentKey: null, children: [] };
     const ctxRows = makeCtx("rows");
-    const mLeaf = mount(nodeMod.Node, {
+    const leaf = {
       node: leafWsNode,
       group: "proj:1",
       depth: 0,
@@ -211,38 +214,41 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
       trailContinues: [],
       trailLast: true,
       ctx: ctxRows,
-    });
+    };
+    const mLeaf = mount(nodeMod.Node, leaf);
 
     // Open by default, exposing a collapsible badge with count=2 and active=0.
     let wsRow = findElements(mLeaf.tree(), (el) => el.type === "WorkspaceRow")[0];
     assert.equal(wsRow.props.runningBadge?.count, 2);
     assert.equal(wsRow.props.runningBadge?.active, 0);
     assert.equal(wsRow.props.runningBadge?.open, true);
-    assert.equal(findElements(mLeaf.tree(), (el) => el.type === "TerminalRow").length, 2);
+    const extras = findElements(mLeaf.tree(), el => el.type === "WorkspacePanels")[0];
+    assert.equal(extras.props.terminals.length, 2);
+    assert.equal(extras.props.open, false);
+    assert.equal(wsRow.props.panelFocused, false);
+    groupOpen.replace(new Map([["panels:ws:1", true]]));
+    mLeaf.update(leaf);
+    assert.equal(findElements(mLeaf.tree(), el => el.type === "WorkspacePanels")[0].props.focusedTerminalId, "t1");
+    assert.equal(findElements(mLeaf.tree(), el => el.type === "WorkspaceRow")[0].props.panelFocused, true);
+    mLeaf.update({ ...leaf, ctx: { ...ctxRows, pinnedScope: true } });
+    assert.equal(findElements(mLeaf.tree(), el => el.type === "WorkspacePanels")[0].props.open, false);
+    mLeaf.update(leaf);
 
     // Toggling folds the terminal rows using the shared run:<key>:closed fold key.
     wsRow.props.runningBadge.toggle();
     assert.deepEqual(toggledGroups, ["run:ws:1:closed"]);
-    mLeaf.update({
-      node: leafWsNode,
-      group: "proj:1",
-      depth: 0,
-      place: null,
-      trailContinues: [],
-      trailLast: true,
-      ctx: ctxRows,
-    });
+    mLeaf.update(leaf);
     wsRow = findElements(mLeaf.tree(), (el) => el.type === "WorkspaceRow")[0];
     assert.equal(wsRow.props.runningBadge?.count, 2);
     assert.equal(wsRow.props.runningBadge?.open, false);
-    assert.equal(findElements(mLeaf.tree(), (el) => el.type === "TerminalRow").length, 0);
+    assert.equal(findElements(mLeaf.tree(), (el) => el.type === "WorkspacePanels").length, 0);
 
     // With nested children, terminals fold with nodeOpen and toggle via toggleNode.
     const parentWsNode = {
       kind: "workspace",
       key: "ws:1",
       agentKey: null,
-      children: [{ kind: "agent", key: "a:1", ownsWorkspace: false, children: [] }],
+      children: [{ kind: "agent", key: "a:1", children: [] }],
     };
     const mParent = mount(nodeMod.Node, {
       node: parentWsNode,
@@ -256,7 +262,7 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
     const parentRow = findElements(mParent.tree(), (el) => el.type === "WorkspaceRow")[0];
     assert.equal(parentRow.props.runningBadge?.count, 2);
     assert.equal(parentRow.props.runningBadge?.open, false);
-    assert.equal(findElements(mParent.tree(), (el) => el.type === "TerminalRow").length, 0);
+    assert.equal(findElements(mParent.tree(), (el) => el.type === "WorkspacePanels").length, 0);
     parentRow.props.runningBadge.toggle();
     assert.deepEqual(toggledNodes, [["ws:1", true]]);
 
@@ -272,6 +278,6 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
     });
     const chipRow = findElements(mChip.tree(), (el) => el.type === "WorkspaceRow")[0];
     assert.equal(chipRow.props.runningBadge, null);
-    assert.equal(findElements(mChip.tree(), (el) => el.type === "TerminalRow").length, 0);
+    assert.equal(findElements(mChip.tree(), (el) => el.type === "WorkspacePanels").length, 0);
   });
 });

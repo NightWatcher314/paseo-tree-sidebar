@@ -138,14 +138,14 @@ export function useCapsulePopover(source: CapsuleSource | undefined, getTitle: (
     clear();
     if (open) timer.current = setTimeout(close, LEAVE_MS);
   };
+  const show = () => {
+    enter();
+    const trigger = ref.current as unknown as { getBoundingClientRect(): CardAnchor } | null;
+    setOpen(desktop && trigger ? trigger.getBoundingClientRect() : "sheet");
+  };
   const hover = () => {
     enter();
-    if (open) return;
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      const trigger = ref.current as unknown as { getBoundingClientRect(): CardAnchor } | null;
-      if (trigger) setOpen(trigger.getBoundingClientRect());
-    }, OPEN_MS);
+    if (!open) timer.current = setTimeout(show, OPEN_MS);
   };
   const longPress = (event: GestureResponderEvent) => {
     event.stopPropagation();

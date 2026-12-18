@@ -12,24 +12,26 @@ import {
   type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import { type WorktreeInfo } from "../../shared/project-rpc";
-import { type Lane, type TreeNode, type TreePointer } from "../../shared/tree";
+import { type Lane, type TreeNode } from "../../shared/tree";
 import { type SidebarGeometry, type SidebarSettings } from "../../shared/sidebar-settings";
 import { type CappedSessionsResult } from "../../shared/sidebar-logic";
 import { type DragItemState, type NodeDescendantSummary } from "../../shared/sidebar-perf";
 import { type Palette } from "../look";
+import type { ScheduledTask } from "../../shared/heartbeat-index";
+import type { Activity } from "../../shared/workspace-activity";
 import type { Bucket } from "../look";
 import { type ProviderSubagents } from "../running-items";
 import { type KeyedStore } from "../keyed-store";
+import type { SessionTime } from "../../shared/session-time";
 import { type ContextMenuItem } from "../sidebar/context-menu";
 import { type SelectedRowDescriptor } from "../sidebar/batch-actions";
 import { type SelectionModifiers } from "../../shared/sidebar-selection";
 import { type WorkspaceTerminals } from "../terminal-index";
+import type { ArchiveGuard } from "../sidebar/archive-guard";
+import type { WorkspaceTabs } from "../sidebar/workspace-tabs";
 import { type WorkspaceLayoutGetter } from "../workspace-layout";
 
 export const ROOT = "__root__";
-
-/** How long a row stays highlighted after a jump to it. */
-export const FLASH_MS = 1800;
 
 export const NEVER = () => false;
 
@@ -100,20 +102,25 @@ export interface Ctx {
   readonly focusedKey?: string;
   fullNodes: KeyedStore<TreeNode>;
   agentClosed: KeyedStore<boolean>;
+  /** Archive follows real agent ancestry even if a child is pinned elsewhere. */
+  archiveStore: KeyedStore<Pick<NodeDescendantSummary, "totalCount" | "hasActiveDescendants">>;
   agentDetails: KeyedStore<AgentDetails>;
+  times: KeyedStore<SessionTime>;
+  schedules: KeyedStore<readonly ScheduledTask[]>;
   choosePinGroup(key: string, label: string): void;
-  forgetWorkspacePin(workspaceKey: string): void;
   focusSession(key: string, label: string): void;
   closedPartitions: KeyedStore<ClosedPartition>;
   archiveClosedRows(keys: readonly string[], parentKey: string, beforeMs?: number): void;
-  /** Stable getter returning the latest PluginSidebarViewProps for event handlers (navigation, dismiss, active check). */
-  getView(): PluginSidebarViewProps;
+  /** Cancel any queued row tap before a direct navigation, such as opening a terminal or sub-agent. */
+  beginNavigation(): PluginSidebarViewProps;
   /** Opens a workspace row with immediate optimistic active highlight, prompt mobile dismiss, and lightweight cross-workspace navigation. */
-  openWorkspaceRow(
-    workspace: WorkspaceRef,
-    rootAgent?: AgentRef | null,
-    options?: { readonly allowLightweight?: boolean },
-  ): void;
+  openWorkspaceRow(workspace: WorkspaceRef, main?: AgentRef): void;
+  resumeWorkspace(workspace: WorkspaceRef): void;
+  openWorkspaceTab(workspace: WorkspaceRef, tabId: string): void;
+  closeWorkspaceTab(workspace: WorkspaceRef, tabId: string): void;
+  workspaceTabs: KeyedStore<WorkspaceTabs>;
+  focusedTerminal: KeyedStore<string>;
+  archiveGuard: ArchiveGuard;
   /** Opens an agent row with immediate optimistic active highlight and prompt mobile dismiss. */
   openAgentRow(agent: AgentRef): void;
   /** True when the host navigation object exposes `openProviderSubagent`. */
@@ -158,8 +165,9 @@ export interface Ctx {
   workspaceRefs: ReadonlyMap<string, WorkspaceRef>;
   projectRefs: ReadonlyMap<string, ProjectRef>;
   agentRefs: ReadonlyMap<string, AgentRef>;
+  agentProviders: ReadonlyMap<string, string>;
   /** Each agent’s own status, independent of folding and workspace activity. */
-  agentBuckets: KeyedStore<Bucket>;
+  agentBuckets: KeyedStore<Bucket | undefined>;
   /** Provider sub-agents (Claude Agent/Task/Workflow, Codex sub-threads) per host. */
   subagents: ProviderSubagents;
   agentWorkspace: ReadonlyMap<string, string>;
@@ -169,10 +177,11 @@ export interface Ctx {
   /** Aggregated descendant running/active/urgency summaries computed once at top level; rows read
    *  their own key (`useKeyed`) so a status change re-renders only the rows it touches. */
   descendantSummary: KeyedStore<NodeDescendantSummary>;
-  /** Projects that contain at least one pending-permission agent (value true), computed once at top level. */
-  projectPendingPermissions: KeyedStore<boolean>;
-  /** Most urgent workspace indicator per project computed once at top level. */
-  projectUrgent: KeyedStore<Bucket>;
+  /** Only matching descendants, for the fold button during search. */
+  searchSummary: KeyedStore<NodeDescendantSummary>;
+  /** Alert and progress counts in workspaces, by project. */
+  projectActivity: KeyedStore<Activity>;
+  workspaceActivity: KeyedStore<Activity>;
   /** Agents with background work. The value indicates whether their host is online. */
   backgroundWorkAgents: KeyedStore<boolean>;
   /** The git worktree of each session folder on the plugin's own host, keyed by `worktreeKey(hostId, cwd)`;
@@ -191,10 +200,12 @@ export interface Ctx {
   toggleGroup(key: string): void;
   /** Pinned within its level: first among its siblings (see `hoistLevelPins`), keyed by `node.key`. */
   levelPinned: KeyedStore<boolean>;
-  toggleLevelPin(nodeKey: string): void;
-  /** Pinned to the pinned section: keyed by agent ref key (saved in the sidebar state, #36). */
+  /** Top-level workspace membership, keyed by the host-scoped workspace ref. */
   topPinned: KeyedStore<boolean>;
-  setTopPinned(agentKeys: readonly string[], pinned: boolean): void;
+  setPins(keys: readonly string[], pinned: boolean): void;
+  mainChats: KeyedStore<string | null>;
+  setMainChat(workspaceKey: string, agentKey: string | null): void;
+  legacyPins: KeyedStore<boolean>;
   /** The chat folder's project, drawn as "General". */
   isChatProject(projectKey: string): boolean;
   /** Pre-partitioned `activeRoots` and `inactive` rows per `projectKey`, so `ProjectBlock` never re-filters. */
@@ -207,12 +218,6 @@ export interface Ctx {
   expandGroupAll(groupKey: string, count: number): void;
   /** Collapses `groupKey` back to `settings.maxVisibleSessions`. */
   collapseGroupBatch(groupKey: string): void;
-  /** True for the row briefly highlighted after a jump to it (a pointer row's root). */
-  flashing: KeyedStore<boolean>;
-  /** Opens the project, highlights the row and scrolls it into view. */
-  reveal(projectKey: string, rowKey: string): void;
-  /** Scrolls the list so the row's own line shows, when it is out of view. */
-  scrollToRow(key: string): void;
   openContextMenu(
     title: string,
     x: number,
@@ -227,10 +232,7 @@ export interface Ctx {
   inClosedGroup?: boolean;
   /** True while the sidebar search/filter bar is narrowing the visible tree. */
   filtering?: boolean;
-  /** True for ancestor-only rows kept visible as path context while filtering (dimmed slightly). */
-  filterDimmed?: KeyedStore<boolean>;
   /** True while project headers show up/down buttons instead of their rows. */
-  reordering: boolean;
   startReorder(): void;
   /** Moves a project one place up (-1) or down (+1). */
   moveProject(key: string, delta: -1 | 1): void;
@@ -278,7 +280,6 @@ export interface Ctx {
   markUnread(workspace: WorkspaceRef): void;
 }
 
-export const NO_POINTERS: readonly TreePointer[] = [];
 
 export const NO_NODES: readonly TreeNode[] = [];
 
@@ -290,6 +291,7 @@ export const EMPTY_MID_TRAIL: Trail = { continues: [], last: false };
 export const PINNED_GROUP = "pinned";
 
 export interface RunningBadge {
+  readonly tabCount?: number;
   readonly count: number;
   readonly entries: readonly RunningEntry[];
   readonly terminals: readonly WorkspaceTerminalRowItem[];
@@ -297,6 +299,7 @@ export interface RunningBadge {
   readonly active: number;
   /** Provider sub-agents that failed. */
   readonly failedCount: number;
+  readonly scheduledCount: number;
   /** Whether the running rows are shown; the capsule's chevron says so. */
   readonly open: boolean;
   /** Folds or opens them: the row with its nested sessions, or the running rows alone. */

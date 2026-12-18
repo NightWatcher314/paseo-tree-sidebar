@@ -23,25 +23,29 @@ Client state is strictly partitioned by update frequency and blast radius:
 
 | Tier | What lives here | Mechanism | Blast radius on change |
 | :--- | :--- | :--- | :--- |
-| **1. Stabilized Host Boundaries** | `settings`, `g` (geometry), `p` (palette) | Value-comparison refs (`sameSidebarSettings` in `useSidebarSettingsValues`, `useStablePalette` in `client/look.ts`); `g` depends only on `settings.densityPreset` and `settings.fontScale` | Recomputes only when an actual value changes |
-| **2. Cold Structural `Ctx`** | Tree topology (`blocks`, `*Refs`, `agentWorkspace`, `workspaceProject`), layout flags (`compact`, `reordering`, `selectionActive`, `canDragSessions`), stable store handles & callbacks | `useMemo` in `client/nested-sidebar.tsx` | Full tree (only on structural topology or mode changes) |
-| **3. Per-Key Reactive Stores** | Active row/path, descendant summaries, urgency, pending permissions, background work, worktrees, terminals, lanes, branches below, batch caps, project partitions, project index, collapse/open state (`projectOpen`, `nodeOpen`, `groupOpen`), pins (`levelPinned`, `topPinned`), selection, drag offsets, flash | Per-key bucketed `KeyedStore` (`client/keyed-store.ts`): `useKeyedStore`, `useDerivedKeyedStore`, `createKeyedStore`, `mapKeyedStoreKey` | **O(changed keys)** — only the 1–2 rows subscribed to changed keys re-render; `Ctx` stays identical |
-| **4. Headless Bridges & Ref Callbacks** | 60s worktree polling (`WorktreeBridge`), 30s retitle polling (`RetitleBridge`), terminal stream (`TerminalIndexWatcher`), provider sub-agents (`useProviderSubagents`), event handlers (`toggle*`, `moveProject`, `drag*`, `markRead`, `reveal`) | Null-rendering sibling components writing directly to `MutableKeyedStore` / ref stores; zero-dep `useCallback` reading `ctxHandlersRef` | **0 renders of `NestedSidebar`** for background polling, terminal churn, and sub-agent events |
+| **1. Stabilized Host Boundaries** | `settings`, `g` (geometry), `p` (palette) | Value-comparison refs (`sameSidebarSettings` in `useSidebarSettingsValues`, `useStablePalette` in `client/look.ts`); `g` depends on density, font scale, base font size and whether host headings are visible | Recomputes only when an actual value changes |
+| **2. Cold Structural `Ctx`** | Tree topology (`blocks`, `*Refs`, `agentWorkspace`, `workspaceProject`), layout flags (`compact`, `selectionActive`, `canDragSessions`), stable store handles & callbacks | `useMemo` in `client/nested-sidebar.tsx` | Full tree when a structural prop changes |
+| **3. Per-Key Reactive Stores** | Active row/path, descendant summaries, urgency, pending permissions, background work, worktrees, terminals, lanes, branches below, batch caps, project partitions, project index, collapse/open state (`projectOpen`, `nodeOpen`, `groupOpen`), pins (`levelPinned`, `topPinned`), selection, drag offsets | Per-key bucketed `KeyedStore` (`client/keyed-store.ts`): `useKeyedStore`, `useDerivedKeyedStore`, `createKeyedStore`, `mapKeyedStoreKey` | **O(changed keys)** — only the 1–2 rows subscribed to changed keys re-render; `Ctx` stays identical |
+| **4. Headless Bridges & Ref Callbacks** | 60s worktree polling (`WorktreeBridge`), 30s retitle polling (`RetitleBridge`), terminal stream (`TerminalIndexWatcher`), provider sub-agents (`useProviderSubagents`), event handlers (`toggle*`, `moveProject`, `drag*`, `markRead`) | Null-rendering sibling components writing directly to `MutableKeyedStore` / ref stores; stable callbacks from `useRowActions` | **0 renders of `NestedSidebar`** for background polling, terminal churn, and sub-agent events |
+
+`useRowContext` compares the actual fields passed to rows by identity. Keep each input stable
+and replace maps on content changes. `useRowActions` owns the ref-backed event and lookup
+functions. A fold or drag must read current state without replacing every row’s callbacks.
 
 ## 3. Hard Invariants
 
 Follow these rules in every client change:
 
-1. **Never pass raw host hook objects into `useMemo`, `Ctx`, or memoized children.** Always stabilize `useSettings()` via `sameSidebarSettings` and `theme.colors` via `useStablePalette`. Derive geometry from `settings.densityPreset`, not `settings`. Pass `getView` / `KeyedStore`s / stable callbacks to `PinnedSection`, `GeneralPlaceholder`, and rows instead of raw `view`.
+1. **Never pass raw host hook objects into `useMemo`, `Ctx`, or memoized children.** Always stabilize `useSettings()` via `sameSidebarSettings` and `theme.colors` via `useStablePalette`. Derive geometry from `settings.densityPreset`, not `settings`. Pass `beginNavigation` / `KeyedStore`s / stable callbacks to `PinnedSection`, `GeneralPlaceholder`, and rows instead of raw `view`.
 2. **Never add per-key lookup closures backed by mutable state to `Ctx`.** Functions like `isProjectOpen(k)`, `isNodeOpen(k)`, `isLevelPinned(k)`, or `isTopPinned(k)` invalidate `Ctx` on every toggle. Expose a `KeyedStore` (or `useDerivedKeyedStore`) and read it with `useKeyed(store, key)`. Pass `""` when inactive so `useKeyed` registers zero listeners.
 3. **Never put background polling, high-frequency streams, or per-row RPCs in `NestedSidebar` or tree rows.**
    - Isolate `useQuery` intervals and event streams in headless bridges (`WorktreeBridge`, `RetitleBridge`, `TerminalIndexWatcher`) or ref-backed per-key stores (`useProviderSubagents`). Never call `useRetitleAvailable()` inside `NestedSidebar`, `useBatchController`, or row components — read from `RetitleBridge`'s ref-backed callback instead.
    - Never call `useOwnHost()` inside row, project-header, or bridge hooks — compute `ownHost` once in `NestedSidebar` and pass `ctx.ownHost` / `ownHost`.
-   - Never fire per-row `providerSubagents.list()` RPCs on mount (`useSeedSubagents` in rows causes an N+1 WebSocket storm on Paseo 0.19+); seed only active/non-done parent sessions from top-level batch/bounded sync hooks (`useSyncOwnHostSubagents`, `useSyncRemoteHostSubagents`) deduplicated per `syncEpoch`.
+   - Never fire per-row `providerSubagents.list()` RPCs on mount (`useSeedSubagents` in rows causes an N+1 WebSocket storm on Paseo 0.19+); seed active and tracked parent sessions through `useSyncHostSubagents` in batches of up to 200, deduplicated per host and `syncEpoch`.
 4. **Minimize Paseo collection & entity subscriptions and lazy-mount inactive surfaces.**
-   - Pack immutable structural relations into one `useWorkspaces` and one `useAgents` query, and derive unread keys for `useMarkReadFromSet` from `agentsByStatus` instead of running a separate `useAgents` scan.
+   - Pack immutable structural relations into one `useWorkspaces` and one `useAgents` query, and derive unread keys for `useMarkRead` from `agentsByStatus` instead of running a separate `useAgents` scan.
    - Use `< / >` comparator functions (`compareCreatedDesc`, `compareCreatedAsc`, `comparePinnedDesc`, `compareDisplayNameAsc`) instead of tuple `orderBy` strings.
-   - Never call `useWorkspace` or `useAgent` unconditionally on rows that do not own that entity (split into conditional inner components, as in `WorkspaceRow`, `AgentRow`, `PinnedRow`, `PointerRow`, and `PointedAgentRow`).
+   - Never call `useWorkspace` or `useAgent` unconditionally on rows that do not own that entity. Workspace actions and terminal subscriptions belong to workspace rows. A conversation only subscribes to its own agent.
    - Lazy-mount modals (`ArchiveModal`, `RenameModal`, `BatchArchiveModal`, `BatchBroadcastModal`) only while open, and skip mounting empty sections (`GeneralPlaceholder` once General exists, `HiddenProjects` when empty).
 5. **Every expandable list must be bounded.** Both active project roots, child sub-trees, and `Inactive` groups must go through `capSessionNodes` + `SessionBatchRow`. When an explicit bulk action ("Archive all") requires all descriptors, expand via `expandGroupAll`.
 6. **Cap animations and share native drivers.**
@@ -50,7 +54,7 @@ Follow these rules in every client change:
 7. **Disable desktop-only interaction overhead on `compact` (mobile) and keep clicks zero-overhead.**
    - When `compact` is true: do not attach `PanResponder`, `useDragSource`, `DragItem` subscriptions/refs, `scrollEventThrottle={16}` `onScroll` handlers (use `onMomentumScrollEnd`/`onScrollEndDrag`), or pointer hover handlers (including in `PinnedRow`).
    - On desktop, measure sibling drag rects (`measureGroup`) only inside `onPanResponderGrant` once drag crosses threshold — never on pointer-down (`pressed`).
-   - Route row switches through `createRowNavigationController` (`client/row-navigation.ts`): paint the optimistic active row immediately in `activeRowStore`, trigger `view.dismiss()` immediately on compact layouts, yield one animation frame so feedback paints before heavy route/workspace mounts block JS, and use Paseo's lightweight `navigation.openWorkspace` for cross-workspace switches into single-agent workspaces.
+   - Route row switches through `createRowNavigationController` (`client/row-navigation.ts`). Update `activeRowStore` immediately. Desktop navigates on the next frame. On compact layouts call `view.dismiss()` right away, let the drawer start, then queue navigation outside the second frame callback. A new tap or disposal cancels pending work at any stage. Call `beginNavigation()` before a direct action such as opening a terminal or provider sub-agent. Use `navigation.openWorkspace` for workspace titles and `navigation.openAgent` for explicit chat actions. A single `useSidebarFocus` subscription to the active local layout distinguishes terminal, file and diff focus from chat focus. Connected hosts fall back to the host-provided active reference.
    - Keep Shift+Click `anchor` updates in a ref when outside selection mode (`shouldCommitSelectionState`), and defer full-tree `activePath` derivations with `useDeferredValue` so switching sessions never triggers synchronous full-tree recomputation on the navigation frame.
 
 ## 4. Verification Checklist
@@ -58,24 +62,64 @@ Follow these rules in every client change:
 Before merging any client change:
 
 - Run `npm run typecheck && npm run typecheck:tests && npm test`.
+- **Use Paseo's built-in sidebar as the performance baseline.** Follow the
+  [paired comparison](sidebar-benchmark.md#compare-with-paseos-built-in-sidebar) for navigation,
+  rendering, subscription and list changes. Compare the same task on the same build and data.
+  Record the native results alongside Tree Sidebar, including any slower stage.
 - Verify `tests/sidebar-optimizations.test.ts` (Sections 9, 10, and 11) and `tests/running-items.test.ts` pass without loosening invariants.
 - For any new field added to `Ctx`, confirm which tier it belongs to: if it changes per-row or more often than tree topology, it must be a `KeyedStore` or a stable ref-backed callback.
 
 ## 5. Session views
 
-- `useTreeData` builds the complete forest. `useSessionStatus` groups agent snapshots using
+- Index workspace and agent groups separately. A chat arriving or changing its parent must not
+  invalidate workspace references and restart the full panel layout scan. Reuse the ordered
+  project array while every project object remains in its original position. Reuse the node
+  index for pins, workspace links and read actions. Only search needs a separate match index.
+- `useTreeData` builds one root per workspace. Resuming a chat can change the timestamp reported by
+  the host. The tree depends on sibling order within each workspace. A chat moving past a chat in
+  another workspace must not invalidate the whole tree or its workspace-to-project map. `shared/workspace-tree.ts` attaches conversations
+  directly in display order, cutting cycles within a workspace. Cross-workspace dispatches
+  create shortcuts without duplicating conversations. Multi-chat roots expose a primary
+  child. `placeConversationPins` projects the pinned branch once before filtering and pagination.
+  `archiveLineage` independently follows the original agent graph for cascade counts and guards.
+- `useSessionStatus` collects active turn keys and per-host subagent candidates during the
+  status pass. `WorktreeBridge` watches those keys and refreshes local directories when a
+  turn finishes. Keep this state in the bridge so an unchanged Git result costs no root render.
+- `useSessionStatus` groups agent snapshots using
   `shared/session-status.ts`. Only closed sessions include the activity time in their group key.
   Display buckets drive filter matches. Lifecycle flags independently block unsafe archive actions.
   A tab can update labels and initialize a provider without starting a turn. The previous committed
   status map preserves closed membership across that transition for the mounted sidebar. The original
   activity time controls sorting only. Loaded history and its ancestors cannot be group-archived.
-- Background work has two independent properties. Presence in `backgroundWorkMap` protects
-  a cached task from archive. Its boolean value controls whether its host can be subscribed to.
-  A host can disappear between React render and effect setup. Handle that race at the SDK
-  call for each host so healthy hosts continue delivering events.
+- `leadingActivity` in `shared/workspace-activity.ts` returns ordered marks for input and failure,
+  falling back to unread when both are absent. Progress adds one mark, running before waiting.
+  `workspaceBuckets` counts chats. Project, host and pin group headers count each workspace
+  once per displayed category.
+  The native indicator covers cold starts. Projects use their visible roots after pin placement
+  and filtering, before pagination and host folding. The host sums workspace counts across
+  projects. `useKeyedStore(source, same)` compares entries only on a change of source.
+- `SessionTimeBridge` only mounts when **Show last activity** is enabled. One SDK collection
+  groups chat activity by minute. Preserve the observed timestamp of closed chats opened for
+  reading. Each workspace displays the latest activity among its own chats, including folded
+  chats. Cross-workspace links, terminals and scheduled tasks do not contribute. One timer
+  updates calendar labels at local midnight. The `times` store publishes changed keys without
+  feeding minute changes into the tree or sort index. A host can also update activity on
+  metadata changes. These timestamps are distinct from the last user prompt.
+- `HeartbeatBridge` queries only online hosts with live background work. The plugin projects
+  active agent-targeted schedules to task identity, display name, creation and next firing time.
+  Trigger changes are refreshed just after the next firing, with a five-minute fallback for
+  cadence edits. On a failed read the bridge retries and can reuse the same host's last successful
+  records for up to ten minutes. Offline hosts are removed immediately. The schedule index follows
+  each visible chat to its workspace, including folded rows and excluding search-only ancestors.
+  It never changes activity sorting or project counts. A live item is required for a stop action.
+- Grouping creation times lets last-input sorting reuse the primary chat order query.
+  Other modes use a direct reference sort. An unrelated branch change preserves project aliases.
+  A postorder pass scores each node once and retains nodes whose child order is unchanged.
+  Only pin roots actually displayed receive their independent nested pages.
 - Focus projects a branch from the sorted forest before hiding pinned roots or applying search.
   Each frame keeps local fold overrides and the previous filter, page limits and scroll offset.
   Pin changes still persist. The full forest owns manual order cleanup, even while focused.
+- Cached background task counts remain in `backgroundWorkMap` for archive protection when a host disconnects. Only the per-agent online flag controls live subscriptions. Recheck availability at subscription setup to cover connections lost since render.
 - `useSessionVisibility` partitions closed branches before pagination and provides the same
   visible order to selection. Search and disabling `groupClosedSessions` bypass this partition. `closed-archive.tsx` resolves
   the chosen agent references without mounting hidden rows and rechecks branch membership and
@@ -84,14 +128,75 @@ Before merging any client change:
   descriptors and batch actions. `useSidebarDrag` writes directly to the drag item store.
   `renderSessionContent` and `SessionCapsule` are shared by real rows and the settings preview.
 
-See [list sizing and virtualization](sidebar-benchmark.md) for the benchmark and its limits.
+### Background output and batch operations
+
+- Only the elapsed label ticks each second. `TaskOutput` owns follow mode and the scroll
+  position. Schedule the next output read after the current one settles. Keep the offset
+  while hidden or offline. Ignore late replies from a previous task and allow the final
+  file write to settle before reading the tail.
+- `BatchDialog` shares confirmation and result controls. Retry explicit errors only. Archive
+  still rechecks the reviewed scope, runs sequentially and records undo for successful
+  workspaces. Broadcast refreshes each target before sending and uses at most three workers.
+- The settings page shares field bindings and presets with the quick controls. Keep the
+  filter grid stable during local text edits and apply filtering on the existing commit delay.
+
+### Workspace tabs and archive checks
+
+- A workspace title opens its main chat through native agent navigation. The automatic
+  root stays stable during timestamp refreshes. The optional `mainChats` mapping uses
+  host-scoped workspace and chat ref keys. Only resolve choices against the full current
+  ownership index. Retain absent choices so undo and reconnect can restore them.
+  `primaryAgentKey` points to the chosen destination, which can be nested. Keep the
+  original root's structural flag and ordering separate from the visible main-chat label.
+  Workspace icons and fallback titles follow the destination. A direct resume uses the
+  host layout or a still-open tab remembered just before the most recent title click.
+  Workspace archive navigation, document selection and pinned order remain independent.
+- `useWorkspaceTabs` shares the active layout subscription with focus. Seed local layouts
+  in batches of 24 on topology changes. Opening or closing the first or last document changes
+  tree membership. All other title, dirty and focus updates go to that workspace's keyed store.
+  Never look up another host's workspace by local ID. Mount panel lists only
+  when their group opens. Page all documents in sets of 24 and highlight the focused item
+  in place. Only the group header toggles disclosure. Keep panel counts separate from chat counts.
+- Outside search, `workspaceRows` merges an unpinned direct main chat without children
+  into its workspace title. The title owns its running rows and calendar. Dispatch shortcuts
+  share the child cap, observe the target’s keyed activity and stay outside range selection.
+  Only fully closed, unoccupied destinations can move to Closed. Their shortcuts carry a
+  null archive time. Neither these display rows nor the merged title change the source tree.
+- Resolve tab IDs again before focusing or closing them. Preserve Paseo's close confirmation
+  and its Explorer overlay. Use the existing paint-first row controller on compact screens.
+- `LiveWorkspaceBridge` combines local browser activity with terminal membership. Render only
+  membership changes at the root. Verify archive candidates on each affected host at review
+  and confirmation. Older or unreachable browser services return unknown. Skip those hosts
+  in inactive batches. Never initialize browsers or read their web pages for this operation.
+- Archive each workspace once, including when one of its chats is selected too. Direct
+  conversation archives leave workspace navigation to Paseo. Only confirmed workspace results
+  participate in recent-workspace navigation and native undo. Do not override later navigation.
+
+See [sidebar benchmarks](sidebar-benchmark.md) for the built-in comparison and list sizing measurements.
 
 ## 6. Pinned groups and capsule details
 
-- `shared/pin-layout.ts` projects saved member keys onto the complete tree. Agent ref keys
-  are host-scoped. Legacy workspace pins have a separate `ws:` prefix. Missing hosts leave
-  their keys in storage. Each group's activity counts a shared descendant once. Manual group
-  and member ordering uses separate drag targets and never writes project or sibling order.
+- The `sidebar` settings document stores `hostIcons` by server ID. Supported marks are
+  `Laptop`, `Cpu`, `Bot`, `SquareTerminal` and the default `Server`. The mapping is shared
+  by the section headers and filters. Paseo's per-device host appearance is separate.
+- `outerX` anchors host headings and ungrouped pins. Project headers and their tree rails
+  start at `x0`, one density step inward when host sections are visible and at `outerX` otherwise.
+  Host and project labels share the same size and line height. Only host icons are two
+  points larger. Host labels use weight 500, projects 600. Desktop and web register a
+  private Inter Medium Latin face for host names. Native clients use the system font.
+- `pinnedGeometry` positions the provider and descendants together. Pin roots omit elbow
+  buttons and expose Unpin on hover or in their menu. Pinned chats show a trailing button.
+  Selection outlines are absolute so they never shift the tree.
+- `shared/pin-layout.ts` resolves plugin and native pins against the complete tree. Top pins and
+  group members use `ws:` followed by a host-scoped workspace key. `resolve-pins` converts known
+  legacy agent refs on the daemon, preserving unknown refs and coalescing duplicate workspaces.
+  `levelPins` holds chat refs, explicit `project:<workspace key>` entries and earlier raw workspace
+  priorities. Empty legacy rows fall back to Inactive until content returns. Keep the record for
+  undo, skip it in inactive archives, and allow an explicit project pin to keep an empty workspace.
+  Apply workspace priorities before capping. An explicit project pin keeps its slot in top-only mode.
+  The project copy owns child drag registration. Neither placement changes native tabs.
+  The main tree and pinned section use the same node fold keys. Their closed groups and pages
+  remain independent. Range selection follows the visible pages, counting mirrored rows once.
 - `sidebar.state.change` applies gestures to the latest daemon state. The client serializes
   its pending gestures and reapplies them after each acknowledgement. The older whole-state
   RPC preserves group definitions when the payload omits them.
@@ -99,4 +204,38 @@ See [list sizing and virtualization](sidebar-benchmark.md) for the benchmark and
   directory subscription keeps start times, wait counts and recognized failure categories
   in a keyed store. Elapsed timers belong to the current detail page. The desktop popover
   uses the browser top layer to retain React handlers outside the clipped sidebar. Compact
-  layouts and browsers without that facility use a long-press sheet.
+  layouts and browsers without that facility use a sheet. Each workspace and chat has a
+  single fold button in its trailing capsule. Apply hover and press colors to that button alone.
+  A calendar appears only when there are no activity marks. Keep totals and the full set of
+  states and schedules in the details opened by hover or long press.
+
+## 7. Row layout, search and dragging
+
+- Single-line dispatch and panel rows center their icons, text and actions vertically. Multi-line
+  session rows align to the first line so additional details stay below the provider mark.
+- The first line in `renderSessionContent` reserves at least the status mark height, including
+  while hover actions replace that mark. The chat pin comes before the capsule so the click
+  target stays put. Group hover controls use the scaled title line. The Inactive and Closed
+  headers therefore stay the same height with or without the archive action.
+- `useSearchCollapse` starts new results expanded and isolates changes to that query. The
+  activity capsule, worktree summary and read actions skip ancestors marked `contextOnly` while
+  following their children. Archive checks use the complete tree.
+  Hidden projects contribute only their visible pins to focus and search.
+- The header subscribes to provider names only when needed. The dock preference is a
+  separate device setting. Search, previews and the order editor share one lazy metadata
+  index. Count statuses on the complete in-scope tree before pins move or results paginate.
+  Reuse descendant summaries when no query or provider needs individual chat matches.
+  `partitionWorkspaceRoots` governs the list, inactive preview and sibling editor.
+- Mount the sort panel and its order editor on demand. Use the same controls in settings.
+  Edit a 30-row page at a time. Drafts follow stable project keys and real sibling groups.
+  Merge changed slots into their latest lists at commit. Keep absent keys in place.
+  `project.order.nodes.commit` saves all touched groups in one serialized update.
+  Apply the corresponding manual sort mode after acknowledgement. If this second operation
+  fails, keep the order and explain how to activate it. Pin placement updates both fields in
+  one settings revision. No settings migration is required.
+- On desktop, take the original web rectangles at drag grant before applying transforms.
+  `mergeVisibleOrder` preserves the slots for rows outside the visible page. An Inactive
+  group reads its own `idle:<projectKey>` order before capping. Loose workspace pins and
+  local chat pins move relative to a neighbor in the same list. The daemon applies
+  `move-scoped-pin` to the latest saved list and skips a stale gesture after an unpin.
+  Native-only workspace pins retain their native order. Compact layouts use menus.

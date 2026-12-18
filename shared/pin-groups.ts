@@ -4,8 +4,13 @@ export const PIN_GROUP_NAME_LIMIT = 64;
 const groupName = z.string().trim().min(1).max(PIN_GROUP_NAME_LIMIT);
 const key = z.string().min(1);
 
-/** Agent keys are host-scoped refs. Original Paseo workspace pins use a separate namespace. */
+/** Keep workspace pins distinct from legacy host-scoped agent keys. */
 export const workspacePinKey = (workspaceKey: string) => `ws:${workspaceKey}`;
+/** Project pins apply to a workspace even when empty. Older, unscoped priorities
+ * applied to the conversation then occupying its row. */
+export const projectPinKey = (workspaceKey: string) => `project:${workspaceKey}`;
+export const isProjectPin = (key: string) => key.startsWith("project:");
+export const projectPinWorkspace = (key: string) => isProjectPin(key) ? key.slice(8) : key;
 export const isWorkspacePin = (pinKey: string) => pinKey.startsWith("ws:");
 export const newPinGroupId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 

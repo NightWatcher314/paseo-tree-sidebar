@@ -71,9 +71,10 @@ test("sidebar settings: spacing comes from the density preset, and geometry clam
   const g = computeGeometry(defaults);
   assert.equal(g.indentStep, 16);
   assert.equal(g.maxIndentDepth, 4);
-  assert.equal(g.slotX(0), 24);
-  assert.equal(g.slotX(1), 40);
-  assert.equal(g.slotX(4), 88);
+  assert.equal(g.x0, 10);
+  assert.equal(g.slotX(0), 18);
+  assert.equal(g.slotX(1), 34);
+  assert.equal(g.slotX(4), 82);
   // Depths beyond maxIndentDepth clamp to maxIndentDepth.
   assert.equal(g.slotX(6), g.slotX(4));
   assert.equal(g.connectorX(7), g.connectorX(4));
@@ -163,12 +164,11 @@ const sampleTree: ProjectTree[] = [
           {
             kind: "agent",
             key: "ag:1a",
-            ownsWorkspace: false,
             children: [
-              { kind: "agent", key: "ag:1a1", ownsWorkspace: false, children: [] },
+              { kind: "agent", key: "ag:1a1", children: [] },
             ],
           },
-          { kind: "agent", key: "ag:1b", ownsWorkspace: false, children: [] },
+          { kind: "agent", key: "ag:1b", children: [] },
         ],
       },
       { kind: "workspace", key: "ws:2", agentKey: "ag:2", children: [] },
@@ -202,6 +202,27 @@ test("active path preservation reveals only active branch through collapsed proj
   // Turning off keepActiveVisible hides everything when collapsed.
   assert.deepEqual(visibleRootsForProject(sampleTree[0], false, active, false), []);
   assert.equal(countAllDescendants(sampleTree[0].roots[0]), 3);
+});
+
+test("activity sorting reads each node once and reuses unchanged branches", () => {
+  let root: TreeNode = { kind: "agent", key: "leaf", children: [] };
+  for (let i = 1; i < 300; i++) root = { kind: "agent", key: String(i), children: [root] };
+  const meta = new Map<string, NodeMeta>();
+  let reads = 0;
+  meta.get = (key) => {
+    reads++;
+    return { lastPromptMs: 0, lastActivityMs: key === "leaf" ? 100 : 1, createdMs: 1 };
+  };
+  const other: TreeNode = { kind: "agent", key: "other", children: [] };
+  const [first, second] = sortTreeNodesByMode([other, root], "last_activity", meta);
+  assert.equal(reads, 301);
+  assert.equal(first, root);
+  assert.equal(second, other);
+  const changed: TreeNode = { ...other, key: "parent", children: [other, root] };
+  const [sorted] = sortTreeNodesByMode([changed], "last_activity", meta);
+  assert.notEqual(sorted, changed);
+  assert.equal(sorted!.children[0], root);
+  assert.equal(changed.children[0], other, "sorting preserves manual order in the source graph");
 });
 
 test("last_prompt vs last_activity vs manual sorting", () => {

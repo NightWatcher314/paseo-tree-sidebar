@@ -4,11 +4,22 @@ import { chatText } from "../client/chat-strings.ts";
 import { sidebarText } from "../client/sidebar-strings.ts";
 import { extText } from "../client/sidebar/ext-strings.ts";
 
+import { workspaceTabText } from "../client/sidebar/workspace-tab-strings.ts";
+import { contextMenuText } from "../client/sidebar/context-menu-strings.ts";
+import { filterGridText } from "../client/sidebar/filter-grid-strings.ts";
+import { orderText } from "../client/sidebar/order-strings.ts";
+import { viewOptionsText } from "../client/sidebar/view-options-strings.ts";
+
 type Table = Readonly<Record<string, Readonly<Record<string, string>>>>;
 const tables: Record<string, Table> = {
   sidebarText: sidebarText.resources as Table,
   chatText: chatText.resources as Table,
   extText: extText.resources as Table,
+  workspaceTabText: workspaceTabText.resources as Table,
+  contextMenuText: contextMenuText.resources as Table,
+  filterGridText: filterGridText.resources as Table,
+  viewOptionsText: viewOptionsText.resources as Table,
+  orderText: orderText.resources as Table,
 };
 
 const languages = ["en", "ko", "zh", "zh-CN"];
