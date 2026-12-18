@@ -7,6 +7,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-18
+
 ### Fixed
 
 - Sort independent chats in a workspace by each branch’s activity when **Last activity** is selected. The workspace title keeps opening the same chat (#29).
@@ -620,7 +622,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.20.1
 [0.20.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.20.0
 [0.19.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.19.0
 [0.18.3]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.3
