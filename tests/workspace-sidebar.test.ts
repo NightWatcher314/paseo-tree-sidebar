@@ -6,7 +6,7 @@ import { applySidebarAction, EMPTY_COLLAPSE_STATE, resolveWorkspacePins, setScop
 import { workspacePinKey } from "../shared/pin-groups.ts";
 import { buildPinLayout, pinnedWorkspaceKeys } from "../shared/pin-layout.ts";
 import { archiveLineage, computeDescendantSummaries, type AgentStatusEntry } from "../shared/session-status.ts";
-import { partitionClosedSessions } from "../shared/closed-sessions.ts";
+import { partitionClosedSessions, workspaceRows } from "../shared/closed-sessions.ts";
 import { computeActivePath, visibleChildrenForNode, sortTreeNodesByMode } from "../shared/sidebar-logic.ts";
 import { loadClient } from "./helpers/client-sandbox.ts";
 import { createProjectOrderCache, reuseProjectList } from "../shared/sidebar-perf.ts";
@@ -160,6 +160,31 @@ test("automatic order keeps local pins newest first, then the main chat, without
   assert.deepEqual(keys(nodes), ["solo", "w"]);
   assert.deepEqual(keys(nodes[1]!.children), ["d", "b", "a", "c"]);
   assert.deepEqual(keys(projected[0]!.roots[0]!.children), ["d", "b", "a", "c"]);
+});
+
+test("last activity ranks independent chats by their own branches without changing the workspace destination", () => {
+  const { base, input } = tree([["a", "w"], ["b", "w"], ["worker", "w", "b"], ["x", "solo"]]);
+  const times = new Map<string, number>([["a", 100], ["b", 300], ["worker", 200], ["x", 250]]);
+  const render = (pinned: string[] = []) => {
+    const meta = new Map([...times, ["w", Math.max(...times.values())] as const].map(([key, n]) =>
+      [key, { lastActivityMs: n, lastPromptMs: 0, createdMs: 1 }]));
+    const roots = hoistLevelPins(sortTreeNodesByMode(base[0]!.roots, "last_activity", meta),
+      levelPinRanks(pinned, input.agentWorkspace), false);
+    const workspace = roots[0]!;
+    assert.ok(workspace.kind === "workspace" && workspace.key === "w" && workspace.primaryAgentKey === "a");
+    const projection = workspaceRows([{ projectKey: "p", roots }], new Map(), key => pinned.includes(key),
+      () => false, "last_activity").get("w");
+    return keys(projection?.regular ?? workspace.children);
+  };
+  assert.deepEqual(render(), ["b", "a"]);
+  times.set("a", 400);
+  assert.deepEqual(render(), ["a", "b"]);
+  times.set("worker", 500);
+  assert.deepEqual(render(), ["b", "a"]);
+  assert.deepEqual(render(["a"]), ["a", "b"]);
+  const solo = tree([["a", "w"], ["worker", "w", "a"]]).base;
+  const projected = workspaceRows(solo, new Map(), () => false, () => false, "last_activity");
+  assert.equal(projected.get("w")?.mergedMain, "a", "a single root and its workers still share the title");
 });
 
 test("an unrelated resume preserves the rendered order of a sorted multi-chat project", () => {

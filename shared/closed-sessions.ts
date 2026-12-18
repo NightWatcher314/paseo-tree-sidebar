@@ -1,4 +1,5 @@
-import type { ActivePath } from "./sidebar-logic";
+import type { SidebarSortMode } from "./sidebar-settings";
+import { ranksWorkspaceChats, type ActivePath } from "./sidebar-logic";
 import type { AgentStatusEntry } from "./session-status";
 import type { ProjectTree, TreeNode } from "./tree";
 
@@ -75,6 +76,7 @@ export function workspaceRows(
   partitions: ReadonlyMap<string, ClosedPartition>,
   isPinned: (key: string) => boolean,
   isFinished: (key: string) => boolean,
+  sortMode?: SidebarSortMode,
 ): ReadonlyMap<string, ClosedPartition> {
   const rows = new Map(partitions);
   for (const block of blocks) for (const root of block.roots) {
@@ -82,7 +84,9 @@ export function workspaceRows(
     const partition = partitions.get(root.key);
     const children = partition?.regular ?? root.children;
     // Keep an explicit pin or a separate branch accessible in its original place.
-    const main = children.find(child => child.key === root.primaryAgentKey);
+    // A merged chat cannot occupy its own position in an activity-sorted list.
+    const main = ranksWorkspaceChats(root, sortMode)
+      ? undefined : children.find(child => child.key === root.primaryAgentKey);
     const mergedMain = main && !main.children.length && !isPinned(main.key) ? main.key : undefined;
     if (!mergedMain && !root.linkedWorkspaces?.length) continue;
     const regular = children.filter(child => child.key !== mergedMain);

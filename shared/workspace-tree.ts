@@ -75,7 +75,7 @@ export function buildWorkspaceTree(input: TreeInput): ProjectTree[] {
     const children = chats.length === 1
       ? [{ ...first, primary: true, children: [] }, ...first.children]
       : [{ ...first, primary: true }, ...chats.slice(1)];
-    block.roots.push({ kind: "workspace", key, agentKey: null, primaryAgentKey: first.key,
+    block.roots.push({ kind: "workspace", key, agentKey: null, primaryAgentKey: first.key, multipleRoots: chats.length > 1,
       children, ...(outgoing && { linkedWorkspaces: [...outgoing] }) });
   }
   return [...projects.values()];

@@ -130,6 +130,11 @@ function sortScore(meta: NodeMeta | undefined, mode: Exclude<SidebarSortMode, "m
   return Math.max(meta.lastActivityMs || meta.lastPromptMs || meta.createdMs, below);
 }
 
+/** Only independent chats compete with the original initiator for a position. */
+export function ranksWorkspaceChats(node: TreeNode, mode: SidebarSortMode | undefined): boolean {
+  return mode === "last_activity" && node.kind === "workspace" && !!node.multipleRoots;
+}
+
 /** Visit each conversation once. Preserve row references when the order inside them stays put. */
 export function sortTreeNodesByMode(
   nodes: readonly TreeNode[],
@@ -137,16 +142,19 @@ export function sortTreeNodesByMode(
   nodeMeta: ReadonlyMap<string, NodeMeta>,
 ): TreeNode[] {
   if (mode === "manual") return [...nodes];
-  const visit = (siblings: readonly TreeNode[]): { rows: TreeNode[]; best: number } => {
+  const visit = (siblings: readonly TreeNode[], peers = false): { rows: TreeNode[]; best: number } => {
     let best = 0;
     const scored = siblings.map((node) => {
-      const nested = node.children.length ? visit(node.children) : null;
+      const nested = node.children.length
+        ? visit(node.children, ranksWorkspaceChats(node, mode))
+        : null;
       const score = sortScore(nodeMeta.get(node.key), mode, node.kind === "workspace", nested?.best ?? 0);
       best = Math.max(best, score);
       const changed = nested && nested.rows.some((child, i) => child !== node.children[i]);
       return { node: changed ? { ...node, children: nested.rows } : node, score };
     });
     scored.sort((a, b) => {
+      if (peers) return b.score - a.score;
       const primary = Number(b.node.kind === "agent" && !!b.node.primary) - Number(a.node.kind === "agent" && !!a.node.primary);
       return primary || b.score - a.score;
     });

@@ -58,8 +58,8 @@ export function useSessionVisibility({
           isLevelPinned(key) || isTopPinned(key)) return false;
       const target = nodeByKey.get(key);
       return !!target && dispatchEnded(target, agentStatus, backgroundWorkMap);
-    });
-  }, [nodeByKey, occupied, openTabWorkspaceKeys, workspaceStatus, fullBlocks, agentStatus,
+    }, settings.sortMode);
+  }, [settings.sortMode, nodeByKey, occupied, openTabWorkspaceKeys, workspaceStatus, fullBlocks, agentStatus,
     isLevelPinned, isTopPinned, backgroundWorkMap, archiveBranches, descendantSummary, filtering, chosen, settings.groupClosedSessions]);
   const protectedHistory = useMemo(() => protectViewedHistory(closed, activePath), [closed, activePath]);
   const closedStore = useKeyedStore(protectedHistory, sameClosedPartition);

@@ -7,6 +7,11 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- Sort independent chats in a workspace by each branch’s activity when **Last activity** is selected. The workspace title keeps opening the same chat (#29).
+- Dismiss an archive confirmation when its target changes. Show the chat name alongside a different workspace name when confirming an archive of a single-chat row (#29).
+
 ## [0.20.0] - 2026-12-18
 
 ### Added
