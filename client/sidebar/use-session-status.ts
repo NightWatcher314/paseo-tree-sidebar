@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useAgents, useWorkspaces } from "@getpaseo/plugin/client";
-import { shareUnchanged } from "../../shared/sidebar-perf";
+import { computeRunningProjectRoots, sameStringList, shareUnchanged } from "../../shared/sidebar-perf";
 import {
   archiveLineage, agentStatusKey, parseAgentStatusKey, preserveClosedHistory, displayBucket,
   computeDescendantSummaries, sameDescendantSummary, type AgentStatusEntry,
@@ -77,6 +77,11 @@ export function useSessionStatus(
     () => workspaceBuckets(tree, agentStatus, descendantSummary, native),
     [tree, agentStatus, descendantSummary, native],
   );
+  const runningRootsByProject = useMemo(
+    () => computeRunningProjectRoots(tree, agentStatus, descendantSummary, workspaceStatus),
+    [tree, agentStatus, descendantSummary, workspaceStatus],
+  );
+  const runningProjectRootsStore = useKeyedStore(runningRootsByProject, sameStringList);
 
   const backgroundWorkAgentsStore = useKeyedStore(backgroundOnline, Object.is);
 
@@ -91,6 +96,6 @@ export function useSessionStatus(
 
   return {
     agentStatus, activeTurns, subagentCandidates, descendantSummary, unreadAgents, summaryStore, workspaceStatus, native, agentBuckets,
-    backgroundWorkAgentsStore, backgroundWorkMap, agentClosed, agentDetails, archiveBranches, archiveStore,
+    backgroundWorkAgentsStore, backgroundWorkMap, runningRootsByProject, runningProjectRootsStore, agentClosed, agentDetails, archiveBranches, archiveStore,
   };
 }

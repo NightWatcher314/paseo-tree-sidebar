@@ -243,7 +243,7 @@ export function NestedSidebar(
   );
   const {
     agentStatus, activeTurns, subagentCandidates, descendantSummary, unreadAgents, summaryStore, workspaceStatus, native, agentBuckets,
-    backgroundWorkAgentsStore, backgroundWorkMap, agentClosed, agentDetails, archiveBranches, archiveStore,
+    backgroundWorkAgentsStore, backgroundWorkMap, runningRootsByProject, runningProjectRootsStore, agentClosed, agentDetails, archiveBranches, archiveStore,
   } = useSessionStatus(tree, agentParent, onlineHostsSet);
 
   // Only workspace membership affects the tree. Other terminal updates go directly to rows.
@@ -666,7 +666,7 @@ export function NestedSidebar(
     displayBlocks, fullBlocks: completeBlocks, visiblePins, filtering, focused, settings, batchLimits, setBatchLimits,
     manualOrders: settings.sortMode === "manual" ? order.nodes : undefined,
     grouping: visibleGrouping,
-    activePath, backgroundWorkMap, archiveBranches, isProjectOpen, collapse, mainChats,
+    activePath, backgroundWorkMap, runningRootsByProject, archiveBranches, isProjectOpen, collapse, mainChats,
   });
   const { request: closedRequest, archiveClosedRows, cancel: cancelClosedArchive } = useClosedArchive(closedStore);
   const allLiveSessionKeys = useMemo(() => {
@@ -823,6 +823,7 @@ export function NestedSidebar(
     activeRow: activeRowStore,
     activeWorkspaceProject: activeWorkspaceProjectStore,
     activeProjectRoot: activeProjectRootStore,
+    runningProjectRoots: runningProjectRootsStore,
     activeNodeChild: activeNodeChildStore,
     activeSubagent: activeSubagentStore,
     focusedSubagentEntry: focusedSubagentEntryStore,

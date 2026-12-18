@@ -32,6 +32,7 @@ interface VisibilityOptions {
   activePath: ActivePath;
   archiveBranches: ReadonlyMap<string, Pick<NodeDescendantSummary, "totalCount" | "hasActiveDescendants">>;
   backgroundWorkMap: ReadonlyMap<string, number>;
+  runningRootsByProject?: ReadonlyMap<string, readonly string[]>;
   isProjectOpen(key: string): boolean;
   collapse: SidebarCollapseController;
 }
@@ -40,7 +41,7 @@ interface VisibilityOptions {
 export function useSessionVisibility({
   nodeByKey, openTabWorkspaceKeys, occupied, displayBlocks, fullBlocks, visiblePins, manualOrders,
   filtering, focused, settings, batchLimits, setBatchLimits,
-  grouping, activePath, backgroundWorkMap, archiveBranches, isProjectOpen, collapse, mainChats,
+  grouping, activePath, backgroundWorkMap, runningRootsByProject, archiveBranches, isProjectOpen, collapse, mainChats,
 }: VisibilityOptions) {
   const { agentStatus, descendantSummary, workspaceStatus, isLevelPinned, isTopPinned } = grouping;
   const chosen = useMemo(() => new Set(mainChats?.values()), [mainChats]);
@@ -170,6 +171,17 @@ export function useSessionVisibility({
     });
   }, []);
 
+  const runningRootSetByProject = useMemo(() => {
+    if (!settings.keepRunningVisibleWhenCollapsed || !runningRootsByProject?.size) {
+      return undefined;
+    }
+    const sets = new Map<string, ReadonlySet<string>>();
+    for (const [projectKey, keys] of runningRootsByProject) {
+      if (keys.length > 0) sets.set(projectKey, new Set(keys));
+    }
+    return sets.size > 0 ? sets : undefined;
+  }, [settings.keepRunningVisibleWhenCollapsed, runningRootsByProject]);
+
   const visibleRowKeys = useMemo(() => {
     // Use the same caps as Node, including the independent "closed" pages under a pin.
     const page = (pinned: boolean) => (key: string, nodes: readonly TreeNode[]) => {
@@ -187,7 +199,7 @@ export function useSessionVisibility({
     };
     const rows = flattenVisibleRowKeys(
       displayBlocks, isProjectOpen, collapse.isNodeOpen,
-      activePath, settings.keepActiveVisibleWhenCollapsed, page(false),
+      activePath, settings.keepActiveVisibleWhenCollapsed, page(false), runningRootSetByProject,
     );
     if (!visiblePins) return rows;
     const roots = [
@@ -201,7 +213,7 @@ export function useSessionVisibility({
     );
     return [...new Set([...pinned, ...rows])];
   }, [displayBlocks, visiblePins, isProjectOpen, collapse.isNodeOpen, collapse.isGroupOpen,
-    activePath, settings.keepActiveVisibleWhenCollapsed, groupCapsMap]);
+    activePath, settings.keepActiveVisibleWhenCollapsed, groupCapsMap, runningRootSetByProject]);
   return { projectPartitionsStore, groupCapsStore, closedStore, visibleRowKeys,
     expandGroupBatch, expandGroupAll, collapseGroupBatch };
 }

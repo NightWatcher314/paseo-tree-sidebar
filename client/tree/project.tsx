@@ -35,12 +35,30 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
   const { t } = useTranslation(sidebarText);
   const chat = ctx.isChatProject(project.projectKey);
   const activeRootKey = useKeyed(ctx.activeProjectRoot, project.projectKey) ?? null;
+  const runningRootKeys = useKeyed(
+    ctx.runningProjectRoots,
+    !open && ctx.settings.keepRunningVisibleWhenCollapsed ? project.projectKey : "",
+  ) ?? null;
   const partition = useKeyed(ctx.projectPartitions, open ? project.projectKey : "") ?? null;
-  const shownRoots = open
-      ? project.roots
-      : ctx.settings.keepActiveVisibleWhenCollapsed && activeRootKey !== null
-        ? project.roots.filter((root) => root.key === activeRootKey)
-        : NO_NODES;
+  const shownRoots = useMemo(() => {
+    if (open) return project.roots;
+    const keepActive = ctx.settings.keepActiveVisibleWhenCollapsed && activeRootKey !== null;
+    const runningSet =
+      ctx.settings.keepRunningVisibleWhenCollapsed && runningRootKeys && runningRootKeys.length > 0
+        ? new Set(runningRootKeys)
+        : null;
+    if (!keepActive && !runningSet) return NO_NODES;
+    return project.roots.filter(
+      (root) => (keepActive && root.key === activeRootKey) || Boolean(runningSet?.has(root.key)),
+    );
+  }, [
+    open,
+    project.roots,
+    ctx.settings.keepActiveVisibleWhenCollapsed,
+    ctx.settings.keepRunningVisibleWhenCollapsed,
+    activeRootKey,
+    runningRootKeys,
+  ]);
   const activeRoots = open ? (partition?.activeRoots ?? shownRoots) : shownRoots;
   const empty = !activeRoots.length && !project.roots.length && !project.movedOut;
   // General's empty workspaces are chats never started (each new chat opens one): not worth a row.

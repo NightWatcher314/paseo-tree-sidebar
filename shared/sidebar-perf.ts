@@ -1,6 +1,12 @@
 // Pure sidebar performance helpers: coarse activity bucketing and O(N) tree status aggregation.
 import type { Lane, ProjectTree, TreeNode } from "./tree";
 import type { WorktreeInfo } from "./project-rpc";
+import type { Activity } from "./workspace-activity";
+import {
+  displayBucket,
+  type AgentStatusEntry,
+  type NodeDescendantSummary,
+} from "./session-status";
 export {
   computeDescendantSummaries,
   sameDescendantSummary,
@@ -235,4 +241,79 @@ export function shareUnchanged<V>(
 /** The branches shown on a row's line: the first `max`, and how many more there are. */
 export function shownBranches<T>(branches: readonly T[], max = 2): { shown: readonly T[]; more: number } {
   return branches.length <= max ? { shown: branches, more: 0 } : { shown: branches.slice(0, max), more: branches.length - max };
+}
+
+export function isNodeRunningOrActiveWork(
+  node: TreeNode,
+  agentStatus: ReadonlyMap<string, AgentStatusEntry>,
+  descendantSummary: ReadonlyMap<string, NodeDescendantSummary>,
+  workspaceActivity?: Activity,
+): boolean {
+  if (node.contextOnly) return false;
+  if (
+    workspaceActivity?.some(
+      (mark) => mark.bucket === "running" || mark.bucket === "waiting" || mark.bucket === "needs_input",
+    )
+  ) {
+    return true;
+  }
+  const ownAgentKey = node.kind === "agent" ? node.key : (node.agentKey ?? node.primaryAgentKey ?? null);
+  if (ownAgentKey) {
+    const status = agentStatus.get(ownAgentKey);
+    if (status) {
+      const bucket = displayBucket(status);
+      if (
+        status.activeTurn ||
+        status.pendingPermission ||
+        bucket === "running" ||
+        bucket === "waiting" ||
+        bucket === "needs_input"
+      ) {
+        return true;
+      }
+    }
+  }
+  const summary = descendantSummary.get(node.key);
+  if (!summary) return false;
+  return (
+    summary.hasActiveDescendants ||
+    summary.runningCount > 0 ||
+    summary.waitingCount > 0 ||
+    summary.needsCount > 0 ||
+    summary.hasPendingPermission
+  );
+}
+
+/**
+ * Computes which root session keys in each project currently hold running, waiting, or
+ * needs-input work so folded projects can reveal active-execution rows without showing idle rows.
+ */
+export function computeRunningProjectRoots(
+  blocks: readonly ProjectTree[],
+  agentStatus: ReadonlyMap<string, AgentStatusEntry>,
+  descendantSummary: ReadonlyMap<string, NodeDescendantSummary>,
+  workspaceStatus?: ReadonlyMap<string, Activity>,
+): ReadonlyMap<string, readonly string[]> {
+  const map = new Map<string, readonly string[]>();
+  for (const block of blocks) {
+    const keys: string[] = [];
+    for (const root of block.roots) {
+      if (isNodeRunningOrActiveWork(root, agentStatus, descendantSummary, workspaceStatus?.get(root.key))) {
+        keys.push(root.key);
+      }
+    }
+    if (keys.length > 0) {
+      map.set(block.projectKey, keys);
+    }
+  }
+  return map;
+}
+
+export function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }

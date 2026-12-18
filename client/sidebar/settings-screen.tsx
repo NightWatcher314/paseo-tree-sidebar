@@ -585,6 +585,11 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                   hint={t("keepActiveVisibleHint")}
                   {...control("keepActiveVisibleWhenCollapsed")}
                 />
+                <SettingsSwitch
+                  label={t("keepRunningVisible")}
+                  hint={t("keepRunningVisibleHint")}
+                  {...control("keepRunningVisibleWhenCollapsed")}
+                />
                 <SettingsRow label={t("maxVisibleSessions")} hint={t("maxVisibleSessionsHint")}>
                   <PresetStepper field="maxVisibleSessions" value={settings.maxVisibleSessions} disabled={disabled} patch={patch} p={p} />
                 </SettingsRow>
