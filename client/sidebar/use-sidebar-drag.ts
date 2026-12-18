@@ -11,7 +11,7 @@ import {
 } from "../../shared/sidebar-perf";
 import { createKeyedStore, useKeyedStore } from "../keyed-store";
 import type { ProjectOrder } from "../project-order";
-import { reorderSection, sectionSaved } from "../sidebar-visibility";
+import { keepHiddenSlots, reorderSection, sectionSaved } from "../sidebar-visibility";
 import { dragItemKey, isProjectsGroup, projectsGroup, type DragTarget, type ProjectIndexEntry } from "../tree/context";
 
 // Separate sibling lists for the groups themselves and for each group's visible members.
@@ -30,6 +30,7 @@ interface SidebarDragOptions {
   blocks: readonly { readonly projectKey: string }[];
   hostOf(key: string): string | null;
   rootOf(key: string): string;
+  sessionKeys(group: string): string[];
   baseOrder: readonly string[];
   hiddenRoots: ReadonlySet<string>;
   order: Pick<ProjectOrder, "save" | "saveNodes">;
@@ -37,7 +38,7 @@ interface SidebarDragOptions {
 
 /** Owns list geometry, manual ordering and desktop gestures. Drag frames update only affected rows. */
 export function useSidebarDrag({
-  compact, canDragProjects, canDragSessions, pinGroups, editPinGroups, blocks, hostOf, rootOf, baseOrder, hiddenRoots, order,
+  compact, canDragProjects, canDragSessions, pinGroups, editPinGroups, blocks, hostOf, rootOf, baseOrder, hiddenRoots, order, sessionKeys,
 }: SidebarDragOptions) {
   const canDragProjectsRef = useRef(canDragProjects);
   canDragProjectsRef.current = canDragProjects;
@@ -224,11 +225,15 @@ export function useSidebarDrag({
         const next = placeAt(shown.map(rootOf), sectionSaved(baseOrder, host), rootOf(target.key), land.at);
         order.save(reorderSection(baseOrder, next, host, hiddenRoots));
       } else {
-        // Only the children shown now: archived sessions do not come back, so they need no place.
-        order.saveNodes(target.group, placeAt(shown, [], target.key, land.at));
+        // Unranked roots sort first, so a visible-only save would promote folded rows.
+        const siblings = sessionKeys(target.group);
+        const visible = new Set(shown);
+        const hidden = new Set(siblings.filter((key) => !visible.has(key)));
+        const next = placeAt(shown, [], target.key, land.at);
+        order.saveNodes(target.group, keepHiddenSlots(next, siblings, hidden));
       }
     },
-    [dragItemsStore, landing, hostOf, order, baseOrder, rootOf, hiddenRoots, stopTimer, canDragPins, pinGroups, editPinGroups],
+    [dragItemsStore, landing, hostOf, order, baseOrder, rootOf, hiddenRoots, sessionKeys, stopTimer, canDragPins, pinGroups, editPinGroups],
   );
   useEffect(() => {
     // Changing views may unmount the pin rows before a pointer-release event arrives.

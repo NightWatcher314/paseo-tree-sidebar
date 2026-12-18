@@ -510,6 +510,23 @@ export function NestedSidebar(
     [fullBlocks, deferredActiveWorkspaceKey, deferredActiveAgentKey],
   );
 
+  const nodeByKey = useMemo(() => {
+    const map = new Map<string, TreeNode>();
+    const walk = (nodes: readonly TreeNode[]) => {
+      for (const node of nodes) {
+        map.set(node.key, node);
+        walk(node.children);
+      }
+    };
+    for (const block of fullBlocks) walk(block.roots);
+    return map;
+  }, [fullBlocks]);
+  const sessionKeys = useCallback((group: string) => {
+    const siblings = nodeByKey.get(group)?.children
+      ?? fullBlocks.find((block) => rootGroup(block.projectKey) === group)?.roots;
+    return siblings?.map((node) => node.key) ?? [];
+  }, [nodeByKey, fullBlocks, rootGroup]);
+
   const [reordering, setReordering] = useState(false);
   useEffect(() => {
     if (!canDragProjects && reordering) setReordering(false);
@@ -520,7 +537,7 @@ export function NestedSidebar(
     register, pressed, guard, dragMove, dragEnd, dragItemsStore,
   } = useSidebarDrag({
     compact: view.layout.compact, canDragProjects, canDragSessions,
-    blocks, hostOf, rootOf, baseOrder, hiddenRoots, order,
+    blocks, hostOf, rootOf, baseOrder, hiddenRoots, order, sessionKeys,
     pinGroups: collapse.state.pinGroups,
     editPinGroups: !focused && !filtering && !reordering && settings.showPinnedSection ? collapse.editPinGroups : undefined,
   });
@@ -852,17 +869,6 @@ export function NestedSidebar(
     if (flashTimer.current) clearTimeout(flashTimer.current);
     flashTimer.current = setTimeout(() => setFlashKey(null), FLASH_MS);
   }, []);
-  const nodeByKey = useMemo(() => {
-    const map = new Map<string, TreeNode>();
-    const walk = (nodes: readonly TreeNode[]) => {
-      for (const node of nodes) {
-        map.set(node.key, node);
-        walk(node.children);
-      }
-    };
-    for (const block of fullBlocks) walk(block.roots);
-    return map;
-  }, [fullBlocks]);
   const fullNodes = useKeyedStore(nodeByKey);
   const { dialog, showDialog, choosePinGroup, forgetWorkspacePin } = usePinDialog(collapse.editPinGroups);
   const { pinGroups, topPins } = collapse.state;

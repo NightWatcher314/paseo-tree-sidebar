@@ -1,3 +1,4 @@
+import { capSessionNodes } from "../shared/sidebar-logic.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createKeyedStore } from "../client/keyed-store.ts";
@@ -10,6 +11,7 @@ import { createReact, loadClient, plain } from "./helpers/client-sandbox.ts";
 const event = (pageY: number) => ({ nativeEvent: { pageY } });
 
 function setup(options: {
+  sessionKeys?(group: string): string[];
   compact?: boolean;
   canDragProjects?: boolean;
   canDragSessions?: boolean;
@@ -37,7 +39,8 @@ function setup(options: {
     },
   });
   const mount = runtime.mount(useSidebarDrag, {
-    compact: false, canDragProjects: true, canDragSessions: true, ...options,
+    compact: false, canDragProjects: true, canDragSessions: true,
+    sessionKeys: () => [], ...options,
     blocks: [{ projectKey: "a" }, { projectKey: "b" }],
     hostOf: () => null,
     rootOf: (key: string) => key,
@@ -217,4 +220,26 @@ test("jumping to a session measures the actual tree row when the same session is
   drag.frameRef.current = {};
   drag.scrollToRow("a");
   assert.deepEqual(measured, ["parent"]);
+});
+
+test("dragging visible roots keeps folded sessions in place", () => {
+  const roots = Array.from({ length: 4 }, (_, i) => ({
+    kind: "agent" as const, key: String(i), ownsWorkspace: true, children: [],
+  }));
+  const group = order.rootsGroup("a");
+  const { start, responder, saved } = setup({ sessionKeys: () => roots.map((n) => n.key) });
+  const { visible } = capSessionNodes(roots, { threshold: 2 });
+  assert.ok(start(group, visible.map((node) => node.key)));
+  responder.onPanResponderGrant(event(55));
+  responder.onPanResponderRelease();
+  const result = order.orderTree(roots, group, { [group]: saved[0]!.slice(1) });
+  assert.deepEqual(result.map((n) => n.key), ["1", "0", ...roots.slice(2).map((n) => n.key)]);
+});
+
+test("dragging children preserves the manual position of an unseen sibling", () => {
+  const { start, responder, saved } = setup({ sessionKeys: () => ["a", "hidden", "b"] });
+  start("parent");
+  responder.onPanResponderGrant(event(55));
+  responder.onPanResponderRelease();
+  assert.deepEqual(saved, [["parent", "b", "hidden", "a"]]);
 });
