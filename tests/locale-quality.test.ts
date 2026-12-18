@@ -8,6 +8,12 @@ import { sidebarText } from "../client/sidebar-strings.ts";
 import { chatText } from "../client/chat-strings.ts";
 import { extText } from "../client/sidebar/ext-strings.ts";
 
+import { workspaceTabText } from "../client/sidebar/workspace-tab-strings.ts";
+import { contextMenuText } from "../client/sidebar/context-menu-strings.ts";
+import { filterGridText } from "../client/sidebar/filter-grid-strings.ts";
+import { orderText } from "../client/sidebar/order-strings.ts";
+import { viewOptionsText } from "../client/sidebar/view-options-strings.ts";
+
 type Nested = { readonly [key: string]: string | Nested };
 const flat = (o: Nested, prefix = ""): Record<string, string> =>
   Object.fromEntries(Object.entries(o).flatMap(([k, v]) =>
@@ -17,6 +23,11 @@ const tables: Record<string, Record<string, Nested>> = {
   sidebar: sidebarText.resources as unknown as Record<string, Nested>,
   chat: chatText.resources as unknown as Record<string, Nested>,
   ext: extText.resources as unknown as Record<string, Nested>,
+  workspaceTabText: workspaceTabText.resources as unknown as Record<string, Nested>,
+  contextMenuText: contextMenuText.resources as unknown as Record<string, Nested>,
+  filterGridText: filterGridText.resources as unknown as Record<string, Nested>,
+  viewOptionsText: viewOptionsText.resources as unknown as Record<string, Nested>,
+  orderText: orderText.resources as unknown as Record<string, Nested>,
 };
 
 test("no table has an empty or whitespace-only value", () => {

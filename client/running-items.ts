@@ -9,7 +9,6 @@ import {
   type BackgroundWorkItem,
   type ProviderSubagent,
   type ProviderSubagentUpdate,
-  type SeedSubagentOptions,
   type SubagentIndex,
 } from "../shared/running-items";
 import { backgroundWorkStore } from "./background-work-store";
@@ -19,7 +18,7 @@ const NO_WORK: readonly BackgroundWorkItem[] = [];
 const NOOP_UNSUBSCRIBE = () => {};
 const AGENT_KEY_SEP = "\u0000";
 
-// A host can disconnect or be removed between the useHosts snapshot and effect setup.
+// The host can disappear or replace its client after the render snapshot.
 function isHostUnavailable(error: unknown): boolean {
   return /^(?:Error: )?(?:Paseo host is disconnected|Unknown Paseo host|Paseo client is released|Paseo connection changed; call getPaseoClient again):/.test(String(error));
 }
@@ -31,8 +30,8 @@ function agentBucketKey(hostId: string, agentId: string): string {
 export interface ProviderSubagents {
   /** Host id → sub-agent index, as of the latest update. */
   readonly byHost: ReadonlyMap<string, SubagentIndex>;
-  /** Increments when an event stream establishes or reconnects so own-host lists can resync. */
-  readonly syncEpoch: number;
+  /** Increments when an event stream establishes or reconnects so host lists can resync. */
+  readonly syncEpoch: ReadonlyMap<string, number>;
   /** The latest sub-agents of one agent; unchanged agents keep the same map. */
   forAgent(ref: AgentRef): ReadonlyMap<string, ProviderSubagent> | undefined;
   /** Called after any agent's sub-agents change (legacy broad subscription). */
@@ -43,7 +42,6 @@ export interface ProviderSubagents {
   acknowledge(ref: AgentRef): void;
   /** Dismisses one failed sub-agent from its parent's list. */
   dismiss(ref: AgentRef, subagentId: string): void;
-  seed(ref: AgentRef, list: readonly ProviderSubagent[], options?: SeedSubagentOptions): void;
   seedHostBatch(
     hostId: string,
     lists: Readonly<Record<string, readonly ProviderSubagent[]>>,
@@ -61,7 +59,7 @@ export interface ProviderSubagents {
 export function useProviderSubagents(enabled: boolean): ProviderSubagents {
   const hosts = useHosts();
   const onlineHosts = JSON.stringify(hosts.filter((host) => host.status === "online").map((host) => host.serverId).sort());
-  const [syncEpoch, setSyncEpoch] = useState(0);
+  const [syncEpoch, setSyncEpoch] = useState<ReadonlyMap<string, number>>(() => new Map());
   const byHostRef = useRef<ReadonlyMap<string, SubagentIndex>>(new Map());
   const globalListeners = useRef(new Set<() => void>());
   const agentListeners = useRef(new Map<string, Set<() => void>>());
@@ -127,7 +125,9 @@ export function useProviderSubagents(enabled: boolean): ProviderSubagents {
         lifetime.signal.addEventListener("abort", () => void subscription.release().catch(() => {}), { once: true });
         subscription.subscribe({
           snapshot() {
-            if (!lifetime.signal.aborted) setSyncEpoch((n) => n + 1);
+            if (!lifetime.signal.aborted) {
+              setSyncEpoch((prev) => new Map(prev).set(hostId, (prev.get(hostId) ?? 0) + 1));
+            }
           },
           update(message) {
             if (lifetime.signal.aborted || message.type !== "agent.provider_subagents.update") return;
@@ -175,11 +175,6 @@ export function useProviderSubagents(enabled: boolean): ProviderSubagents {
     (ref: AgentRef, subagentId: string) => applyHostChange(ref.hostId, (index) => dismissSubagent(index, ref.id, subagentId), ref.id),
     [applyHostChange],
   );
-  const seed = useCallback(
-    (ref: AgentRef, list: readonly ProviderSubagent[], options?: SeedSubagentOptions) =>
-      applyHostChange(ref.hostId, (index) => seedSubagents(index, ref.id, list, options), ref.id),
-    [applyHostChange],
-  );
   const seedHostBatch = useCallback(
     (
       hostId: string,
@@ -211,132 +206,44 @@ export function useProviderSubagents(enabled: boolean): ProviderSubagents {
       subscribeAgent,
       acknowledge,
       dismiss,
-      seed,
       seedHostBatch,
     }),
-    [syncEpoch, forAgent, subscribe, subscribeAgent, acknowledge, dismiss, seed, seedHostBatch],
+    [syncEpoch, forAgent, subscribe, subscribeAgent, acknowledge, dismiss, seedHostBatch],
   );
 }
 
-/**
- * Seeds and resyncs provider sub-agents on this plugin's own host when the event subscription
- * establishes or reconnects, or when a running/unread parent session first appears.
- */
-export function useSyncOwnHostSubagents(input: {
-  readonly enabled: boolean;
-  readonly ownHost: string | null;
-  readonly subagents: ProviderSubagents;
-  readonly candidateParentIds: readonly string[];
-  readonly includeFailedIds: ReadonlySet<string>;
-}): void {
-  const { enabled, ownHost, subagents, candidateParentIds, includeFailedIds } = input;
+/** Batch cold-start and reconnect snapshots by host. The plugin SDK only streams updates. */
+export function useSyncHostSubagents(
+  enabled: boolean,
+  subagents: ProviderSubagents,
+  candidates: ReadonlyMap<string, ReadonlySet<string>>,
+): void {
   const invoke = useRpc(listProviderSubagents);
-  const seededRef = useRef<{ hostId: string | null; epoch: number; ids: Set<string> }>({
-    hostId: null,
-    epoch: 0,
-    ids: new Set(),
-  });
-  const latestRef = useRef({ candidateParentIds, includeFailedIds });
-  latestRef.current = { candidateParentIds, includeFailedIds };
-  const candidateKey = candidateParentIds.join("\u0000");
-
+  const seeded = useRef(new Map<string, { epoch: number; ids: Set<string> }>()).current;
+  // A new candidate or another host's snapshot must not invalidate in-flight requests.
+  useEffect(() => () => seeded.clear(), [enabled, seeded]);
   useEffect(() => {
-    if (!enabled || !ownHost || subagents.syncEpoch === 0) return;
-    if (seededRef.current.hostId !== ownHost || seededRef.current.epoch !== subagents.syncEpoch) {
-      seededRef.current = { hostId: ownHost, epoch: subagents.syncEpoch, ids: new Set() };
-    }
-    const existingTracked = [...(subagents.byHost.get(ownHost)?.keys() ?? [])];
-    const toFetch = [...new Set([...latestRef.current.candidateParentIds, ...existingTracked])].filter(
-      (id) => !seededRef.current.ids.has(id),
-    );
-    if (toFetch.length === 0) return;
-    for (const id of toFetch) seededRef.current.ids.add(id);
-    const requestedAt = new Date().toISOString();
-    const includeFailedSnapshot = new Set(latestRef.current.includeFailedIds);
-    let alive = true;
-    invoke({ hostId: ownHost, parentAgentIds: toFetch.slice(0, 200) })
-      .then((res) => {
-        if (!alive || !res.done) return;
-        subagents.seedHostBatch(ownHost, res.subagents, {
-          includeFailedFor: includeFailedSnapshot,
-          requestedAt,
-        });
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [enabled, ownHost, subagents.syncEpoch, candidateKey, invoke, subagents]);
-}
-
-const REMOTE_SUBAGENT_SEED_CONCURRENCY = 4;
-
-/**
- * Seeds provider sub-agents for active/non-done parent sessions on remote hosts (when the host
- * exposes `agents.ref(id).providerSubagents.list`, Paseo 0.19+), bounded in concurrency and
- * deduplicated per `(syncEpoch, agentKey)` so mounting or expanding rows never fires an N+1 RPC storm.
- */
-export function useSyncRemoteHostSubagents(input: {
-  readonly enabled: boolean;
-  readonly ownHost: string | null;
-  readonly subagents: ProviderSubagents;
-  readonly candidates: readonly AgentRef[];
-  readonly includeFailedKeys: ReadonlySet<string>;
-}): void {
-  const { enabled, ownHost, subagents, candidates, includeFailedKeys } = input;
-  const seededRef = useRef<{ epoch: number; keys: Set<string> }>({ epoch: 0, keys: new Set() });
-  const latestRef = useRef({ candidates, includeFailedKeys });
-  latestRef.current = { candidates, includeFailedKeys };
-  const candidateKey = candidates.map((ref) => ref.key).join("\u0000");
-
-  useEffect(() => {
-    if (!enabled || subagents.syncEpoch === 0) return;
-    if (seededRef.current.epoch !== subagents.syncEpoch) {
-      seededRef.current = { epoch: subagents.syncEpoch, keys: new Set() };
-    }
-    const toFetch = latestRef.current.candidates.filter(
-      (ref) => ref.hostId !== ownHost && !seededRef.current.keys.has(ref.key),
-    );
-    if (toFetch.length === 0) return;
-    for (const ref of toFetch) seededRef.current.keys.add(ref.key);
-    const requestedAt = new Date().toISOString();
-    const includeFailedSnapshot = new Set(latestRef.current.includeFailedKeys);
-    let alive = true;
-    let cursor = 0;
-    const workers = Array.from(
-      { length: Math.min(REMOTE_SUBAGENT_SEED_CONCURRENCY, toFetch.length) },
-      async () => {
-        while (alive) {
-          const idx = cursor;
-          cursor += 1;
-          if (idx >= toFetch.length) break;
-          const ref = toFetch[idx]!;
-          let lister: SubagentLister | null = null;
-          try {
-            lister = subagentLister(ref);
-          } catch {
-            continue;
-          }
-          if (!lister) continue;
-          try {
-            const list = await lister.list();
-            if (alive) {
-              subagents.seed(ref, list, {
-                includeFailed: includeFailedSnapshot.has(ref.key),
-                requestedAt,
-              });
-            }
-          } catch {
-            // Remote host may be offline or on Paseo < 0.19 without providerSubagents.list.
-          }
+    if (!enabled) return;
+    for (const [hostId, epoch] of subagents.syncEpoch) {
+      const includeFailedFor = candidates.get(hostId) ?? new Set<string>();
+      const tracked = subagents.byHost.get(hostId)?.keys() ?? [];
+      const previous = seeded.get(hostId);
+      const seen = previous?.epoch === epoch ? previous.ids : new Set<string>();
+      seeded.set(hostId, { epoch, ids: seen });
+      const pending = [...new Set([...includeFailedFor, ...tracked])].filter((id) => !seen.has(id));
+      if (!pending.length) continue;
+      for (const id of pending) seen.add(id);
+      const seed = async () => {
+        for (let i = 0; i < pending.length; i += 200) {
+          const requestedAt = new Date().toISOString();
+          const result = await invoke({ hostId, parentAgentIds: pending.slice(i, i + 200) });
+          if (seeded.get(hostId)?.ids !== seen || !result.done) return;
+          subagents.seedHostBatch(hostId, result.subagents, { includeFailedFor, requestedAt });
         }
-      },
-    );
-    void Promise.all(workers);
-    return () => {
-      alive = false;
-    };
-  }, [enabled, ownHost, subagents.syncEpoch, candidateKey, subagents]);
+      };
+      void seed().catch(() => {}); // The live stream re-seeds on reconnect.
+    }
+  }, [enabled, subagents, candidates, invoke, seeded]);
 }
 
 /** One agent's sub-agents, re-rendering the caller only when that agent's map changes. */
@@ -357,37 +264,6 @@ export function useAgentSubagents(
   );
   const get = useCallback(() => (ref ? subagents.forAgent(ref) : undefined), [subagents, ref]);
   return useSyncExternalStore(subscribe, get, get);
-}
-
-interface SubagentLister {
-  list(): Promise<readonly ProviderSubagent[]>;
-}
-
-/** The list call a future Paseo may add to the agent handle; absent in 0.17. */
-function subagentLister(ref: AgentRef): SubagentLister | null {
-  const handle = getPaseoClient(ref.hostId).agents.ref(ref.id) as unknown as { providerSubagents?: Partial<SubagentLister> };
-  const api = handle.providerSubagents;
-  return api && typeof api.list === "function" ? (api as SubagentLister) : null;
-}
-
-/** Seeds a row's sub-agents once when the host can list them. */
-export function useSeedSubagents(ref: AgentRef | null, subagents: ProviderSubagents, enabled: boolean): void {
-  const key = enabled && ref ? ref.key : null;
-  useEffect(() => {
-    if (!key || !ref) return;
-    let lister: SubagentLister | null = null;
-    try {
-      lister = subagentLister(ref);
-    } catch {
-      return;
-    }
-    if (!lister) return;
-    let alive = true;
-    lister.list().then((list) => { if (alive) subagents.seed(ref, list); }).catch(() => {});
-    return () => { alive = false; };
-    // Seeding once per row is enough.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
 }
 
 /** The agent's live background work, plus whether the initial list has arrived. */

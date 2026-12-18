@@ -1,16 +1,15 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { usePaseo, useTranslation, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
-import { TITLE_LINE, type Palette } from "./look";
+import { confirmImpact, type ArchiveGuard, type ArchiveImpact } from "./sidebar/archive-guard";
+import type { Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 
 export type ArchiveTarget =
   | {
       kind: "workspace";
       ref: WorkspaceRef;
-      /** The root agent the row stands for; archived first so its sub-sessions go with it. */
-      rootAgent: AgentRef | null;
       worktree: boolean;
       hasChanges: boolean;
     }
@@ -18,6 +17,8 @@ export type ArchiveTarget =
 
 export interface ArchiveState {
   confirming: boolean;
+  checking?: boolean;
+  impact?: ArchiveImpact;
   pending: boolean;
   begin(): void;
   cancel(): void;
@@ -29,70 +30,67 @@ export interface ArchiveState {
  * worktree archives because the host removes the worktree, uncommitted work included; here
  * every archive asks, and the question says what goes with it.
  */
-export function useArchive(target: ArchiveTarget | null): ArchiveState {
+export function useArchive(target: ArchiveTarget | null, guard: ArchiveGuard): ArchiveState {
   const paseo = usePaseo();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
+  const [impact, setImpact] = useState<ArchiveImpact>();
+  const ticket = useRef(0);
+  const begin = useCallback(() => {
+    if (!target) return;
+    const id = ++ticket.current;
+    setImpact(undefined);
+    setConfirming(true);
+    void guard.inspect([target], false).then(review => {
+      if (ticket.current === id) setImpact(review.get(target.ref.key));
+    });
+  }, [target, guard]);
 
-  const confirm = useCallback(() => {
-    if (!target || pending) return;
+  const cancel = useCallback(() => {
+    ++ticket.current;
+    setConfirming(false);
+  }, []);
+
+  const confirm = useCallback(async () => {
+    if (!target || pending || !impact || impact.blocked) return;
     setPending(true);
-    const run = async () => {
-      if (target.kind === "workspace") {
-        if (target.rootAgent) await paseo.agents.ref(target.rootAgent).archive();
-        const result = await paseo.workspaces.ref(target.ref).archive();
-        if (result.error) throw new Error(result.error);
-      } else {
-        await paseo.agents.ref(target.ref).archive();
+    const id = ++ticket.current;
+    const key = target.ref.key;
+    const navigation = target.kind === "workspace" ? guard.navigation.start([key]) : undefined;
+    try {
+      const next = (await guard.inspect([target], false)).get(key);
+      if (ticket.current !== id) return;
+      if (!confirmImpact(impact, next)) {
+        setImpact(next);
+        toast.error(t("archiveWorkspaceChanged"));
+        return;
       }
-      // The row just vanishes otherwise; say where it went.
+      await archiveTarget(paseo, target, t("archiveFailed"));
+      navigation?.succeeded(key);
       toast.show(t("archiveDone"));
-    };
-    run()
-      .catch((error: unknown) => {
-        toast.error(error instanceof Error ? error.message : t("archiveFailed"));
-      })
-      .finally(() => {
-        setPending(false);
-        setConfirming(false);
-      });
-  }, [paseo, target, pending, toast, t]);
+      setConfirming(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("archiveFailed"));
+    } finally {
+      setPending(false);
+      navigation?.finish();
+    }
+  }, [paseo, target, guard, pending, toast, t, impact]);
 
-  return {
-    confirming,
-    pending,
-    begin: useCallback(() => target && setConfirming(true), [target]),
-    cancel: useCallback(() => setConfirming(false), []),
-    confirm,
-  };
+  return { confirming, pending, begin, cancel, confirm, impact, checking: confirming && !impact };
 }
 
-/** Trailing button shown on hover in place of the status mark. */
-export function ArchiveButton({ onPress, label, p }: { onPress(): void; label?: string; p: Palette }) {
-  const [hovered, setHovered] = useState(false);
-  const { t } = useTranslation(sidebarText);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label ?? t("archive")}
-      hitSlop={6}
-      onPress={onPress}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      style={{
-        width: 20,
-        height: TITLE_LINE,
-        borderRadius: 5,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: hovered ? p.pressed : "transparent",
-      }}
-    >
-      <Icon name="Archive" size={13} color={hovered ? p.foreground : p.muted} />
-    </Pressable>
-  );
+/** The host archives all workspace members atomically from its own perspective.
+ * Archiving the primary chat first would exclude it from workspace undo. */
+export async function archiveTarget(paseo: ReturnType<typeof usePaseo>, target: ArchiveTarget, fallback: string) {
+  if (target.kind === "workspace") {
+    const result = await paseo.workspaces.ref(target.ref).archive();
+    if (result.error || !result.archivedAt) throw new Error(result.error || fallback);
+  } else {
+    await paseo.agents.ref(target.ref).archive();
+  }
 }
 
 type ArchiveModalProps = {
@@ -127,7 +125,9 @@ function ArchiveModalInner({
   ...content
 }: ArchiveModalProps) {
   const { t } = useTranslation(sidebarText);
-  const l = labels ?? { heading: t("archiveTitle"), icon: "Archive", confirm: t("archive"), pending: t("archiving"), cancel: t("cancel") };
+  const chat = "target" in content && content.target.kind === "agent";
+  const l = labels ?? { heading: t(chat ? "archiveChat" : "archiveTitle"), icon: "Archive",
+    confirm: t(chat ? "archiveChat" : "archive"), pending: t("archiving"), cancel: t("cancel") };
   let warning: string;
   if ("warning" in content) {
     warning = content.warning;
@@ -137,10 +137,21 @@ function ArchiveModalInner({
     if (target.kind === "workspace" && target.worktree) {
       parts.push(t(target.hasChanges ? "archiveWorktreeChanges" : "archiveWorktree"));
     }
-    if (descendants > 0) parts.push(t("archiveDescendants", { n: descendants }));
+    if (target.kind === "workspace") {
+      const chats = state.impact?.chats ?? descendants;
+      parts.push(chats ? t("archiveWorkspaceChats", { n: chats }) : t("archiveWorkspaceEmpty"));
+    } else if (descendants > 0) parts.push(t("archiveDescendants", { n: descendants }));
     // One line per consequence: run together, the folder warnings got lost among the counts.
     warning = parts.length ? parts.map((part) => `• ${part}`).join("\n") : t("archiveMove");
   }
+  const impact = state.impact;
+  const destructive = danger && (!impact || ("target" in content ? content.target.kind === "workspace" && content.target.worktree : true));
+  if (state.checking) warning = t("archiveChecking");
+  if (impact?.tabs) warning += "\n• " + t("archiveWorkspaceTabs", { n: impact.tabs });
+  const browserNotice = impact && impact.browser !== "none"
+    ? t(impact.browser === "active" ? "archiveBrowserStops" : "archiveBrowserUnknown") : null;
+  const blocked = impact?.blocked;
+  if (blocked) error = t(blocked === "modified" ? "archiveWorkspaceDirty" : "archiveWorkspaceChanged");
   return (
     <Modal
       title={l.heading}
@@ -154,9 +165,13 @@ function ArchiveModalInner({
         <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 14, fontWeight: "600" }}>
           {title}
         </Text>
-        <Text style={{ color: danger ? p.danger : p.muted, fontSize: 13, lineHeight: 19 }}>
+        <Text style={{ color: destructive ? p.danger : p.muted, fontSize: 13, lineHeight: 19 }}>
           {warning}
         </Text>
+        {impact?.terminals ? (
+          <Text style={{ color: p.warning, fontSize: 13 }}>{t("archiveWorkspaceTerminals", { n: impact.terminals })}</Text>
+        ) : null}
+        {browserNotice ? <Text style={{ color: p.warning, fontSize: 13, lineHeight: 19 }}>{browserNotice}</Text> : null}
         {error ? (
           <Text selectable style={{ color: p.danger, fontSize: 13, lineHeight: 19 }}>
             {error}
@@ -179,7 +194,7 @@ function ArchiveModalInner({
           >
             <Text style={{ color: p.foreground, fontSize: 13 }}>{l.cancel}</Text>
           </Pressable>
-          {confirmHidden ? null : <Pressable
+          {confirmHidden || state.checking || blocked ? null : <Pressable
             accessibilityRole="button"
             accessibilityLabel={l.confirm}
             disabled={state.pending}

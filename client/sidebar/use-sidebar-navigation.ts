@@ -5,15 +5,21 @@ import type { ActivePath } from "../../shared/sidebar-logic";
 import { shareUnchanged } from "../../shared/sidebar-perf";
 import { createKeyedStore, useKeyedStore } from "../keyed-store";
 import { createRowNavigationController } from "../row-navigation";
+import type { WorkspaceLayoutGetter } from "../workspace-layout";
 
 export function useSidebarNavigation({
-  view, hasFocusedSubagentTab, workspaceAgentCount, workspaceProject, activePath, fullBlocks,
-  focusedSubagentParentKey, focusedSubagentEntryKey,
+  view, activeAgentKey, hasFocusedSubagentTab, workspaceProject, movedPins, activePath, fullBlocks,
+  focusedSubagentParentKey, focusedSubagentEntryKey, workspaceLayout, ownHost, agentWorkspace, onNavigate,
 }: {
   view: PluginSidebarViewProps;
+  workspaceLayout?: WorkspaceLayoutGetter;
+  ownHost?: string | null;
+  onNavigate?(): void;
+  activeAgentKey: string | null;
   hasFocusedSubagentTab: boolean;
-  workspaceAgentCount: ReadonlyMap<string, number>;
   workspaceProject: ReadonlyMap<string, string>;
+  agentWorkspace: ReadonlyMap<string, string>;
+  movedPins: ReadonlySet<string>;
   activePath: ActivePath;
   fullBlocks: readonly ProjectTree[];
   focusedSubagentParentKey: string | null;
@@ -21,12 +27,11 @@ export function useSidebarNavigation({
 }) {
   const viewRef = useRef(view);
   viewRef.current = view;
-  const getView = useCallback(() => viewRef.current, []);
-  const openProject = useCallback((ref: ProjectRef) => viewRef.current.navigation.openProject(ref), []);
+  const current = useRef({ ownHost, workspaceLayout, agentWorkspace });
+  current.current = { ownHost, workspaceLayout, agentWorkspace };
   const hasOpenProviderSubagent =
     typeof (view.navigation as typeof view.navigation & { openProviderSubagent?: unknown }).openProviderSubagent === "function";
 
-  const activeAgentKey = view.active.agent?.key ?? null;
   const activeWorkspaceKey = view.active.workspace?.key ?? null;
   const activeRowMap = useMemo(() => {
     const map = new Map<string, boolean>();
@@ -44,41 +49,56 @@ export function useSidebarNavigation({
     activeRowStoreRef.current = createKeyedStore<boolean>(sharedActiveRow.current, (a, b) => a === b);
   }
   const activeRowStore = activeRowStoreRef.current;
-  const workspaceAgentCountRef = useRef(workspaceAgentCount);
-  workspaceAgentCountRef.current = workspaceAgentCount;
   const rowNavRef = useRef<ReturnType<typeof createRowNavigationController> | null>(null);
   if (rowNavRef.current === null) {
     rowNavRef.current = createRowNavigationController({
-      getView,
+      getView: () => viewRef.current,
       activeRowStore,
-      getWorkspaceAgentCount: (workspaceKey) => workspaceAgentCountRef.current.get(workspaceKey) ?? 0,
       getHostActiveMap: () => sharedActiveRow.current,
+      isMember: (workspace, agent) => current.current.agentWorkspace.get(agent.key) === workspace.key,
+      layoutFor: workspace => workspace.hostId === current.current.ownHost
+        ? current.current.workspaceLayout?.(workspace.id) : undefined,
     });
   }
   const rowNav = rowNavRef.current;
+  const beginNavigation = useCallback(() => {
+    onNavigate?.();
+    return rowNav.beginNavigation();
+  }, [onNavigate, rowNav]);
+  const openProject = useCallback((ref: ProjectRef) => beginNavigation().navigation.openProject(ref), [beginNavigation]);
   const reconciledActiveRow = sharedActiveRow.current;
   useEffect(() => {
     rowNav.reconcileHostActive(reconciledActiveRow);
-  }, [rowNav, reconciledActiveRow]);
+  }, [rowNav, reconciledActiveRow, activeWorkspaceKey]);
   useEffect(() => () => rowNav.dispose(), [rowNav]);
   const openWorkspaceRow = useCallback(
-    (workspace: WorkspaceRef, rootAgent?: AgentRef | null, options?: { readonly allowLightweight?: boolean }) =>
-      rowNav.openWorkspaceRow(workspace, rootAgent, options),
-    [rowNav],
+    (workspace: WorkspaceRef, main?: AgentRef) => { onNavigate?.(); rowNav.openWorkspaceRow(workspace, main); },
+    [rowNav, onNavigate],
   );
-  const openAgentRow = useCallback((agent: AgentRef) => rowNav.openAgentRow(agent), [rowNav]);
+  const resumeWorkspace = useCallback(
+    (workspace: WorkspaceRef) => { onNavigate?.(); rowNav.resumeWorkspace(workspace); },
+    [rowNav, onNavigate],
+  );
+  const openWorkspaceTab = useCallback((workspace: WorkspaceRef, tabId: string) => {
+    if (workspaceLayout && ownHost && workspace.hostId === ownHost) {
+      onNavigate?.();
+      rowNav.openWorkspaceTab(workspace, tabId, workspaceLayout);
+    }
+  }, [rowNav, ownHost, workspaceLayout, onNavigate]);
+  const openAgentRow = useCallback((agent: AgentRef) => {
+    onNavigate?.();
+    rowNav.openAgentRow(agent);
+  }, [rowNav, onNavigate]);
 
   const activeWorkspaceProjectMap = useMemo(() => {
     const map = new Map<string, boolean>();
-    if (activeWorkspaceKey) {
+    if (activeWorkspaceKey && !movedPins.has(activeWorkspaceKey)) {
       const proj = workspaceProject.get(activeWorkspaceKey);
       if (proj) map.set(proj, true);
     }
     return map;
-  }, [activeWorkspaceKey, workspaceProject]);
-  const sharedActiveWorkspaceProject = useRef<ReadonlyMap<string, boolean>>(new Map());
-  sharedActiveWorkspaceProject.current = shareUnchanged(sharedActiveWorkspaceProject.current, activeWorkspaceProjectMap, (a, b) => a === b);
-  const activeWorkspaceProjectStore = useKeyedStore(sharedActiveWorkspaceProject.current);
+  }, [activeWorkspaceKey, workspaceProject, movedPins]);
+  const activeWorkspaceProjectStore = useKeyedStore(activeWorkspaceProjectMap, Object.is);
 
   const { activeProjectRootMap, activeNodeChildMap } = useMemo(() => {
     const projRoot = new Map<string, string>();
@@ -100,12 +120,8 @@ export function useSidebarNavigation({
     }
     return { activeProjectRootMap: projRoot, activeNodeChildMap: nodeChild };
   }, [fullBlocks, activePath]);
-  const sharedActiveProjectRoot = useRef<ReadonlyMap<string, string>>(new Map());
-  sharedActiveProjectRoot.current = shareUnchanged(sharedActiveProjectRoot.current, activeProjectRootMap, (a, b) => a === b);
-  const activeProjectRootStore = useKeyedStore(sharedActiveProjectRoot.current);
-  const sharedActiveNodeChild = useRef<ReadonlyMap<string, string>>(new Map());
-  sharedActiveNodeChild.current = shareUnchanged(sharedActiveNodeChild.current, activeNodeChildMap, (a, b) => a === b);
-  const activeNodeChildStore = useKeyedStore(sharedActiveNodeChild.current);
+  const activeProjectRootStore = useKeyedStore(activeProjectRootMap, Object.is);
+  const activeNodeChildStore = useKeyedStore(activeNodeChildMap, Object.is);
 
   const focusedSubagentEntryMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -114,12 +130,10 @@ export function useSidebarNavigation({
     }
     return map;
   }, [focusedSubagentParentKey, focusedSubagentEntryKey]);
-  const sharedFocusedSubagentEntry = useRef<ReadonlyMap<string, string>>(new Map());
-  sharedFocusedSubagentEntry.current = shareUnchanged(sharedFocusedSubagentEntry.current, focusedSubagentEntryMap, (a, b) => a === b);
-  const focusedSubagentEntryStore = useKeyedStore(sharedFocusedSubagentEntry.current);
+  const focusedSubagentEntryStore = useKeyedStore(focusedSubagentEntryMap, Object.is);
 
   return {
-    getView, openProject, hasOpenProviderSubagent, openWorkspaceRow, openAgentRow, activeRowStore,
+    beginNavigation, openProject, hasOpenProviderSubagent, openWorkspaceRow, resumeWorkspace, openAgentRow, openWorkspaceTab, activeRowStore,
     activeWorkspaceProjectStore, activeProjectRootStore, activeNodeChildStore, focusedSubagentEntryStore,
   };
 }

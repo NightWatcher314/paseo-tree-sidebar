@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { adoptLegacyFile, dataFile, legacyDataFiles } from "./core/data-dir.ts";
 import { replaceStateFile } from "./core/replace-state-file.ts";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { capNodeOrders, getProjectOrder, pruneNodeOrders, setNodeOrder, setProjectOrder } from "../shared/project-order";
+import { capNodeOrders, getProjectOrder, mergeNodeOrders, pruneNodeOrders, saveNodeOrders, setNodeOrder, setProjectOrder } from "../shared/project-order";
 import { hiddenProjectKey, hiddenProjectSchema, type HiddenProject } from "../shared/project-rpc";
 
 /** Beside the daemon's own data, so a second daemon home keeps its own order. */
@@ -83,6 +83,12 @@ export async function setProjectHidden(hostId: string, projectId: string, hidden
   return stored.hiddenProjects;
 }
 
+function saveGroups(changes: Record<string, string[]>) {
+  return update((stored) => {
+    stored.nodes = mergeNodeOrders(stored.nodes, changes);
+  });
+}
+
 export function registerProjectOrder(server: PluginServerContext) {
   server.handle(getProjectOrder, async () => read());
   server.handle(setProjectOrder, async ({ order }) => {
@@ -92,11 +98,11 @@ export function registerProjectOrder(server: PluginServerContext) {
     return { order };
   });
   server.handle(setNodeOrder, async ({ group, order }) => {
-    await update((stored) => {
-      delete stored.nodes[group];
-      if (order.length > 0) stored.nodes[group] = order;
-      stored.nodes = capNodeOrders(stored.nodes);
-    });
+    await saveGroups({ [group]: order });
+    return { ok: true as const };
+  });
+  server.handle(saveNodeOrders, async ({ nodes }) => {
+    if (Object.keys(nodes).length) await saveGroups(nodes);
     return { ok: true as const };
   });
   server.handle(pruneNodeOrders, async ({ groups }) => {

@@ -17,7 +17,7 @@ function ws(key: string, agentKey: string | null = `ag:${key}`, children: TreeNo
 }
 
 function ag(key: string, children: TreeNode[] = []): TreeNode {
-  return { kind: "agent", key, ownsWorkspace: false, children };
+  return { kind: "agent", key, children };
 }
 
 describe("maxVisibleSessions setting & capSessionNodes", () => {

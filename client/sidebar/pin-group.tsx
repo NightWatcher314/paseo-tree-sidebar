@@ -1,14 +1,12 @@
-import { memo, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type PinGroupAction } from "../../shared/pin-groups";
 import { neighborBefore, pinActivity, type PinItem, type PinSection } from "../../shared/pin-layout";
-import { URGENT_BUCKETS, type AgentStatusEntry, type NodeDescendantSummary } from "../../shared/session-status";
-import { capSessionNodes, isNodeUrgentForCap, isNodeUnreadForCap, nextSessionBatchLimit, type ActivePath } from "../../shared/sidebar-logic";
-import { shareUnchanged } from "../../shared/sidebar-perf";
+import { leadingActivity, sameActivity, type Activity } from "../../shared/workspace-activity";
 import { useKeyed, useKeyedStore, type KeyedStore } from "../keyed-store";
-import { STATUS_LABEL, StatusGlyph } from "../marks";
+import { WorkspaceActivityMark } from "../marks";
 import { sidebarText } from "../sidebar-strings";
 import type { Ctx } from "../tree/context";
 import { DragItem, useDragSource } from "../tree/row";
@@ -18,37 +16,19 @@ import { extText } from "./ext-strings";
 import { PIN_GROUPS } from "./use-sidebar-drag";
 import type { PinDialogState } from "./pin-dialog";
 
-interface Activity {
-  counts: ReturnType<typeof pinActivity>;
-  protectedKeys: ReadonlySet<string>;
-}
-
 export function usePinActivity(
   sections: readonly PinSection[],
-  statuses: ReadonlyMap<string, AgentStatusEntry>,
-  summaries: ReadonlyMap<string, NodeDescendantSummary>,
-  active: ActivePath,
+  statuses: ReadonlyMap<string, Activity>,
 ) {
-  const previous = useRef<ReadonlyMap<string, Activity>>(new Map());
-  const next = useMemo(() => {
+  const marks = useMemo(() => {
     const result = new Map<string, Activity>();
     for (const { group, members } of sections) {
-      const protectedKeys = new Set<string>();
-      for (const { node } of members) {
-        if (node.key === active.activeNodeKey || active.ancestorNodes.has(node.key) ||
-            isNodeUrgentForCap(node, statuses, summaries) || isNodeUnreadForCap(node, statuses, summaries)) {
-          protectedKeys.add(node.key);
-        }
-      }
-      result.set(group.id, { counts: pinActivity(members, statuses), protectedKeys });
+      const activity = leadingActivity(pinActivity(members, statuses));
+      if (activity) result.set(group.id, activity);
     }
     return result;
-  }, [sections, statuses, summaries, active]);
-  previous.current = shareUnchanged(previous.current, next, (a, b) =>
-    URGENT_BUCKETS.every((key) => key === "done" || a.counts[key] === b.counts[key]) &&
-    a.protectedKeys.size === b.protectedKeys.size && [...a.protectedKeys].every((k) => b.protectedKeys.has(k)),
-  );
-  return useKeyedStore(previous.current);
+  }, [sections, statuses]);
+  return useKeyedStore(marks, sameActivity);
 }
 
 export interface PinGroupControls {
@@ -72,11 +52,10 @@ export const PinGroupBlock = memo(function PinGroupBlock({
   const target = useMemo(() => ({ group: PIN_GROUPS, key: group.id }), [group.id]);
   const source = useDragSource(ctx.selectionActive ? null : target, ctx);
   const state = useKeyed(activity, group.id);
-  const threshold = ctx.settings.maxVisibleSessions;
-  const [limit, setLimit] = useState(0);
+  const batchKey = `pins:${group.id}`;
   const nodes = useMemo(() => members.map((item) => item.node), [members]);
-  const capped = capSessionNodes(nodes, { threshold, limit, isUrgent: (node) => state?.protectedKeys.has(node.key) ?? false });
-  const shown = new Set(capped.visible);
+  const capped = useKeyed(ctx.groupCaps, batchKey);
+  const shown = new Set((capped?.visible ?? nodes).map((n) => n.key));
   const menu = (x: number, y: number) => {
     const items: ContextMenuItem[] = [
       { id: "create", label: t("pinGroupCreate"), icon: "FolderPlus", onPress: () => showDialog({ kind: "create" }) },
@@ -114,16 +93,7 @@ export const PinGroupBlock = memo(function PinGroupBlock({
             </Text>
             <Text style={{ fontSize: g.subFontSize, color: p.muted }}>{members.length}</Text>
             <View style={{ flex: 1 }} />
-            {state ? URGENT_BUCKETS.map((bucket) => {
-              if (bucket === "done" || !state.counts[bucket]) return null;
-              return (
-                <View key={bucket} accessible accessibilityLabel={ts(STATUS_LABEL[bucket]) + " " + state.counts[bucket]}
-                  style={{ flexDirection: "row", gap: 2, alignItems: "center" }}>
-                  <StatusGlyph bucket={bucket} p={p} />
-                  <Text style={{ color: p.muted, fontSize: g.subFontSize }}>{state.counts[bucket]}</Text>
-                </View>
-              );
-            }) : null}
+            {state ? <WorkspaceActivityMark activity={state} p={p} /> : null}
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={t("pinGroupOptions")} hitSlop={5}
             onPress={ctx.guard((event) => menu(event.nativeEvent.pageX, event.nativeEvent.pageY))}
@@ -135,11 +105,11 @@ export const PinGroupBlock = memo(function PinGroupBlock({
       {!group.collapsed ? (
         <View style={{ marginLeft: 12, paddingLeft: 2, borderLeftWidth: 1, borderColor: p.guide }}>
           {!members.length ? <Text style={{ padding: 8, fontSize: g.subFontSize, color: p.muted }}>{t("pinGroupEmpty")}</Text> : null}
-          {members.map((item) => shown.has(item.node) ? renderMember(item, group.id) : null)}
-          {capped.canCollapse || capped.hiddenCount > 0 ? (
+          {members.map((item) => shown.has(item.node.key) ? renderMember(item, group.id) : null)}
+          {capped && (capped.canCollapse || capped.hiddenCount > 0) ? (
             <SessionBatchRow depth={0} ctx={ctx} hiddenCount={capped.hiddenCount} hiddenStatus={capped.hiddenStatus}
-              canCollapse={capped.canCollapse} onCollapse={() => setLimit(0)}
-              onExpand={() => setLimit(nextSessionBatchLimit(nodes, new Set(capped.visible.map((n) => n.key)), Math.max(threshold, limit), threshold))} />
+              canCollapse={capped.canCollapse} onCollapse={() => ctx.collapseGroupBatch(batchKey)}
+              onExpand={() => ctx.expandGroupBatch(batchKey, nodes, shown)} />
           ) : null}
         </View>
       ) : null}

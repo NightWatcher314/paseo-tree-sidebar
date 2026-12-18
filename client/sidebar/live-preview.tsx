@@ -7,15 +7,19 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import {
   computeGeometry,
   effectiveOlderScope,
+  PINNED_GUTTER,
+  pinnedGeometry,
   type SidebarGeometry,
   type SidebarSettings,
 } from "../../shared/sidebar-settings";
 import { selectionColors, type Bucket, type Palette } from "../look";
 import { ProviderMark } from "../marks";
-import { HOVER_ICON, SessionCapsule, renderConnectors, rowFrameStyle, staticElbowPin, titleStyle } from "../tree/row";
+import { headingIconSize, HostHeader, SectionHeading } from "../tree/section-heading";
+import { HOVER_ICON, SessionCapsule, renderConnectors, RowOutline, rowFrameStyle, SOLID_PIN_SVG, staticElbowPin, titleStyle } from "../tree/row";
 import { entryTrails, type EntryTrail } from "../../shared/running-items";
 import { renderSessionContent, TerminalCount } from "../tree/session-content";
 import { chatText } from "../chat-strings";
+import { workspaceTabText } from "./workspace-tab-strings";
 import { sidebarText } from "../sidebar-strings";
 import { extText } from "./ext-strings";
 import { searchBarVisualStyle } from "./sidebar-header";
@@ -57,8 +61,8 @@ const PREVIEW_RUNNING: readonly PreviewRow[] = [
 ];
 
 const PREVIEW_TERMINALS = [
-  { key: "ws-script", depth: 1, label: "dev", icon: "Play", muted: true },
-  { key: "ws-term", depth: 1, label: "zsh", icon: "SquareTerminal", muted: true },
+  { key: "ws-script", icon: "Play" },
+  { key: "ws-term", icon: "SquareTerminal" },
 ] as const;
 
 const PREVIEW_TOTAL_SESSIONS = 10;
@@ -80,8 +84,10 @@ export function LivePreview({
   const { t } = useTranslation(extText);
   const { t: ts } = useTranslation(sidebarText);
   const { t: tc } = useTranslation(chatText);
+  const { t: tabs } = useTranslation(workspaceTabText);
   const [expanded, setExpanded] = useState(defaultExpanded);
   const open = !collapsible || expanded;
+  const [hostOpen, setHostOpen] = useState(true);
   const g = computeGeometry({ ...settings, hostBaseFontSize });
   const folded = settings.defaultCollapseSubagents;
   const olderScope = effectiveOlderScope(settings);
@@ -109,7 +115,7 @@ export function LivePreview({
     }
   }
   const pinned: PreviewRow[] = settings.showPinnedSection
-    ? [{ key: "pinned", depth: 0, label: t("previewPinned"), provider: "codex", topPin: true, chip: t("previewProject"), status: "done" }]
+    ? [{ key: "pinned", depth: 0, label: t("previewPinned"), provider: "codex", chip: t("previewProject"), status: "done" }]
     : [];
   const project: PreviewRow[] = [
     ...(settings.showPinnedSection && !settings.pinnedLeaveProject
@@ -129,7 +135,6 @@ export function LivePreview({
         open: true,
       },
     },
-    ...(settings.terminalDisplay === "rows" ? PREVIEW_TERMINALS : []),
     {
       key: "active", depth: 1, label: t("previewActive"), provider: "claude", active: true, badge: true, levelPin: true, status: "done",
       capsule: {
@@ -142,6 +147,9 @@ export function LivePreview({
     ...visibleRunning,
     ...(hiddenRunning > 0
       ? [{ key: "running-more", depth: 2, label: t("runningMore", { n: hiddenRunning }), icon: "Ellipsis", muted: true } satisfies PreviewRow]
+      : []),
+    ...(settings.terminalDisplay === "rows"
+      ? [{ key: "panels", depth: 1, label: tabs("panels", { n: PREVIEW_TERMINALS.length }), icon: "ChevronRight", muted: true } satisfies PreviewRow]
       : []),
     ...closedRows,
     { key: "hover", depth: 0, label: t("previewHover"), provider: "codex", hovered: true, status: "done" },
@@ -247,29 +255,34 @@ export function LivePreview({
       )}
       {open ? (
         <>
-          {settings.showSearchBar ? (
-            <SearchBarPreview settings={settings} g={g} p={p} placeholder={t("searchPlaceholder")} />
-          ) : null}
+          <SearchBarPreview settings={settings} g={g} p={p} placeholder={t(settings.showSearchBar ? "searchPlaceholder" : "toolbarTitle")} />
           {pinned.length > 0 ? (
             <View style={{ paddingBottom: 6, marginBottom: Math.max(4, g.projectBlockGap - 2), borderBottomWidth: 1, borderBottomColor: p.guide }}>
-              {pinned.map((row) => (
-                <PreviewRowView key={row.key} row={row} settings={settings} g={g} p={p} />
-              ))}
+              <View style={{ marginLeft: -PINNED_GUTTER }}>
+                {pinned.map((row) => (
+                  <PreviewRowView key={row.key} row={row} settings={settings} g={pinnedGeometry(g)} p={p} />
+                ))}
+              </View>
             </View>
           ) : null}
           {settings.showHostHeaders ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 8, marginBottom: 4 }}>
-              <Icon name="Server" size={12} color={p.muted} />
-              <Text style={{ color: p.muted, fontSize: g.subFontSize ?? 11, fontWeight: "600", letterSpacing: 0.4 }}>{t("previewHost")}</Text>
-            </View>
+            <HostHeader
+              hostId="preview" label={t("previewHost")} icon="Laptop" online first open={hostOpen}
+              activity={hostOpen ? undefined : [{ bucket: "needs_input", count: 1 }]}
+              onToggle={() => setHostOpen((v) => !v)} g={g} p={p} compact={collapsible}
+            />
           ) : null}
-          <ProjectHeader label={t("previewProject")} showIcon={settings.showProjectIcons} g={g} p={p} />
-          {rows(project)}
-          {settings.showGeneral ? (
+          {!settings.showHostHeaders || hostOpen ? (
             <>
-              <View style={{ height: g.projectBlockGap }} />
-              <ProjectHeader label={tc("title")} g={g} p={p} />
-              {rows(general)}
+              <ProjectHeader label={t("previewProject")} showIcon={settings.showProjectIcons} g={g} p={p} />
+              {rows(project)}
+              {settings.showGeneral ? (
+                <>
+                  <View style={{ height: g.projectBlockGap }} />
+                  <ProjectHeader label={tc("title")} g={g} p={p} />
+                  {rows(general)}
+                </>
+              ) : null}
             </>
           ) : null}
         </>
@@ -279,39 +292,29 @@ export function LivePreview({
 }
 
 function ProjectHeader({ label, showIcon = false, g, p }: { label: string; showIcon?: boolean; g: SidebarGeometry; p: Palette }) {
-  const iconSize = Math.max(14, Math.min(20, g.titleFontSize + 2));
+  const iconSize = headingIconSize(g);
   const initial = label.trim().charAt(0).toUpperCase() || "P";
   return (
     <View
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 7,
-        paddingLeft: 8,
+        gap: 6,
+        paddingLeft: g.x0 - 8,
         paddingRight: 8,
         minHeight: g.rowMinHeight,
         marginBottom: g.projectGapBelow,
       }}
     >
-      <Icon name="ChevronDown" size={14} color={p.muted} />
-      {showIcon ? (
-        <View
-          style={{
-            width: iconSize,
-            height: iconSize,
-            borderRadius: 4,
-            backgroundColor: p.accentTintStrong,
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}
-        >
+      <SectionHeading label={label} open g={g} p={p} color={p.muted} icon={showIcon ? (
+        <View style={{
+          width: iconSize, height: iconSize, borderRadius: 4, backgroundColor: p.accentTintStrong,
+          alignItems: "center", justifyContent: "center",
+        }}>
           <Text style={{ color: p.accent, fontSize: Math.max(9, iconSize - 6), fontWeight: "700" }}>{initial}</Text>
         </View>
-      ) : null}
-      <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: g.titleFontSize, fontWeight: "600" }}>
-        {label}
-      </Text>
+      ) : null} />
+      <View style={{ flex: 1 }} />
       <Icon name="Plus" size={14} color={p.muted} />
     </View>
   );
@@ -346,14 +349,15 @@ function SearchBarPreview({
         visual.capsule,
       ]}
     >
-      <Icon name="Search" size={13} color={p.muted} />
+      {settings.showSearchBar ? <Icon name="Search" size={13} color={p.muted} /> : null}
       <Text numberOfLines={1} style={{ flex: 1, fontSize: g.titleFontSize - 0.5, color: p.muted, opacity: 0.65 }}>
         {placeholder}
       </Text>
       <View style={{ width: 1, height: 12, backgroundColor: p.guide }} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 }}>
+        {!settings.showSearchBar ? <Icon name="Search" size={13} color={p.muted} /> : null}
         <Icon name="ListFilter" size={13} color={p.muted} />
-        <Icon name="ArrowUpDown" size={13} color={p.muted} />
+        <Icon name="SlidersHorizontal" size={13} color={p.muted} />
       </View>
     </View>
   );
@@ -377,7 +381,8 @@ function PreviewRowView({
   const showBorder = active && sel.borderColor !== "transparent";
   const isPinned = Boolean(row.topPin || row.levelPin);
   const showHoverPin = Boolean(row.hovered && !isPinned && settings.hoverActions.includes("level-pin"));
-  const showElbowPin = isPinned || showHoverPin;
+  const trailing = row.depth > 0 && (row.levelPin || showHoverPin);
+  const showElbowPin = !trailing && (isPinned || showHoverPin);
   const subFont = g.subFontSize ?? 11;
   const title = (
     <>
@@ -411,11 +416,10 @@ function PreviewRowView({
     <View
       style={{
         ...rowFrameStyle(g, row.depth),
-        borderWidth: showBorder ? 1 : 0,
-        borderColor: showBorder ? sel.borderColor : "transparent",
         backgroundColor: active ? sel.backgroundColor : row.hovered ? p.hover : "transparent",
       }}
     >
+      {showBorder ? <RowOutline color={sel.borderColor} /> : null}
       {active && sel.barColor ? (
         <View style={{ position: "absolute", left: 2, top: 4, bottom: 4, width: 3, borderRadius: 2, backgroundColor: sel.barColor }} />
       ) : null}
@@ -430,8 +434,15 @@ function PreviewRowView({
       )}
       {renderSessionContent({
         layout, g, p, title,
+        time: settings.showSessionTime && row.provider ? (row.key.startsWith("pinned") ? "12/08" : row.depth ? "09:16" : "14:32") : null,
         status: row.status,
         actions: row.hovered ? <HoverButtons settings={settings} g={g} p={p} /> : null,
+        pinButton: trailing ? (
+          <View style={{ width: 18, alignItems: "center" }}>
+            {row.levelPin ? <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={p.accent} />
+              : <Icon name="Pin" size={13} color={p.muted} />}
+          </View>
+        ) : null,
         capsule: row.capsule ? <SessionCapsule {...row.capsule} fontSize={subFont} p={p} /> : null,
         project: chip,
         worktree: row.badge && settings.worktreeBadgeMode !== "hidden"

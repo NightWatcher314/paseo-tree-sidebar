@@ -62,8 +62,17 @@ export function createReact() {
       if (!(i in slots)) slots[i] = { current: initial };
       return slots[i] as { current: T };
     },
-    useMemo<T>(factory: () => T) { index++; return factory(); },
-    useCallback<T>(fn: T) { index++; return fn; },
+    useMemo<T>(factory: () => T, deps?: readonly unknown[]): T {
+      const i = index++;
+      const prev = slots[i] as { value: T; deps?: readonly unknown[] } | undefined;
+      if (prev?.deps && deps && prev.deps.length === deps.length && deps.every((d, k) => Object.is(d, prev.deps![k]))) {
+        return prev.value;
+      }
+      const value = factory();
+      slots[i] = { value, deps };
+      return value;
+    },
+    useCallback<T>(fn: T, deps?: readonly unknown[]): T { return react.useMemo(() => fn, deps); },
     useDeferredValue<T>(value: T) { index++; return value; },
     useEffect() { index++; },
     useLayoutEffect() { index++; },

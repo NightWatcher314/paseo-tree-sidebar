@@ -65,13 +65,14 @@ export function createSidebarStateStore(
     return next;
   }
 
-  // Older clients omit pinGroups. Preserve groups while honoring explicit unpins and the migration flag.
+  // A legacy whole-state save can omit both groups and main chats.
   const write = (next: SidebarCollapseState) =>
     queued(async () => {
       const current = await read();
       return writeNow({
         ...next,
         pinGroups: next.pinGroups ?? current.pinGroups,
+        mainChats: next.mainChats ?? current.mainChats,
         agentPinsMigrated: next.agentPinsMigrated || current.agentPinsMigrated,
       });
     });

@@ -80,8 +80,9 @@ export function createKeyedStore<V>(
   };
 }
 
-export function useKeyedStore<V>(map: ReadonlyMap<string, V>): KeyedStore<V> {
+export function useKeyedStore<V>(source: ReadonlyMap<string, V>, same?: (a: V, b: V) => boolean): KeyedStore<V> {
   const ref = useRef<{
+    source: ReadonlyMap<string, V>;
     map: ReadonlyMap<string, V>;
     notified: ReadonlyMap<string, V>;
     buckets: Map<string, Set<() => void>>;
@@ -90,8 +91,9 @@ export function useKeyedStore<V>(map: ReadonlyMap<string, V>): KeyedStore<V> {
   if (ref.current === null) {
     const buckets = new Map<string, Set<() => void>>();
     const state = {
-      map,
-      notified: map,
+      source,
+      map: source,
+      notified: source,
       buckets,
       store: null as unknown as KeyedStore<V>,
     };
@@ -103,7 +105,12 @@ export function useKeyedStore<V>(map: ReadonlyMap<string, V>): KeyedStore<V> {
   }
   const state = ref.current;
   // Rows rendered in this pass read the new map; memoized rows hear about changed keys after commit.
-  state.map = map;
+  // Selection and hover renders often reuse the original Map. Don't re-compare every key.
+  if (source !== state.source) {
+    state.map = same ? shareUnchanged(state.map, source, same) : source;
+    state.source = source;
+  }
+  const map = state.map;
   useEffect(() => {
     const previous = state.notified;
     if (previous === map) return;

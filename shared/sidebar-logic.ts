@@ -2,7 +2,7 @@
 // per-group session folding thresholds, and timestamp/manual sorting.
 import type { TreeNode, ProjectTree } from "./tree";
 import type { SidebarSortMode } from "./sidebar-settings";
-import { matchesStatusFilter, type AgentStatusEntry, type FilterStatusBucket, type NodeDescendantSummary } from "./session-status";
+import { displayBucket, type AgentStatusEntry, type FilterStatusBucket, type NodeDescendantSummary, type SidebarBucket } from "./session-status";
 export { FILTER_STATUS_BUCKETS, type FilterStatusBucket } from "./session-status";
 
 export interface NodeMeta {
@@ -69,22 +69,17 @@ export function computeActivePath(
       activeNodeKey = node.key;
       return true;
     }
-    let found = false;
-    for (const child of node.children) {
-      if (walk(child)) {
-        ancestorNodes.add(node.key);
-        found = true;
-      }
-    }
-    return found;
+    // Every conversation has exactly one owner. Cross-workspace links are not nodes.
+    if (!node.children.some(walk)) return false;
+    ancestorNodes.add(node.key);
+    return true;
   };
 
   for (const project of blocks) {
-    let hit = false;
-    for (const root of project.roots) {
-      if (walk(root)) hit = true;
+    if (project.roots.some(walk) || project.idle?.some(walk)) {
+      ancestorProjects.add(project.projectKey);
+      break;
     }
-    if (hit) ancestorProjects.add(project.projectKey);
   }
   return { activeNodeKey, ancestorProjects, ancestorNodes };
 }
@@ -117,59 +112,63 @@ export function visibleChildrenForNode(
   keepActiveVisible: boolean,
 ): readonly TreeNode[] {
   if (isOpen) return node.children;
+  if (node.kind === "workspace" && node.primaryAgentKey) return [];
   if (!keepActiveVisible || !activePath.ancestorNodes.has(node.key)) return [];
   return node.children.filter(
     (child) => child.key === activePath.activeNodeKey || activePath.ancestorNodes.has(child.key),
   );
 }
 
-function subtreeScore(
-  node: TreeNode,
-  mode: Exclude<SidebarSortMode, "manual">,
-  nodeMeta: ReadonlyMap<string, NodeMeta>,
-): number {
-  const meta = nodeMeta.get(node.key);
-  let score = 0;
-  if (meta) {
-    score = mode === "last_prompt"
-      ? (meta.lastPromptMs || meta.createdMs)
-      : (meta.lastActivityMs || meta.lastPromptMs || meta.createdMs);
+function sortScore(meta: NodeMeta | undefined, mode: Exclude<SidebarSortMode, "manual">, workspace: boolean, below: number) {
+  if (!meta) return below;
+  // A late worker creation is not a user prompt. Activity, in contrast, includes worker turns.
+  if (mode === "last_prompt") {
+    const prompt = meta.lastPromptMs || meta.createdMs;
+    return workspace ? prompt : Math.max(prompt, below);
   }
-  // Surface recent child activity for "last_activity"; for "last_prompt", only user prompt timestamps count.
-  for (const child of node.children) {
-    const childScore = subtreeScore(child, mode, nodeMeta);
-    if (childScore > score) score = childScore;
-  }
-  return score;
+  return Math.max(meta.lastActivityMs || meta.lastPromptMs || meta.createdMs, below);
 }
 
+/** Visit each conversation once. Preserve row references when the order inside them stays put. */
 export function sortTreeNodesByMode(
   nodes: readonly TreeNode[],
   mode: SidebarSortMode,
   nodeMeta: ReadonlyMap<string, NodeMeta>,
 ): TreeNode[] {
   if (mode === "manual") return [...nodes];
-  const scored = nodes.map((node, index) => ({
-    node: node.children.length > 0
-      ? { ...node, children: sortTreeNodesByMode(node.children, mode, nodeMeta) }
-      : node,
-    score: subtreeScore(node, mode, nodeMeta),
-    index,
-  }));
-  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.index - b.index));
-  return scored.map((s) => s.node);
+  const visit = (siblings: readonly TreeNode[]): { rows: TreeNode[]; best: number } => {
+    let best = 0;
+    const scored = siblings.map((node) => {
+      const nested = node.children.length ? visit(node.children) : null;
+      const score = sortScore(nodeMeta.get(node.key), mode, node.kind === "workspace", nested?.best ?? 0);
+      best = Math.max(best, score);
+      const changed = nested && nested.rows.some((child, i) => child !== node.children[i]);
+      return { node: changed ? { ...node, children: nested.rows } : node, score };
+    });
+    scored.sort((a, b) => {
+      const primary = Number(b.node.kind === "agent" && !!b.node.primary) - Number(a.node.kind === "agent" && !!a.node.primary);
+      return primary || b.score - a.score;
+    });
+    return { rows: scored.map((item) => item.node), best };
+  };
+  return visit(nodes).rows;
 }
 
-/** Max sort score across a project block's top-level session trees; 0 for an empty project. */
+/** Top-level moved pins have their own list. Only the remaining rows affect project order. */
 export function projectBlockScore(
   roots: readonly TreeNode[],
   mode: Exclude<SidebarSortMode, "manual">,
   nodeMeta: ReadonlyMap<string, NodeMeta>,
+  movedPins?: ReadonlySet<string>,
 ): number {
   let best = 0;
   for (const root of roots) {
-    const score = subtreeScore(root, mode, nodeMeta);
-    if (score > best) best = score;
+    if (movedPins?.has(root.key)) continue;
+    const meta = nodeMeta.get(root.key);
+    const workspace = root.kind === "workspace";
+    const below = root.children.length && !(workspace && meta && mode === "last_prompt")
+      ? projectBlockScore(root.children, mode, nodeMeta) : 0;
+    best = Math.max(best, sortScore(meta, mode, workspace, below));
   }
   return best;
 }
@@ -179,11 +178,12 @@ export function sortProjectBlocksByMode<T extends ProjectTree>(
   blocks: readonly T[],
   mode: SidebarSortMode,
   nodeMeta: ReadonlyMap<string, NodeMeta>,
+  movedPins?: ReadonlySet<string>,
 ): T[] {
   if (mode === "manual") return [...blocks];
   const scored = blocks.map((block, index) => ({
     block,
-    score: projectBlockScore(block.roots, mode, nodeMeta),
+    score: projectBlockScore(block.roots, mode, nodeMeta, movedPins),
     index,
   }));
   scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.index - b.index));
@@ -220,6 +220,8 @@ export function activeSidebarFilterCount(filter: SidebarFilter): number {
 
 export interface SearchRowMeta {
   readonly title: string;
+  /** Single-chat rows can have a different title from the owning workspace. */
+  readonly chatTitle?: string;
   readonly branch: string | null;
   readonly provider: string | null;
 }
@@ -233,13 +235,101 @@ export interface SearchProjectMeta {
 export interface FilteredTreeResult<T extends ProjectTree> {
   readonly blocks: readonly T[];
   readonly matchedNodeKeys: ReadonlySet<string>;
-  readonly matchedCount: number;
+  readonly workspaceCount: number;
+  readonly chatCount: number;
 }
 
 function matchesTokens(haystack: string, tokens: readonly string[]): boolean {
   if (tokens.length === 0) return true;
   const lower = haystack.toLowerCase();
   return tokens.every((token) => lower.includes(token));
+}
+
+interface SearchOptions {
+  readonly projectMeta: ReadonlyMap<string, SearchProjectMeta>;
+  readonly rowMeta: ReadonlyMap<string, SearchRowMeta>;
+  readonly agentStatus: ReadonlyMap<string, AgentStatusEntry>;
+  readonly workspaceStatus?: ReadonlyMap<string, SidebarBucket>;
+}
+
+function filterBucket(node: TreeNode, options: SearchOptions): FilterStatusBucket | undefined {
+  if (node.contextOnly) return;
+  const key = node.kind === "agent" ? node.key : node.agentKey;
+  const status = key ? options.agentStatus.get(key) : undefined;
+  // Only compact or empty workspaces can stand in for a chat while status loads.
+  const bucket = status ? displayBucket(status) : node.kind === "workspace" && !node.primaryAgentKey
+    ? options.workspaceStatus?.get(node.key) : undefined;
+  return bucket === "done" ? undefined : bucket;
+}
+
+/** A workspace name or branch can qualify a chat, but a sibling's provider or title cannot. */
+function searchScope(filter: SidebarFilter, options: SearchOptions) {
+  const tokens = filter.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const providers = new Set(filter.providers.map((p) => p.toLowerCase()));
+  return {
+    tokens,
+    projectText(key: string) {
+      const meta = options.projectMeta.get(key);
+      if (filter.hostId !== null && meta?.hostId !== filter.hostId) return null;
+      return tokens.length && meta ? `${meta.name} ${meta.rootPath}` : "";
+    },
+    childText(node: TreeNode, inherited: string) {
+      if (!tokens.length || node.kind !== "workspace") return inherited;
+      const meta = options.rowMeta.get(node.key);
+      return meta ? [meta.title, meta.branch].join(" ") : inherited;
+    },
+    matches(node: TreeNode, project: string, workspace: string) {
+      if (!providers.size && !tokens.length) return true;
+      const meta = options.rowMeta.get(node.key);
+      if (providers.size && (!meta?.provider || !providers.has(meta.provider.toLowerCase()))) return false;
+      return !tokens.length || matchesTokens(
+        [meta?.title, meta?.chatTitle, meta?.branch, meta?.provider, project, workspace].join(" "), tokens,
+      );
+    },
+  };
+}
+
+/** Replace the status criterion with each option in one pass over unfiltered, unpaged roots.
+ * A focused chat is itself a root. Mirrored pins and multiple matching chats count only once. */
+export function countFilterWorkspaces(
+  blocks: readonly ProjectTree[],
+  filter: SidebarFilter,
+  options: SearchOptions,
+  summaries?: ReadonlyMap<string, NodeDescendantSummary>,
+): Record<FilterStatusBucket, number> {
+  const scope = searchScope(filter, options);
+  const seen: Record<FilterStatusBucket, Set<string>> = {
+    needs_input: new Set(), failed: new Set(), running: new Set(), waiting: new Set(), attention: new Set(),
+  };
+  // The unfiltered dock stays visible through activity updates. Reuse the
+  // bottom-up status index until text or provider matching needs individual chats.
+  const byRoot = !scope.tokens.length && !filter.providers.length ? summaries : undefined;
+  function visit(node: TreeNode, root: string, project: string, workspace: string) {
+    const bucket = filterBucket(node, options);
+    if (bucket && !seen[bucket].has(root) && scope.matches(node, project, workspace)) seen[bucket].add(root);
+    if (!node.children.length) return;
+    const totals = byRoot?.get(node.key);
+    if (totals) {
+      if (totals.needsCount) seen.needs_input.add(root);
+      if (totals.failedCount) seen.failed.add(root);
+      if (totals.runningCount) seen.running.add(root);
+      if (totals.waitingCount) seen.waiting.add(root);
+      if (totals.unreadCount) seen.attention.add(root);
+      return;
+    }
+    const text = scope.childText(node, workspace);
+    for (const child of node.children) visit(child, root, project, text);
+  }
+  for (const block of blocks) {
+    const project = scope.projectText(block.projectKey);
+    if (project === null) continue;
+    for (const root of block.roots) visit(root, root.key, project, "");
+    if (block.idle) for (const root of block.idle) visit(root, root.key, project, "");
+  }
+  return {
+    needs_input: seen.needs_input.size, failed: seen.failed.size, running: seen.running.size,
+    waiting: seen.waiting.size, attention: seen.attention.size,
+  };
 }
 
 /**
@@ -250,59 +340,38 @@ function matchesTokens(haystack: string, tokens: readonly string[]): boolean {
 export function filterProjectBlocks<T extends ProjectTree>(
   blocks: readonly T[],
   filter: SidebarFilter,
-  options: {
-    readonly projectMeta: ReadonlyMap<string, SearchProjectMeta>;
-    readonly rowMeta: ReadonlyMap<string, SearchRowMeta>;
-    readonly agentStatus: ReadonlyMap<string, AgentStatusEntry>;
-  },
+  options: SearchOptions,
 ): FilteredTreeResult<T> {
-  const tokens = filter.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const scope = searchScope(filter, options);
   const statusSet = new Set(filter.statuses);
-  const providerSet = new Set(filter.providers.map((p) => p.toLowerCase()));
-  const hasRowCriteria = statusSet.size > 0 || providerSet.size > 0;
+  const hasRowCriteria = statusSet.size > 0 || filter.providers.length > 0;
   const matchedNodeKeys = new Set<string>();
+  let chatCount = 0;
+  let workspaceCount = 0;
   const out: T[] = [];
 
   for (const block of blocks) {
-    const pMeta = options.projectMeta.get(block.projectKey);
-    if (filter.hostId !== null && pMeta?.hostId !== filter.hostId) continue;
-    const projectHaystack = pMeta ? `${pMeta.name} ${pMeta.rootPath}` : "";
+    const projectHaystack = scope.projectText(block.projectKey);
+    if (projectHaystack === null) continue;
 
-    const matchesNode = (node: TreeNode): boolean => {
-      const ownAgentKey = node.kind === "agent" ? node.key : node.agentKey;
-      if (statusSet.size > 0) {
-        const status = ownAgentKey ? options.agentStatus.get(ownAgentKey) : undefined;
-        if (!matchesStatusFilter(status, statusSet)) return false;
-      }
-      const rMeta = options.rowMeta.get(node.key);
-      if (providerSet.size > 0) {
-        const provider = rMeta?.provider?.toLowerCase() ?? "";
-        if (!provider || !providerSet.has(provider)) return false;
-      }
-      if (tokens.length > 0) {
-        const haystack = [
-          rMeta?.title ?? "",
-          rMeta?.branch ?? "",
-          rMeta?.provider ?? "",
-          projectHaystack,
-        ].join(" ");
-        if (!matchesTokens(haystack, tokens)) return false;
-      }
-      return true;
-    };
-
-    const filterNodes = (nodes: readonly TreeNode[]): TreeNode[] => {
+    const filterNodes = (nodes: readonly TreeNode[], workspaceText = ""): TreeNode[] => {
       const kept: TreeNode[] = [];
       for (const node of nodes) {
-        const keptChildren = node.children.length > 0 ? filterNodes(node.children) : [];
-        const selfMatch = matchesNode(node);
-        if (selfMatch) matchedNodeKeys.add(node.key);
+        // Combine a workspace name or branch with filters on its chats, without
+        // expanding every conversation just because its workspace matched a text search.
+        const bucket = statusSet.size ? filterBucket(node, options) : undefined;
+        const selfMatch = !node.contextOnly && (!statusSet.size || (bucket && statusSet.has(bucket)))
+          && scope.matches(node, projectHaystack, workspaceText);
+        const childText = hasRowCriteria || !selfMatch ? scope.childText(node, workspaceText) : workspaceText;
+        const keptChildren = node.children.length > 0 ? filterNodes(node.children, childText) : [];
+        if (selfMatch && !matchedNodeKeys.has(node.key)) {
+          matchedNodeKeys.add(node.key);
+          if (node.kind === "agent" || node.agentKey) chatCount++;
+        }
         if (selfMatch || keptChildren.length > 0) {
-          kept.push(
-            keptChildren.length === node.children.length && keptChildren.every((c, i) => c === node.children[i])
-              ? node
-              : { ...node, children: keptChildren },
-          );
+          const sameChildren = keptChildren.length === node.children.length && keptChildren.every((c, i) => c === node.children[i]);
+          kept.push(!selfMatch ? { ...node, children: keptChildren, contextOnly: true }
+            : sameChildren ? node : { ...node, children: keptChildren });
         }
       }
       return kept;
@@ -313,18 +382,17 @@ export function filterProjectBlocks<T extends ProjectTree>(
     const combinedRoots = keptIdle.length > 0 ? [...keptRoots, ...keptIdle] : keptRoots;
 
     if (combinedRoots.length > 0) {
+      workspaceCount += combinedRoots.length;
       out.push({
         ...block,
         roots: combinedRoots,
-        pointers: undefined,
         idle: undefined,
       });
-    } else if (!hasRowCriteria && tokens.length > 0 && matchesTokens(projectHaystack, tokens)) {
+    } else if (!hasRowCriteria && scope.tokens.length > 0 && matchesTokens(projectHaystack, scope.tokens)) {
       // Allow finding an empty project directly by its name/path when no session-only filter is active.
       out.push({
         ...block,
         roots: [],
-        pointers: undefined,
         idle: undefined,
       });
     }
@@ -333,7 +401,8 @@ export function filterProjectBlocks<T extends ProjectTree>(
   return {
     blocks: out,
     matchedNodeKeys,
-    matchedCount: matchedNodeKeys.size,
+    workspaceCount,
+    chatCount,
   };
 }
 
@@ -341,15 +410,21 @@ export function filterProjectBlocks<T extends ProjectTree>(
  * The newest activity day among a row's agent and every agent below it; Infinity when one of them
  * has no known day (not yet loaded, or outside the dated set), so such a row never counts as older.
  */
-export function latestActivityDay(node: TreeNode, agentDay: ReadonlyMap<string, number>): number {
+export function latestActivityDay(
+  node: TreeNode,
+  agentDay: ReadonlyMap<string, number>,
+  backgroundWork?: ReadonlyMap<string, number>,
+): number {
   const own = node.kind === "workspace" ? node.agentKey : node.key;
   let latest = -Infinity;
   if (own !== null) {
+    // A quiet heartbeat can be weeks old. Exclude live tasks from the Inactive archive group.
+    if (backgroundWork?.has(own)) return Infinity;
     const day = agentDay.get(own);
     if (day === undefined) return Infinity;
     latest = day;
   }
-  for (const child of node.children) latest = Math.max(latest, latestActivityDay(child, agentDay));
+  for (const child of node.children) latest = Math.max(latest, latestActivityDay(child, agentDay, backgroundWork));
   return latest === -Infinity ? Infinity : latest;
 }
 
@@ -394,7 +469,7 @@ export function isNodeUrgentForCap(
   agentStatus: ReadonlyMap<string, AgentStatusEntry>,
   descendantSummary: ReadonlyMap<string, NodeDescendantSummary>,
 ): boolean {
-  const ownKey = node.kind === "agent" ? node.key : node.agentKey;
+  const ownKey = node.contextOnly ? null : node.kind === "agent" ? node.key : node.agentKey;
   if (ownKey) {
     const status = agentStatus.get(ownKey);
     if (
@@ -427,9 +502,9 @@ export function isNodeUnreadForCap(
   agentStatus: ReadonlyMap<string, AgentStatusEntry>,
   descendantSummary: ReadonlyMap<string, NodeDescendantSummary>,
 ): boolean {
-  const ownKey = node.kind === "agent" ? node.key : node.agentKey;
+  const ownKey = node.contextOnly ? null : node.kind === "agent" ? node.key : node.agentKey;
   if (ownKey && agentStatus.get(ownKey)?.bucket === "attention") return true;
-  return descendantSummary.get(node.key)?.urgentBelow === "attention";
+  return (descendantSummary.get(node.key)?.unreadCount ?? 0) > 0;
 }
 
 function selectWithLimit(
@@ -475,7 +550,7 @@ export function capSessionNodes(
   options: CapSessionOptions,
 ): CappedSessionsResult {
   const threshold = Math.max(0, Math.floor(options.threshold));
-  if (threshold <= 0 || nodes.length === 0) {
+  if (threshold <= 0 || nodes.length <= threshold + 1) {
     return { visible: nodes, hiddenCount: 0, canCollapse: false, hiddenStatus: EMPTY_HIDDEN_STATUS };
   }
   const effectiveLimit = Math.max(threshold, Math.floor(options.limit ?? threshold));

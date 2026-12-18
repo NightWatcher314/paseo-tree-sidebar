@@ -8,7 +8,7 @@ import type { ContextMenuItem } from "../client/sidebar/context-menu.tsx";
 import { findAll, loadClient, typeName, type El } from "./helpers/client-sandbox.ts";
 
 const { partitionClosedSessions, closedArchiveKeys, closedGroupKey, sameClosedPartition } = closedSessions;
-const agent = (key: string, ...children: TreeNode[]): TreeNode => ({ kind: "agent", key, ownsWorkspace: false, children });
+const agent = (key: string, ...children: TreeNode[]): TreeNode => ({ kind: "agent", key, children });
 const closed = (lastActivityMs?: number): AgentStatusEntry => ({ bucket: "done", activeTurn: false, closed: true, lastActivityMs });
 const protections = {
   isActive: (key: string) => key === "current",
@@ -186,6 +186,36 @@ test("closed groups are lazy, capped, separate from pins, and bypassed during se
   assert.equal(titleStyle(firstTitle(searchRows), false).color, palette.foreground, "search leaves the group");
 });
 
+test("dispatch history requires a known, entirely closed destination without pending or background work", () => {
+  const target: TreeNode = { kind: "workspace", key: "target", agentKey: null,
+    children: [agent("a", agent("b")), agent("c")] };
+  const states = new Map(["a", "b", "c"].map(key => [key, closed()]));
+  const ended = (work = new Map<string, number>()) => closedSessions.dispatchEnded(target, states, work);
+  assert.equal(ended(), true);
+  assert.equal(ended(new Map([["c", 1]])), false);
+  for (const state of [{ ...closed(), pendingPermission: true }, { ...closed(), activeTurn: true },
+    { ...closed(), closed: false }, { ...closed(), bucket: "failed" as const }]) {
+    states.set("b", state);
+    assert.equal(ended(), false);
+  }
+  states.delete("b");
+  assert.equal(ended(), false);
+  assert.equal(closedSessions.dispatchEnded({ ...target, children: [] }, states, new Map()), false);
+});
+
+test("workspace titles absorb the direct main chat without swallowing explicit pins or nested branches", () => {
+  const node = { kind: "workspace", key: "w", agentKey: null, primaryAgentKey: "a",
+    children: [agent("a"), agent("b")] } as const;
+  const project = (root: TreeNode, pinned = false) => closedSessions.workspaceRows(
+    [{ projectKey: "p", roots: [root] }], new Map(), () => pinned, () => false).get("w");
+  assert.equal(project(node)?.mergedMain, "a");
+  assert.deepEqual(project(node)?.regular, [agent("b")]);
+  assert.equal(project(node, true), undefined);
+  assert.equal(project({ ...node, children: [agent("a", agent("c")), agent("b")] }), undefined);
+  assert.deepEqual(project({ ...node, primaryAgentKey: "b" })?.regular, [agent("a")]);
+  assert.equal(node.children.length, 2);
+});
+
 test("range selection follows regular and closed caps, restores protected rows and searches all children", async () => {
   const logic = await import("../shared/sidebar-logic.ts");
   const perf = await import("../shared/sidebar-perf.ts");
@@ -195,6 +225,7 @@ test("range selection follows regular and closed caps, restores protected rows a
       "../../shared/sidebar-logic": logic,
       "../../shared/sidebar-perf": perf,
       "../../shared/sidebar-selection": await import("../shared/sidebar-selection.ts"),
+      "../../shared/project-order": await import("../shared/project-order.ts"),
       "../keyed-store": { useKeyedStore: (map: unknown) => map },
     },
   });
@@ -205,25 +236,100 @@ test("range selection follows regular and closed caps, restores protected rows a
   const options = {
     displayBlocks: blocks, fullBlocks: blocks, settings: { maxVisibleSessions: 3, showPinnedSection: true, groupClosedSessions: true },
     batchLimits: new Map([["pin:closed:p", 6]]), activePath: logic.computeActivePath(blocks, null, "current"),
-    agentStatus, descendantSummary: perf.computeDescendantSummaries(blocks, agentStatus),
+    agentStatus, workspaceStatus: new Map(), descendantSummary: perf.computeDescendantSummaries(blocks, agentStatus),
     isOlderRoot: () => false, isChatProject: () => false, isProjectOpen: () => true,
-    ...protections, pinnedWorkspaces: [], backgroundWorkMap: new Map([["withTask", true]]),
+    ...protections, archiveBranches: new Map(), backgroundWorkMap: new Map([["withTask", true]]),
     collapse: { isNodeOpen: () => true, isGroupOpen: () => false },
   };
+  const targets = ["busy", "end", "panel", "terminal", "top", "missing", "failed"];
+  const source: TreeNode = { kind: "workspace", key: "source", primaryAgentKey: "lead", agentKey: null,
+    children: [{ kind: "agent", key: "lead", primary: true, children: [] }, agent("a")], linkedWorkspaces: targets };
+  const dispatchBlocks = [{ projectKey: "p", roots: [source] }];
+  const dispatch = {
+    ...options, fullBlocks: dispatchBlocks, displayBlocks: dispatchBlocks,
+    nodeByKey: new Map(targets.slice(0, -2).map(key => [key, { kind: "workspace", key, agentKey: "b", children: [] }])),
+    workspaceStatus: new Map([["busy", [{ bucket: "running", count: 1 }]], ["failed", [{ bucket: "failed", count: 1 }]]]),
+    occupied: new Set(["terminal"]), openTabWorkspaceKeys: new Set(["panel"]),
+    collapse: { ...options.collapse, isGroupOpen: () => true },
+  };
+  const links = useSessionVisibility(dispatch);
+  const projection = links.closedStore.get("source");
+  assert.deepEqual(projection.closed.map((row: TreeNode) => row.key), ["a", "end"]);
+  assert.deepEqual(closedArchiveKeys(projection), ["a"], "foreign workspaces cannot be archived from a shortcut");
+  assert.deepEqual(links.visibleRowKeys, ["source", "a"], "range selection never crosses dispatches");
+  const visibleLinks = links.groupCapsStore.get("node:source");
+  assert.equal(visibleLinks.hiddenCount, 2);
+  assert.ok(visibleLinks.visible.some((n: TreeNode) => n.key === "failed"), "urgent dispatch bypasses the cap");
+  const flat = useSessionVisibility({ ...dispatch, settings: { ...dispatch.settings, groupClosedSessions: false } });
+  assert.equal(flat.closedStore.get("source").closed.length, 0);
+  assert.equal(flat.closedStore.get("source").regular.length, targets.length + 1);
+  assert.deepEqual(useSessionVisibility({ ...dispatch, filtering: true }).visibleRowKeys, ["source", "lead", "a"]);
+  const empty: TreeNode = { kind: "workspace", key: "empty", agentKey: null, children: [] };
+  const emptyRows = useSessionVisibility({
+    ...options, displayBlocks: [{ projectKey: "p", roots: [], idle: ["current", "level", "top", "quiet"]
+      .map((key) => ({ ...empty, key })) }],
+  }).projectPartitionsStore.get("p");
+  assert.deepEqual([...emptyRows.activeRoots].map(n => n.key), ["current", "level", "top"]);
+  assert.deepEqual([...emptyRows.inactive].map(n => n.key), ["quiet"]);
+  const mixedInactive = useSessionVisibility({
+    ...options, displayBlocks: [{ projectKey: "p", roots: [agent("old")], idle: [empty] }],
+    manualOrders: { "idle:p": ["empty", "old"] },
+    isOlderRoot: () => true,
+    collapse: { ...options.collapse, isGroupOpen: (key: string) => key === "idle:p" },
+  });
+  assert.deepEqual([...mixedInactive.visibleRowKeys], ["empty", "old"], "inactive drag order is read before capping and selection");
+  const statuses = new Map<string, AgentStatusEntry>([
+    ["question", { bucket: "needs_input", activeTurn: false }],
+    ["waiting", { bucket: "waiting", activeTurn: false }],
+    ["failed", { bucket: "failed", activeTurn: false }],
+    ["running", { bucket: "running", activeTurn: true }],
+    ["unread", { bucket: "attention", activeTurn: false }],
+  ]);
+  const rows: TreeNode[] = [...statuses.keys(), "quiet"].map((key) => ({
+    kind: "workspace", key: "w-" + key, agentKey: null, primaryAgentKey: key, children: [agent(key)],
+  }));
+  const old = [{ projectKey: "p", roots: rows, idle: [empty] }];
+  const guarded = useSessionVisibility({
+    ...options, displayBlocks: old, fullBlocks: old, agentStatus: statuses,
+    descendantSummary: perf.computeDescendantSummaries(old, statuses),
+    workspaceStatus: new Map([["empty", [{ bucket: "running", count: 1 }]]]), isOlderRoot: () => true,
+  });
+  const part = guarded.projectPartitionsStore.get("p");
+  assert.deepEqual([...part.inactive], [rows.at(-1)], "only an old, quiet workspace is safe for Inactive");
+  assert.deepEqual([...part.activeRoots], [...rows.slice(0, -1), empty]);
+  assert.ok(guarded.visibleRowKeys.includes("empty"), "a cold-start native indicator survives capping");
+  const chosen = useSessionVisibility({ ...options, mainChats: new Map([["w", "f"]]) });
+  assert.ok(chosen.visibleRowKeys.includes("f"), "the chosen main chat is visible even when its runtime is closed");
+  assert.equal(chosen.closedStore.get("p").closed.some((row: TreeNode) => row.key === "f"), false,
+    "the chosen main chat cannot be archived by the Closed group");
   const folded = useSessionVisibility(options);
   const visible = ["p", "top", "withTask"];
   assert.deepEqual(folded.visibleRowKeys, visible);
-  assert.equal(folded.groupCapsStore.get("pin:closed:p").visible.length, 7);
+  assert.equal(folded.groupCapsStore.has("pin:closed:p"), false, "ordinary rows do not allocate a second pin page");
   const ungrouped = useSessionVisibility({ ...options, settings: { ...options.settings, groupClosedSessions: false } });
   assert.equal(ungrouped.closedStore.size, 0);
   assert.equal(ungrouped.groupCapsStore.has("pin:closed:p"), false);
   assert.deepEqual(ungrouped.visibleRowKeys, ["p", "a", "b", "c", "current"]);
   assert.equal(ungrouped.groupCapsStore.get("node:p").hiddenCount, 5);
-  assert.equal(ungrouped.groupCapsStore.get("pin:node:p").hiddenCount, 5);
   const expanded = useSessionVisibility({
     ...options, collapse: { ...options.collapse, isGroupOpen: (key: string) => key === "closed:p" },
   });
   assert.deepEqual(expanded.visibleRowKeys, [...visible, "a", "b", "c", "current"]);
+  // Selection must use the pin's own "closed" page, skip collapsed groups and never
+  // select an optional project mirror twice.
+  const pinned = useSessionVisibility({
+    ...options,
+    visiblePins: {
+      sections: [
+        { group: { id: "collapsed", collapsed: true }, members: [{ node: agent("invisible") }] },
+        { group: { id: "g" }, members: ["1", "2", "3", "4", "5"].map((key) => ({ node: agent(key) })) },
+      ],
+      loose: [{ node: root }],
+    },
+    collapse: { ...options.collapse, isGroupOpen: (key: string) => key === "pin:closed:p" },
+  });
+  assert.equal(pinned.groupCapsStore.get("pin:closed:p").visible.length, 7);
+  assert.deepEqual([...pinned.visibleRowKeys], ["1", "2", "3", ...visible, "a", "b", "c", "d", "e", "f", "current"]);
   const browse = (key: string | null) => useSessionVisibility({
     ...options,
     activePath: logic.computeActivePath(blocks, null, key),

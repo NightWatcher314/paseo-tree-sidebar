@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineRpc } from "@getpaseo/plugin";
-import { editGroups, isWorkspacePin, normalizePinGroups, pinGroupActionSchema, pinGroupSchema } from "./pin-groups";
+import { editGroups, isProjectPin, isWorkspacePin, normalizePinGroups, projectPinKey, projectPinWorkspace, pinGroupActionSchema, pinGroupSchema, workspacePinKey } from "./pin-groups";
 
 export const MAX_SAVED_NODE_OVERRIDES = 500;
 
@@ -11,12 +11,14 @@ export const SidebarCollapseStateSchema = z.object({
   expandedNodes: z.array(z.string()).default([]),
   /** Tree node keys explicitly collapsed by the user. */
   collapsedNodes: z.array(z.string()).default([]),
-  /** Tree node keys pinned within their own level (first among their siblings), oldest pin first. */
+  /** Local conversations, explicit project pins and legacy priorities, oldest first. */
   levelPins: z.array(z.string()).default([]),
-  /** Agent ref keys pinned to the pinned section, oldest pin first. */
+  /** Namespaced workspace pins, plus unresolved legacy agent pins. Oldest first. */
   topPins: z.array(z.string()).default([]),
   /** Optional so a write from an older client can be distinguished from deleting the last group. */
   pinGroups: z.array(pinGroupSchema).optional().catch(undefined),
+  /** Workspace ref key -> explicit chat ref key, scoped by host. Missing means automatic. */
+  mainChats: z.record(z.string().min(1), z.string().min(1)).optional().catch(undefined),
   /** Set once the server moved pins saved in agent metadata (before 0.8.2) into `topPins`. */
   agentPinsMigrated: z.boolean().default(false),
 });
@@ -53,7 +55,11 @@ const sidebarActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("set-node"), key: z.string(), open: z.boolean(), defaultClosed: z.boolean() }),
   z.object({ type: z.literal("toggle-group"), key: z.string() }),
   z.object({ type: z.literal("toggle-level-pin"), key: z.string() }),
+  z.object({ type: z.literal("set-main-chat"), workspaceKey: z.string().min(1), agentKey: z.string().min(1).nullable() }),
   z.object({ type: z.literal("set-top-pins"), keys: z.array(z.string()), pinned: z.boolean() }),
+  z.object({ type: z.literal("set-pins"), keys: z.array(z.string()), pinned: z.boolean() }),
+  z.object({ type: z.literal("move-scoped-pin"), key: z.string().min(1), neighbor: z.string().min(1), after: z.boolean() }),
+  z.object({ type: z.literal("resolve-pins"), entries: z.array(z.tuple([z.string(), z.string()])) }),
   z.object({ type: z.literal("pin-group"), action: pinGroupActionSchema }),
 ]);
 
@@ -73,18 +79,79 @@ export function applySidebarAction(state: SidebarCollapseState, change: SidebarA
     case "set-node": return setNodeOpenState(state, change.key, change.open, change.defaultClosed);
     case "toggle-group": return toggleGroupOpen(state, change.key);
     case "toggle-level-pin": return toggleLevelPin(state, change.key);
+    case "set-main-chat": {
+      const { workspaceKey, agentKey } = change;
+      const mainChats = { ...state.mainChats };
+      if (agentKey === null) delete mainChats[workspaceKey];
+      else mainChats[workspaceKey] = agentKey;
+      return { ...state, mainChats };
+    }
     case "set-top-pins": return setTopPins(state, change.keys, change.pinned);
+    case "set-pins": return setScopedPins(state, change.keys, change.pinned);
+    case "move-scoped-pin": return moveScopedPin(state, change.key, change.neighbor, change.after);
+    case "resolve-pins": return resolveWorkspacePins(state, new Map(change.entries));
     case "pin-group": {
       const { action } = change;
       const groups = state.pinGroups ?? [];
       const pinGroups = editGroups(groups, action);
       if (pinGroups === groups) return state;
       const key = action.type === "create" || (action.type === "move-pin" && action.groupId !== null) ? action.key : null;
-      // Grouping an unpinned session atomically pins it. Reordering never changes the original pin order.
-      const topPins = key && !isWorkspacePin(key) && !state.topPins.includes(key) ? [...state.topPins, key] : state.topPins;
+      // A group contains workspace pins. Older clients may still send agent refs.
+      const topPins = key && !state.topPins.includes(key) ? [...state.topPins, key] : state.topPins;
       return normalizeCollapseState({ ...state, pinGroups, topPins });
     }
   }
+}
+
+/** Rebase a drag on the latest state. Both pin lists are stored oldest first, shown newest first. */
+function moveScopedPin(state: SidebarCollapseState, key: string, neighbor: string, after: boolean): SidebarCollapseState {
+  const top = isWorkspacePin(key);
+  if (key === neighbor || top !== isWorkspacePin(neighbor)) return state;
+  if (top && state.pinGroups?.some((g) => g.keys.includes(key) || g.keys.includes(neighbor))) return state;
+  const field = top ? "topPins" : "levelPins";
+  const list = state[field];
+  if (!top) {
+    if (list.includes(projectPinKey(key))) key = projectPinKey(key);
+    if (list.includes(projectPinKey(neighbor))) neighbor = projectPinKey(neighbor);
+  }
+  // Another client may have unpinned a member while we were dragging.
+  if (!list.includes(key) || !list.includes(neighbor)) return state;
+  const next = list.filter((item) => item !== key);
+  next.splice(next.indexOf(neighbor) + (after ? 0 : 1), 0, key);
+  return { ...state, [field]: next };
+}
+
+/** Resolve only refs the client can see, rebasing against the latest saved pins. */
+export function resolveWorkspacePins(state: SidebarCollapseState, owners: ReadonlyMap<string, string>): SidebarCollapseState {
+  const resolve = (key: string) => {
+    const workspace = !isWorkspacePin(key) && owners.get(key);
+    return workspace ? workspacePinKey(workspace) : key;
+  };
+  if (!state.topPins.some((key) => resolve(key) !== key)) return state;
+  return normalizeCollapseState({
+    ...state,
+    topPins: state.topPins.map(resolve),
+    pinGroups: state.pinGroups?.map((group) => ({ ...group, keys: group.keys.map(resolve) })),
+  });
+}
+
+/** One batch can contain workspaces and chats. Neither list overrides the other. */
+export function setScopedPins(state: SidebarCollapseState, keys: readonly string[], pinned: boolean): SidebarCollapseState {
+  // Explicit project gestures replace both encodings for this workspace only.
+  // Reading state, archiving a chat and disconnecting a host never rewrite old pins.
+  const legacy = new Set(keys.filter(isProjectPin).map(projectPinWorkspace));
+  const targets = new Set(keys);
+  const apply = (saved: string[], global: boolean) => pinned
+    ? [...saved, ...keys.filter((key) => isWorkspacePin(key) === global && !saved.includes(key))]
+    : saved.filter((key) => !targets.has(key));
+  return normalizeCollapseState({
+    ...state,
+    topPins: apply(state.topPins, true),
+    levelPins: apply(legacy.size ? state.levelPins.filter(k => !legacy.has(k)) : state.levelPins, false),
+    pinGroups: pinned ? state.pinGroups : state.pinGroups?.map((group) => ({
+      ...group, keys: group.keys.filter((key) => !targets.has(key)),
+    })),
+  });
 }
 
 function dedupeCap(items: readonly string[], cap: number): string[] {
@@ -112,6 +179,7 @@ export function normalizeCollapseState(state: SidebarCollapseState): SidebarColl
     levelPins: dedupeCap(state.levelPins ?? [], MAX_SAVED_NODE_OVERRIDES),
     topPins,
     ...(state.pinGroups ? { pinGroups: normalizePinGroups(state.pinGroups, topPins) } : {}),
+    ...(state.mainChats && Object.keys(state.mainChats).length ? { mainChats: state.mainChats } : {}),
     agentPinsMigrated: state.agentPinsMigrated ?? false,
   };
 }

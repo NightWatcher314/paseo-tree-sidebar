@@ -1,19 +1,19 @@
 {
   "id": "tree-sidebar",
   "name": "Tree Sidebar",
-  "description": "An agent tree sidebar for Paseo: sub-agents nest under the agent that started them, even across git worktrees and projects. One capsule per row, pins per level or to the top, and a General project for chats outside any project.",
+  "description": "Organize Paseo conversations by host, project and workspace. Pin workspaces to the sidebar, keep important chats at the top of their workspace, and follow sub-agents and background tasks.",
   "translations": {
     "ko": {
-      "description": "Paseo용 에이전트 트리 사이드바입니다. Git 워크트리나 프로젝트가 달라도 하위 에이전트를 시작한 에이전트 아래에 표시합니다. 각 행에 상태와 개수를 표시하고, 같은 층이나 맨 위에 고정할 수 있습니다. 프로젝트에 속하지 않는 대화는 일반에서 볼 수 있습니다."
+      "description": "Paseo 대화를 호스트, 프로젝트, 작업 공간별로 정리합니다. 작업 공간을 사이드바 상단에 고정하고 중요한 대화를 해당 작업 공간 안에 고정할 수 있습니다. 하위 에이전트와 백그라운드 작업의 진행 상황도 확인할 수 있습니다."
     },
     "zh-CN": {
-      "description": "Paseo 的 agent 树状侧栏：子代理嵌套在启动它的代理之下，跨 git worktree、跨项目也一样。每行一个计数胶囊，可在当前层级或顶部置顶，不属于任何项目的聊天放在“通用”里。"
+      "description": "按主机、项目和工作区整理 Paseo 对话。可将整个工作区置顶到侧栏，把重要对话置顶在所属工作区内，并查看子代理和后台任务的进度。"
     }
   },
   "icon": "assets/icon.png",
   "media": [
-    "assets/listing-01-before-after.jpg",
-    "assets/listing-02-worktrees.jpg",
+    "assets/listing-01-workspace.jpg",
+    "assets/listing-02-order.jpg",
     "assets/listing-03-settings.jpg"
   ],
   "requirements": {

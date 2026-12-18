@@ -4,7 +4,8 @@ import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useAgent, useTerminal, useTranslation, useWorkspace, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { groupCapsuleItems, type DetailBucket, type DetailItem } from "../../shared/capsule-details";
+import { groupCapsuleItems, type DetailBucket, type DetailItem, type ScheduledDetail } from "../../shared/capsule-details";
+import { nextRunText, scheduledItem } from "../../shared/heartbeat-index";
 import { URGENT_BUCKETS } from "../../shared/session-status";
 import type { TreeNode } from "../../shared/tree";
 import { useKeyed } from "../keyed-store";
@@ -28,13 +29,14 @@ const PAGE_SIZE = 6;
 
 /** Open details also need to notice two agents switching buckets with no change in the totals. */
 function useDetailGroups(node: TreeNode, running: RunningBadge | null, ctx: Ctx) {
-  const full = useKeyed(ctx.fullNodes, node.key) ?? node;
+  const full = useKeyed(ctx.fullNodes, ctx.filtering ? "" : node.key) ?? node;
   const { agentBuckets, agentClosed } = ctx;
+  const timers = useKeyed(ctx.schedules, node.key);
   const source = useMemo(() => {
     let snapshot: ReturnType<typeof groupCapsuleItems> | undefined;
     function read() {
       return snapshot ??= groupCapsuleItems(
-        full, (key) => agentBuckets.get(key), (key) => agentClosed.get(key), running?.entries ?? [],
+        full, (key) => agentBuckets.get(key), (key) => agentClosed.get(key), running?.entries ?? [], timers,
       );
     }
     function subscribe(listener: () => void) {
@@ -52,7 +54,7 @@ function useDetailGroups(node: TreeNode, running: RunningBadge | null, ctx: Ctx)
       return () => release.forEach((stop) => stop());
     }
     return { read, subscribe };
-  }, [full, agentBuckets, agentClosed, running?.entries]);
+  }, [full, agentBuckets, agentClosed, running?.entries, timers]);
   return useSyncExternalStore(source.subscribe, source.read, source.read);
 }
 
@@ -101,7 +103,7 @@ function SessionDetail({ ctx, onClose, agent, workspace, bucket }: Props & {
     : null;
   const props = {
     ctx, onClose, label: name ?? agent.id, note,
-    open: () => workspace ? ctx.openWorkspaceRow(workspace, agent) : ctx.openAgentRow(agent),
+    open: () => ctx.openAgentRow(agent),
     icon: <StatusGlyph bucket={bucket} p={ctx.p} />,
   };
   return workspace ? <WorkspaceDetail {...props} workspace={workspace} /> : <DetailButton {...props} />;
@@ -110,6 +112,22 @@ function SessionDetail({ ctx, onClose, agent, workspace, bucket }: Props & {
 function WorkspaceDetail({ workspace, ...props }: Parameters<typeof DetailButton>[0] & { workspace: WorkspaceRef }) {
   const title = useWorkspace(workspace, workspaceCustomTitle);
   return <DetailButton {...props} label={title || props.label} />;
+}
+
+function ScheduleDetail({ task, agent, ctx, onClose }: Props & { task: ScheduledDetail; agent: AgentRef }) {
+  const { t } = useTranslation(extText);
+  const owner = useAgent(agent, (a) => a.title || a.provider);
+  const next = nextRunText(task.nextRunAt);
+  const open = () => {
+    const entry = task.entry ?? { type: "background", depth: 0, key: "bg:" + task.itemId, item: scheduledItem(task) };
+    if (!openRunningTab(entry, agent, ctx)) ctx.openAgentRow(agent);
+  };
+  return (
+    <DetailButton ctx={ctx} onClose={onClose} open={open}
+      label={task.entry?.item.description || task.name || owner || t("runningKindHeartbeat")}
+      icon={<Icon name="CalendarDays" size={14} color={ctx.p.muted} />}
+      note={next ? t("bgPanelNextRun", { time: next }) : null} />
+  );
 }
 
 function TerminalDetail({ item, ctx, onClose }: Props & { item: WorkspaceTerminalRowItem }) {
@@ -121,7 +139,7 @@ function TerminalDetail({ item, ctx, onClose }: Props & { item: WorkspaceTermina
       label={terminal.title.trim() || t(item.isScript ? "terminalKindScript" : "terminalKindTerminal")}
       icon={<Icon name={item.isScript ? "Play" : "SquareTerminal"} color={ctx.p.muted} size={13} />}
       note={terminal.createdAt && <Elapsed start={terminal.createdAt} />}
-      open={() => ctx.getView().navigation.openTerminal(item.ref)}
+      open={() => ctx.beginNavigation().navigation.openTerminal(item.ref)}
     />
   );
 }
@@ -164,8 +182,8 @@ function Section<T>({ title, items, render, ctx }: {
 
 export function CapsuleDetails({ node, running, ctx, onClose }: Props & { node: TreeNode; running: RunningBadge | null }) {
   const { t } = useTranslation(extText);
-  const { groups, idle, ended } = useDetailGroups(node, running, ctx);
-  const parentKey = node.kind === "agent" ? node.key : node.agentKey;
+  const { groups, idle, ended, scheduled } = useDetailGroups(node, running, ctx);
+  const parentKey = node.kind === "agent" ? node.key : node.agentKey ?? node.primaryAgentKey;
   const parent = parentKey ? ctx.agentRefs.get(parentKey) : undefined;
   const render = (item: DetailItem, bucket: DetailBucket) => {
     if (item.kind === "session") {
@@ -194,6 +212,12 @@ export function CapsuleDetails({ node, running, ctx, onClose }: Props & { node: 
       {URGENT_BUCKETS.map((bucket) => bucket !== "done" && groups[bucket].length ? (
         <Section key={bucket} title={t(SECTION_LABELS[bucket])} items={groups[bucket]} render={(item) => render(item, bucket)} ctx={ctx} />
       ) : null)}
+      {scheduled.length ? (
+        <Section title={t("scheduled")} items={scheduled} ctx={ctx} render={(task) => {
+          const agent = ctx.agentRefs.get(task.agentKey);
+          return agent ? <ScheduleDetail key={task.agentKey + task.itemId} task={task} agent={agent} ctx={ctx} onClose={onClose} /> : null;
+        }} />
+      ) : null}
       {running?.terminals.length ? (
         <Section title={t("terminalDisplay")} items={running.terminals} ctx={ctx}
           render={(item) => <TerminalDetail key={item.ref.key} item={item} ctx={ctx} onClose={onClose} />} />

@@ -1,15 +1,10 @@
 import { useCallback, useMemo, useRef } from "react";
-import { useAgents, useRpc, useTranslation, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
-import type { PluginAgentSnapshot } from "@getpaseo/plugin";
+import { useRpc, useTranslation, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { markAgentsRead, markWorkspaceUnread } from "../shared/agent-rpc";
-import { indexNodes, unreadAgentsIn } from "../shared/mark-read";
-import type { ProjectTree } from "../shared/tree";
+import { markAgentsRead, markWorkspaceUnread, MAX_MARK_READ_AGENTS } from "../shared/agent-rpc";
+import { unreadAgentsIn } from "../shared/mark-read";
+import type { ProjectTree, TreeNode } from "../shared/tree";
 import { sidebarText } from "./sidebar-strings";
-
-// Finished turns not yet opened, sub-agents' included: Paseo's own counts include those, and
-// marking a row read should clear them too even though the tree does not show them.
-const isUnread = (a: PluginAgentSnapshot) => !a.background && a.requiresAttention && a.attentionReason === "finished";
 
 export interface MarkRead {
   /** Unread agents in the row and below it. */
@@ -20,17 +15,18 @@ export interface MarkRead {
   markUnread(workspace: WorkspaceRef): void;
 }
 
-export function useMarkReadFromSet(
-  blocks: readonly ProjectTree[],
+export function useMarkRead(
+  nodes: ReadonlyMap<string, TreeNode>,
   agentRefs: ReadonlyMap<string, AgentRef>,
   unread: ReadonlySet<string>,
+  projectBlocks: readonly ProjectTree[],
 ): MarkRead {
   const { t } = useTranslation(sidebarText);
   const toast = useToast();
   const mark = useRpc(markAgentsRead);
   const unreadRpc = useRpc(markWorkspaceUnread);
-  const nodes = useMemo(() => indexNodes(blocks), [blocks]);
-  const byProject = useMemo(() => new Map(blocks.map((b) => [b.projectKey, b.roots] as const)), [blocks]);
+  // A moved pin still has a row menu. Its old project must not clear its notifications.
+  const byProject = useMemo(() => new Map(projectBlocks.map((b) => [b.projectKey, b.roots] as const)), [projectBlocks]);
 
   // Menu-only lookups: read fresh state through refs so unread churn never invalidates sidebar Ctx.
   const latest = useRef({ nodes, byProject, unread, agentRefs });
@@ -47,17 +43,25 @@ export function useMarkReadFromSet(
 
   const markRead = useCallback(
     (keys: readonly string[]) => {
-      const byHost = new Map<string, string[]>();
+      const byHost = new Map<string, Set<string>>();
       for (const key of keys) {
         const ref = latest.current.agentRefs.get(key);
         if (!ref) continue;
-        byHost.set(ref.hostId, [...(byHost.get(ref.hostId) ?? []), ref.id]);
+        let ids = byHost.get(ref.hostId);
+        if (!ids) byHost.set(ref.hostId, ids = new Set());
+        ids.add(ref.id);
       }
       if (byHost.size === 0) return;
       Promise.all(
-        [...byHost].map(async ([hostId, agentIds]) => {
-          const result = await mark({ hostId, agentIds });
-          return result.done ? agentIds.length : 0;
+        [...byHost].map(async ([hostId, ids]) => {
+          const all = [...ids];
+          let count = 0;
+          for (let offset = 0; offset < all.length; offset += MAX_MARK_READ_AGENTS) {
+            const agentIds = all.slice(offset, offset + MAX_MARK_READ_AGENTS);
+            const result = await mark({ hostId, agentIds });
+            if (result.done) count += agentIds.length;
+          }
+          return count;
         }),
       )
         .then((counts) => {
@@ -81,10 +85,4 @@ export function useMarkReadFromSet(
   }, [unreadRpc, toast, t]);
 
   return { unreadUnder, unreadInProject, markRead, markUnread };
-}
-
-export function useMarkRead(blocks: readonly ProjectTree[], agentRefs: ReadonlyMap<string, AgentRef>): MarkRead {
-  const unreadRefs = useAgents({ where: isUnread });
-  const unread = useMemo(() => new Set(unreadRefs.map((ref) => ref.key)), [unreadRefs]);
-  return useMarkReadFromSet(blocks, agentRefs, unread);
 }

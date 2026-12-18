@@ -15,6 +15,10 @@ function setup(options: {
   canDragSessions?: boolean;
   pinGroups?: readonly PinGroup[];
   editPinGroups?(action: PinGroupAction): void;
+  savedTopPins?: readonly string[];
+  movePin?(key: string, neighbor: string, after: boolean): void;
+  rowKind?(key: string): "chat-pin" | "project-priority" | "ordinary";
+  siblings?(group: string): readonly string[];
 } = {}) {
   const runtime = createReact();
   const ctx = loadClient("client/tree/context.ts");
@@ -63,7 +67,7 @@ function setup(options: {
     drag.pressed({ group, key: pressedKey });
     return responder.onMoveShouldSetPanResponderCapture(null, { dy: 35, dx: 0 });
   };
-  return { start, drag, responder, saved, measured, mount, timer: () => tick, PIN_GROUPS, pinMembersGroup };
+  return { start, drag, responder, saved, measured, mount, timer: () => tick, PIN_GROUPS, pinMembersGroup, loose: ctx.PINNED_GROUP };
 }
 
 test("a tap skips measurement, drag frames update keyed rows, release persists the drop", () => {
@@ -208,13 +212,69 @@ test("dropping at the end of a visible batch keeps hidden and offline members", 
   assert.deepEqual(saved, []);
 });
 
-test("jumping to a session measures the actual tree row when the same session is pinned", () => {
-  const { drag, pinMembersGroup } = setup();
-  const measured: string[] = [];
-  for (const group of [pinMembersGroup("g"), "parent"]) {
-    drag.register({ group, key: "a" }, "head", { measureInWindow() { measured.push(group); } });
-  }
-  drag.frameRef.current = {};
-  drag.scrollToRow("a");
-  assert.deepEqual(measured, ["parent"]);
+test("a drag only measures its own list when the workspace also has a pinned copy", () => {
+  const { drag, start, responder, measured, pinMembersGroup } = setup();
+  drag.register({ group: pinMembersGroup("g"), key: "a" }, "head", {
+    measureInWindow() { assert.fail("unrelated pinned copy measured"); },
+  });
+  assert.equal(start("parent"), true);
+  responder.onPanResponderGrant(event(60));
+  assert.deepEqual(measured, ["a", "b"]);
+  responder.onPanResponderTerminate();
+});
+
+test("loose workspace pins and local chats drag only among their own kind even when ordinary rows sort by time", () => {
+  const moves: unknown[] = [];
+  const { start, responder, loose, saved } = setup({
+    canDragProjects: false, canDragSessions: false, savedTopPins: ["ws:w", "ws:v"],
+    movePin: (...args) => moves.push(args),
+    rowKind: (key) => key.startsWith("chat") ? "chat-pin" : "ordinary",
+  });
+  assert.equal(start(loose, ["ws:w", "ws:v"]), true);
+  responder.onPanResponderGrant(event(50));
+  responder.onPanResponderRelease();
+  assert.equal(start("w", ["chat-b", "chat-a", "ordinary"], "ordinary"), false);
+  assert.equal(start("w", ["chat-b", "chat-a", "ordinary"]), true);
+  responder.onPanResponderGrant(event(120));
+  responder.onPanResponderRelease();
+  assert.deepEqual(moves, [["ws:w", "ws:v", true], ["chat-b", "chat-a", true]]);
+  assert.deepEqual(saved, []);
+});
+
+test("fast web drag reads untransformed rectangles and preserves gaps for paged, priority and hidden rows", () => {
+  const full = ["priority", "a", "offscreen", "b", "moved", "capped"];
+  const { start, responder, drag, saved } = setup({
+    rowKind: (key) => key === "priority" ? "project-priority" : "ordinary",
+    siblings: () => full,
+  });
+  const group = "project:demo";
+  const keys = ["priority", "a", "b"];
+  assert.equal(start(group, keys, "priority"), false);
+  assert.equal(start(group, keys, "a"), true);
+  let reads = 0;
+  keys.forEach((key, i) => drag.register({ group, key }, "item", {
+    getBoundingClientRect() { reads++; return { top: i * 30, height: 30 }; },
+    measureInWindow() { assert.fail("web geometry must not wait for a delayed measurement"); },
+  }));
+  assert.equal(reads, 0);
+  responder.onPanResponderGrant(event(50));
+  responder.onPanResponderRelease();
+  assert.deepEqual(saved, [[group, "priority", "b", "offscreen", "a", "moved", "capped"]]);
+  assert.equal(order.mergeVisibleOrder(["a"], ["b", "a"]), null);
+  assert.equal(order.mergeVisibleOrder(["a", "b"], ["a", "a"]), null);
+});
+
+test("project pin drag in a time-sorted project moves only the visible priority slots", () => {
+  const moves: unknown[][] = [];
+  const { start, responder, saved } = setup({
+    canDragSessions: false, movePin: (...args) => moves.push(args),
+    rowKind: key => key.startsWith("priority") ? "project-priority" : "ordinary",
+  });
+  const rows = ["priority-a", "priority-b", "chat"];
+  assert.equal(start("project:1", rows, "chat"), false);
+  assert.equal(start("project:1", rows), true);
+  responder.onPanResponderGrant(event(100));
+  responder.onPanResponderRelease();
+  assert.deepEqual(moves, [["priority-a", "priority-b", false]]);
+  assert.deepEqual(saved, []);
 });

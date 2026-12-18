@@ -1,11 +1,10 @@
 // Open workspace terminals and scripts rendered as child rows when `terminalDisplay === "rows"`.
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useTerminal, useTranslation, type TerminalRef } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
-import { formatElapsed } from "../../shared/running-items";
+import { useLiveElapsed } from "./running";
 import { type ContextMenuItem } from "../sidebar/context-menu";
-import { useSidebarVisible } from "../sidebar/view-visibility";
 import { extText } from "../sidebar/ext-strings";
 import { type Ctx } from "./context";
 import { CardLine, CardTitle } from "./hover-card";
@@ -18,20 +17,6 @@ export interface WorkspaceTerminalRowItem {
 
 export const NO_TERMINAL_ITEMS: readonly WorkspaceTerminalRowItem[] = [];
 
-/** Ticks once a second only while mounted inside an open hover card or context sheet. */
-function useLiveElapsed(startedAt: string | null, ticking: boolean): string | null {
-  const visible = useSidebarVisible();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!visible) return;
-    setNow(Date.now());
-    if (!ticking || !startedAt) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [visible, startedAt, ticking]);
-  return startedAt ? formatElapsed(startedAt, now) : null;
-}
-
 function TerminalDetailLines({
   isScript,
   createdAt,
@@ -43,7 +28,7 @@ function TerminalDetailLines({
   ctx: Ctx;
   t: (key: string) => string;
 }) {
-  const elapsed = useLiveElapsed(createdAt, createdAt !== null);
+  const elapsed = useLiveElapsed(createdAt);
   const kindLabel = isScript ? t("terminalKindScript") : t("terminalKindTerminal");
   const meta = elapsed ? `${kindLabel} · ${elapsed}` : kindLabel;
   return (
@@ -56,10 +41,12 @@ function TerminalDetailLines({
 /** One workspace terminal or script row; subscribes to its own TerminalRef so title updates stay local. */
 export const TerminalRow = memo(function TerminalRow({
   item,
+  active = false,
   depth,
   ctx,
 }: {
   item: WorkspaceTerminalRowItem;
+  active?: boolean;
   depth: number;
   ctx: Ctx;
 }) {
@@ -80,7 +67,7 @@ export const TerminalRow = memo(function TerminalRow({
   const { p, g } = ctx;
 
   const openTerminal = () => {
-    ctx.getView().navigation.openTerminal(item.ref);
+    ctx.beginNavigation().navigation.openTerminal(item.ref);
   };
 
   const detailLines: ReactNode = (
@@ -121,9 +108,9 @@ export const TerminalRow = memo(function TerminalRow({
   );
 
   return (
-    <Row
+    <Row singleLine
       depth={depth}
-      active={false}
+      active={active}
       label={label}
       onPress={openTerminal}
       onLongPress={() => ctx.openContextMenu(label, 16, 16, menu(), detailLines)}
@@ -141,7 +128,8 @@ export const TerminalRow = memo(function TerminalRow({
             numberOfLines={1}
             style={{
               flex: 1,
-              color: p.muted,
+              color: active ? p.foreground : p.muted,
+              fontWeight: active && ctx.settings.boldActiveTitle ? "600" : "400",
               fontSize: g.titleFontSize - 1,
               lineHeight: g.titleLine,
             }}
@@ -168,7 +156,7 @@ export function TerminalMoreRow({
   const { t } = useTranslation(extText);
   const label = t("terminalsMore", { n: hidden });
   return (
-    <Row depth={depth} active={false} label={label} onPress={onPress} ctx={ctx}>
+    <Row singleLine depth={depth} active={false} label={label} onPress={onPress} ctx={ctx}>
       {() => (
         <>
           <View style={{ width: 16, height: ctx.g.titleLine, alignItems: "center", justifyContent: "center" }}>

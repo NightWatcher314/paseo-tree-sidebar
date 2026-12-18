@@ -19,7 +19,7 @@ test("the sidebar can stop and resume all three polling queries without dropping
   const { RetitleBridge } = loadClient("client/retitle.ts", [], { modules });
   for (const visible of [true, false, true]) {
     assert.equal(useNamedOwnHost(visible), "local");
-    WorktreeBridge({ enabled: visible, ownHost: "local", cwds: ["/project"] });
+    WorktreeBridge({ enabled: visible, ownHost: "local", cwds: ["/project"], activeTurns: new Set(), entityCwds: new Map() });
     RetitleBridge({ enabled: visible, ownHost: "local" });
     assert.deepEqual(enabled.splice(0), [visible, visible, visible]);
   }
@@ -49,4 +49,32 @@ test("the shared spinner releases its loop while hidden and starts again when sh
   }
   assert.deepEqual(events, ["start", "stop", "start"]);
   cleanup?.();
+});
+
+test("terminal and task detail clocks only tick with a visible start time", () => {
+  let visible = true;
+  let timers = 0;
+  let effect!: () => void | (() => void);
+  const { useLiveElapsed } = loadClient("client/tree/running.tsx", [], {
+    react: { ...createReact().react, useEffect: (fn: typeof effect) => { effect = fn; } },
+    modules: {
+      "../sidebar/view-visibility": { useSidebarVisible: () => visible },
+      "../../shared/running-items": { formatElapsed: () => "1m" },
+    },
+    globals: {
+      setInterval: () => ++timers,
+      clearInterval: () => --timers,
+    },
+  });
+  assert.equal(useLiveElapsed(null), null);
+  effect();
+  assert.equal(timers, 0);
+  const start = "2026-12-15T00:00:00Z";
+  for (visible of [true, false, true]) {
+    assert.equal(useLiveElapsed(start), "1m");
+    const cleanup = effect();
+    assert.equal(timers, Number(visible));
+    cleanup?.();
+    assert.equal(timers, 0);
+  }
 });

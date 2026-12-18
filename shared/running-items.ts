@@ -252,6 +252,7 @@ export function entryIcon(entry: RunningEntry): string {
   if (entry.type === "subagent") return entry.subagent.status === "failed" ? "CircleX" : "Bot";
   if (entry.item.kind === "shell") return "Terminal";
   if (entry.item.kind === "monitor") return "Activity";
+  if (entry.item.kind === "heartbeat") return "CalendarDays";
   return "Clock";
 }
 

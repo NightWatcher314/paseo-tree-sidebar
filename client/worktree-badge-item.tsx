@@ -7,7 +7,7 @@ import { WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
 import { worktreeKey } from "../shared/project-rpc";
 import { worktreeBadge } from "./look";
 import { sidebarText } from "./sidebar-strings";
-import { useWorktrees } from "./worktrees";
+import { useWorkspaceWorktrees } from "./worktrees";
 
 function WorktreeRowBadge({ workspaceId, host }: PluginWorkspaceRowBadgeItemProps) {
   const { t } = useTranslation(sidebarText);
@@ -16,7 +16,7 @@ function WorktreeRowBadge({ workspaceId, host }: PluginWorkspaceRowBadgeItemProp
     groupBy: (w) => w.directory,
   })[0]?.key;
   // Workspace folders only: Paseo's rows are workspaces, never single agents.
-  const worktrees = useWorktrees({ agents: false });
+  const worktrees = useWorkspaceWorktrees();
   const info = typeof directory === "string" ? worktrees.get(worktreeKey(host.id, directory)) ?? null : null;
   const spec = worktreeBadge(info);
   if (!info || !spec) return null;

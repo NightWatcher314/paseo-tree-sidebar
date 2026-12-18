@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { PanResponder, type ScrollView, type View } from "react-native";
 import type { PinGroup, PinGroupAction } from "../../shared/pin-groups";
-import { dropIndex, move, placeAt, type BlockLayout } from "../../shared/project-order";
+import { dropIndex, mergeVisibleOrder, move, placeAt, type BlockLayout } from "../../shared/project-order";
 import {
   computeProjectIndex,
   sameDragItemState,
@@ -12,13 +12,14 @@ import {
 import { createKeyedStore, useKeyedStore } from "../keyed-store";
 import type { ProjectOrder } from "../project-order";
 import { reorderSection, sectionSaved } from "../sidebar-visibility";
-import { dragItemKey, isProjectsGroup, projectsGroup, type DragTarget, type ProjectIndexEntry } from "../tree/context";
+import { dragItemKey, isProjectsGroup, PINNED_GROUP, projectsGroup, type DragTarget, type ProjectIndexEntry } from "../tree/context";
 
 // Separate sibling lists for the groups themselves and for each group's visible members.
 export const PIN_GROUPS = "__pin_groups__";
 const PIN_MEMBERS = "__pin_members__:";
 export const pinMembersGroup = (id: string) => PIN_MEMBERS + id;
-const isPinList = (group: string) => group === PIN_GROUPS || group.startsWith(PIN_MEMBERS);
+const isPinList = (group: string) => group === PINNED_GROUP || group === PIN_GROUPS || group.startsWith(PIN_MEMBERS);
+export type DragRowKind = "chat-pin" | "project-priority" | "primary" | "ordinary";
 
 interface SidebarDragOptions {
   compact: boolean;
@@ -27,6 +28,12 @@ interface SidebarDragOptions {
   /** Present only when the pinned section is available for reordering. */
   pinGroups?: readonly PinGroup[];
   editPinGroups?(action: PinGroupAction): void;
+  movePin?(key: string, neighbor: string, after: boolean): void;
+  /** Separate pinned chats and project pins from the regular sibling list. */
+  rowKind?(key: string): DragRowKind;
+  /** Visible slots alone cannot reconstruct a paginated manual order. */
+  siblings?(group: string): readonly string[];
+  savedTopPins?: readonly string[];
   blocks: readonly { readonly projectKey: string }[];
   hostOf(key: string): string | null;
   rootOf(key: string): string;
@@ -35,17 +42,46 @@ interface SidebarDragOptions {
   order: Pick<ProjectOrder, "save" | "saveNodes">;
 }
 
+// RN Web defers measureInWindow until after the first transform. Read the original rect
+// synchronously on that platform so a fast release sees the same drop as a slow drag.
+function measureDragRect(node: View | null, accept: (top: number, height: number) => void) {
+  if (!node) return;
+  const rect = (node as unknown as { getBoundingClientRect?(): { top: number; height: number } }).getBoundingClientRect?.();
+  if (rect) accept(rect.top, rect.height);
+  else node.measureInWindow((_x, y, _width, height) => accept(y, height));
+}
+
 /** Owns list geometry, manual ordering and desktop gestures. Drag frames update only affected rows. */
 export function useSidebarDrag({
-  compact, canDragProjects, canDragSessions, pinGroups, editPinGroups, blocks, hostOf, rootOf, baseOrder, hiddenRoots, order,
+  compact, canDragProjects, canDragSessions, pinGroups, editPinGroups, movePin, rowKind, siblings, savedTopPins,
+  blocks, hostOf, rootOf, baseOrder, hiddenRoots, order,
 }: SidebarDragOptions) {
-  const canDragProjectsRef = useRef(canDragProjects);
-  canDragProjectsRef.current = canDragProjects;
-  const canDragSessionsRef = useRef(canDragSessions);
-  canDragSessionsRef.current = canDragSessions;
+  const registry = useRef(new Map<string, Map<string, { item: View | null; head: View | null }>>());
   const canDragPins = !compact && !!editPinGroups && !!pinGroups;
-  const canDragPinsRef = useRef(canDragPins);
-  canDragPinsRef.current = canDragPins;
+  const savedPins = useMemo(() => new Set(savedTopPins), [savedTopPins]);
+  const sameKind = useCallback((group: string, key: string, other: string) => {
+    if (group === PINNED_GROUP) return savedPins.has(other);
+    if (isPinList(group) || isProjectsGroup(group)) return true;
+    return rowKind?.(key) === rowKind?.(other);
+  }, [rowKind, savedPins]);
+  const canMove = ({ group, key }: DragTarget) => {
+    if (compact) return false;
+    if (group === PINNED_GROUP) return !!movePin && savedPins.has(key);
+    if (isPinList(group)) return canDragPins;
+    if (isProjectsGroup(group)) return canDragProjects;
+    const kind = rowKind?.(key);
+    if (kind === "chat-pin" || kind === "project-priority") return !!movePin;
+    return kind !== "primary" && canDragSessions;
+  };
+  const canStart = (target: DragTarget) => {
+    if (!canMove(target)) return false;
+    const rows = registry.current.get(target.group);
+    if (!rows || rows.size < 2) return false;
+    for (const key of rows.keys()) if (target.key !== key && sameKind(target.group, target.key, key)) return true;
+    return false;
+  };
+  const canStartRef = useRef(canStart);
+  canStartRef.current = canStart;
   // A project moves among its own host's projects: a place in another host's section would not show.
   const sectionOf = useCallback(
     (key: string) => blocks.filter((b) => hostOf(b.projectKey) === hostOf(key)),
@@ -66,7 +102,6 @@ export function useSidebarDrag({
   const projectsGroupOf = useCallback((projectKey: string) => projectsGroup(hostOf(projectKey)), [hostOf]);
 
   // Measure current sibling positions only after a gesture is granted. A tap needs no layout reads.
-  const registry = useRef(new Map<string, Map<string, { item: View | null; head: View | null }>>());
   const measured = useRef<{ group: string; blocks: Map<string, BlockLayout> } | null>(null);
   const dragEndedAt = useRef(0);
   const register = useCallback(({ group, key }: DragTarget, part: "item" | "head", node: View | null) => {
@@ -84,11 +119,11 @@ export function useSidebarDrag({
     const blocks = new Map<string, BlockLayout>();
     measured.current = { group, blocks };
     for (const [key, { item, head }] of registry.current.get(group) ?? []) {
-      item?.measureInWindow((_x, y, _w, height) => {
+      measureDragRect(item, (y, height) => {
         const prev = blocks.get(key);
         blocks.set(key, { key, y, height, head: prev?.head });
       });
-      head?.measureInWindow((_x, _y, _w, height) => {
+      measureDragRect(head, (_y, height) => {
         const prev = blocks.get(key);
         blocks.set(key, { key, y: prev?.y ?? 0, height: prev?.height ?? height, head: height });
       });
@@ -105,13 +140,13 @@ export function useSidebarDrag({
   /** The index the dragged item would land at among the others; null when it would stay put. */
   const landing = useCallback(
     ({ group, key }: DragTarget, dy: number) => {
-      const all = groupBlocks(group);
+      const all = groupBlocks(group).filter((row) => sameKind(group, key, row.key));
       const at = dropIndex(all, key, dy);
       const from = all.findIndex((b) => b.key === key);
       if (at < 0 || at === from) return null;
       return { all, at, from };
     },
-    [groupBlocks],
+    [groupBlocks, sameKind],
   );
   const dragItemsStore = useMemo(() => createKeyedStore<DragItemState>(new Map(), sameDragItemState), []);
   const paintDrag = useCallback(
@@ -196,22 +231,34 @@ export function useSidebarDrag({
       active.current = null;
       dragItemsStore.setMap(new Map());
       dragEndedAt.current = Date.now();
-      if (rawDy === null) return;
+      if (rawDy === null || !canStartRef.current(target)) return;
       const dy = a ? rawDy + scroll.current.y - a.startScroll : rawDy;
       const land = landing(target, dy);
       if (!land) return;
+      const neighbor = land.all[land.at]!.key;
+      const rows = registry.current.get(target.group);
+      if (!rows?.get(target.key)?.item || !rows.get(neighbor)?.item) return;
+      const kind = !isPinList(target.group) && rowKind?.(target.key);
+      if (kind === "project-priority" && !canDragSessions) {
+        // Legacy project pins display oldest first. The drag action addresses the
+        // reverse display order used by top and chat pins. Manual mode owns its slots.
+        movePin?.(target.key, neighbor, land.at < land.from);
+        return;
+      }
+      if (target.group === PINNED_GROUP || kind === "chat-pin") {
+        movePin?.(target.key, neighbor, land.at > land.from);
+        return;
+      }
       if (isPinList(target.group)) {
-        const rows = registry.current.get(target.group);
-        if (!canDragPins || !rows?.get(target.key)?.item) return;
+        if (!canDragPins) return;
         const groupId = target.group === PIN_GROUPS ? null : target.group.slice(PIN_MEMBERS.length);
         const keys = groupId === null ? pinGroups.map((g) => g.id) : pinGroups.find((g) => g.id === groupId)?.keys;
         if (!keys?.includes(target.key)) return;
         // Move next to the crossed sibling. A downward drop at the end of a visible
         // batch belongs before its first hidden member, not at the end of the saved list.
-        const sibling = land.all[land.at]!.key;
-        const index = keys.indexOf(sibling);
-        if (index < 0 || !rows.get(sibling)?.item) return;
-        const before = land.at > land.from ? keys[index + 1] ?? null : sibling;
+        const index = keys.indexOf(neighbor);
+        if (index < 0) return;
+        const before = land.at > land.from ? keys[index + 1] ?? null : neighbor;
         editPinGroups(groupId === null
           ? { type: "move-group", id: target.key, beforeId: before }
           : { type: "move-pin", key: target.key, groupId, beforeKey: before });
@@ -224,20 +271,21 @@ export function useSidebarDrag({
         const next = placeAt(shown.map(rootOf), sectionSaved(baseOrder, host), rootOf(target.key), land.at);
         order.save(reorderSection(baseOrder, next, host, hiddenRoots));
       } else {
-        // Only the children shown now: archived sessions do not come back, so they need no place.
-        order.saveNodes(target.group, placeAt(shown, [], target.key, land.at));
+        const moved = placeAt(shown, [], target.key, land.at);
+        const next = siblings ? mergeVisibleOrder(siblings(target.group), moved) : moved;
+        if (next) order.saveNodes(target.group, next);
       }
     },
-    [dragItemsStore, landing, hostOf, order, baseOrder, rootOf, hiddenRoots, stopTimer, canDragPins, pinGroups, editPinGroups],
+    [dragItemsStore, landing, hostOf, order, baseOrder, rootOf, hiddenRoots, stopTimer, canDragSessions, canDragPins, pinGroups, editPinGroups, movePin, rowKind, siblings],
   );
   useEffect(() => {
     // Changing views may unmount the pin rows before a pointer-release event arrives.
     const target = pressedRef.current;
-    if (!canDragPins && target && isPinList(target.group)) {
+    if (target && isPinList(target.group) && !canStartRef.current(target)) {
       pressedRef.current = null;
       if (active.current) dragEnd(target, null);
     }
-  }, [canDragPins, dragEnd]);
+  }, [canDragPins, movePin, dragEnd]);
   const guard = useCallback(
     <A extends unknown[]>(fn: (...args: A) => void) =>
       (...args: A) => {
@@ -271,10 +319,8 @@ export function useSidebarDrag({
         onMoveShouldSetPanResponderCapture: (_, gesture) => {
           const target = pressedRef.current;
           if (compactRef.current || target === null) return false;
-          const isProject = isProjectsGroup(target.group);
           if (Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx)) {
-            if (isPinList(target.group)) return canDragPinsRef.current && (registry.current.get(target.group)?.size ?? 0) > 1;
-            return isProject ? canDragProjectsRef.current : canDragSessionsRef.current;
+            return canStartRef.current(target);
           }
           return false;
         },
@@ -308,27 +354,8 @@ export function useSidebarDrag({
     [],
   );
 
-  const scrollToRow = useCallback((key: string) => {
-    let head: View | null = null;
-    for (const [group, byKey] of registry.current) {
-      if (isPinList(group)) continue; // A jump targets the flashed tree row, not a pinned copy.
-      head = byKey.get(key)?.head ?? null;
-      if (head) break;
-    }
-    const frame = frameRef.current;
-    if (!head || !frame) return;
-    head.measureInWindow((_x, y, _w, h) => {
-      frame.measureInWindow((_fx, top, _fw, height) => {
-        if (height <= 0 || (y >= top && y + h <= top + height)) return;
-        const next = Math.max(0, scroll.current.y + (y - top) - height / 3);
-        scroll.current.y = next;
-        scrollRef.current?.scrollTo({ y: next, animated: true });
-      });
-    });
-  }, []);
-
   return {
-    scroll, scrollRef, frameRef, scrollToRow, listResponder,
+    scroll, scrollRef, frameRef, listResponder,
     moveProject, projectsGroupOf, projectIndexStore,
     register, pressed, guard, dragMove, dragEnd, dragItemsStore,
   };

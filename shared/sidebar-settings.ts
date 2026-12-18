@@ -87,6 +87,9 @@ export const HOVER_ACTIONS = ["level-pin", "rename", "ai-retitle", "copy-ref", "
 export type HoverAction = (typeof HOVER_ACTIONS)[number];
 const isHoverAction = (value: unknown): value is HoverAction => (HOVER_ACTIONS as readonly unknown[]).includes(value);
 
+const hostIcon = z.enum(["Server", "Laptop", "Cpu", "Bot", "SquareTerminal"]);
+export type HostIcon = z.infer<typeof hostIcon>;
+
 export const sidebarSettingsSchema = z.object({
   // "custom" (before 0.10.0, with its own spacing values) reads as compact; those values are ignored.
   densityPreset: z
@@ -100,6 +103,7 @@ export const sidebarSettingsSchema = z.object({
   rowLayout: z.enum(["quiet", "single", "two-line"]).default("quiet").catch("quiet"),
   worktreeBadgeMode: z.enum(["full", "icon", "hidden"]).default("full").catch("full"),
   selectionStyle: z.enum(["accent-bar", "accent-fill", "neutral"]).default("accent-bar").catch("accent-bar"),
+  showSessionTime: z.boolean().default(false).catch(false),
   showProjectIcons: z.boolean().default(true).catch(true),
   showSearchBar: z.boolean().default(true).catch(true),
   searchBarShape: z.enum(["pill", "rounded"]).default("rounded").catch("rounded"),
@@ -110,6 +114,8 @@ export const sidebarSettingsSchema = z.object({
   projectSortMode: z.enum(["manual", "last_prompt", "last_activity"]).default("manual").catch("manual"),
   sortMode: z.enum(["last_prompt", "last_activity", "manual"]).default("last_prompt").catch("last_prompt"),
   showHostHeaders: z.boolean().default(false).catch(false),
+  /** Saved by server ID so renaming a host does not change its icon. */
+  hostIcons: z.record(z.string(), hostIcon.catch("Server")).default({}).catch({}),
   showPinnedSection: z.boolean().default(true).catch(true),
   /** The General project for chats outside any project (~/.paseo-chat). Off: not shown, folder not created. */
   showGeneral: z.boolean().default(true).catch(true),
@@ -179,6 +185,9 @@ export function sameSidebarSettings(a: SidebarSettings, b: SidebarSettings): boo
   for (const key of keys) {
     if (key === "hoverActions") {
       if (!sameHoverActions(a.hoverActions, b.hoverActions)) return false;
+    } else if (key === "hostIcons") {
+      const ids = Object.keys(a.hostIcons);
+      if (ids.length !== Object.keys(b.hostIcons).length || ids.some((id) => a.hostIcons[id] !== b.hostIcons[id])) return false;
     } else if (a[key] !== b[key]) {
       return false;
     }
@@ -193,6 +202,8 @@ export function countCustomizedSettings(settings: SidebarSettings): number {
   for (const key of keys) {
     if (key === "hoverActions") {
       if (!sameHoverActions(settings.hoverActions, DEFAULT_SIDEBAR_SETTINGS.hoverActions)) count += 1;
+    } else if (key === "hostIcons") {
+      if (Object.keys(settings.hostIcons).length) count += 1;
     } else if (settings[key] !== DEFAULT_SIDEBAR_SETTINGS[key]) {
       count += 1;
     }
@@ -213,11 +224,28 @@ export interface SidebarGeometry {
   readonly projectBlockGap: number;
   readonly indentStep: number;
   readonly maxIndentDepth: number;
+  /** Center of a host, an ungrouped project or a top pin. */
+  readonly outerX: number;
+  /** Project column, also the origin of its tree connectors. */
   readonly x0: number;
   readonly elbowY: number;
   clampedDepth(depth: number): number;
   connectorX(column: number): number;
   slotX(depth: number): number;
+}
+
+/** Give active and worktree stripes room to the left of a top pin's provider. */
+export const PINNED_GUTTER = 6;
+
+export function pinnedGeometry(g: SidebarGeometry): SidebarGeometry {
+  const root = g.outerX + PINNED_GUTTER;
+  // There is no parent connector above a top pin. Its first child starts under the provider.
+  return {
+    ...g,
+    x0: 0,
+    connectorX: (column) => column === 0 ? 0 : root + (g.clampedDepth(column) - 1) * g.indentStep,
+    slotX: (depth) => root + g.clampedDepth(depth) * g.indentStep - 8,
+  };
 }
 
 /** Paseo's default `theme.fontSize.base` when Interface font size is at Standard (14px). */
@@ -227,6 +255,7 @@ export function computeGeometry(
   settings: Pick<SidebarSettings, "densityPreset"> & {
     readonly fontScale?: FontScale;
     readonly hostBaseFontSize?: number;
+    readonly showHostHeaders?: boolean;
   },
 ): SidebarGeometry {
   const density = DENSITY_PRESETS[settings.densityPreset] ?? DENSITY_PRESETS.compact;
@@ -249,13 +278,14 @@ export function computeGeometry(
       ? Math.max(28, titleLine + density.rowPaddingY * 2)
       : Math.max(density.rowMinHeight, titleLine + density.rowPaddingY * 2);
   const lineGap = density.rowPaddingY <= 5 ? 2 : 4;
-  const x0 = 16;
+  const outerX = 10;
+  const x0 = outerX + (settings.showHostHeaders ? density.indentStep : 0);
   const elbowY = density.rowPaddingY + titleLine / 2;
   const maxIndentDepth = density.maxIndentDepth;
   const indentStep = density.indentStep;
 
   const clampedDepth = (depth: number) => Math.max(0, Math.min(depth, maxIndentDepth));
-  // Columns: 0 is the project chevron center (x0); c >= 1 aligns under depth c-1's leading slot.
+  // Columns: 0 is the project icon center (x0); c >= 1 aligns under depth c-1's leading slot.
   // Depth is capped at maxIndentDepth, so valid connector columns run 0..maxIndentDepth.
   const connectorX = (column: number) => x0 + Math.max(0, Math.min(column, maxIndentDepth)) * indentStep;
   // Leading 16px slot at `depth`: its center lands on column `clampedDepth(depth) + 1`,
@@ -275,6 +305,7 @@ export function computeGeometry(
     projectBlockGap: density.projectBlockGap,
     indentStep,
     maxIndentDepth,
+    outerX,
     x0,
     elbowY,
     clampedDepth,

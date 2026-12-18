@@ -40,6 +40,7 @@ export function flattenVisibleRowKeys(
   const keys: string[] = [];
   const visit = (nodes: readonly TreeNode[]) => {
     for (const node of nodes) {
+      if (node.kind === "workspace" && node.shortcut) continue;
       keys.push(node.key);
       const hasChildren = node.children.length > 0;
       if (!hasChildren) continue;

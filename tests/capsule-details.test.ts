@@ -7,7 +7,7 @@ import * as runningItems from "../shared/running-items.ts";
 import { createReact, findAll, loadClient, textOf, typeName } from "./helpers/client-sandbox.ts";
 import type { TreeNode } from "../shared/tree.ts";
 
-const agent = (key: string, ...children: TreeNode[]): TreeNode => ({ key, kind: "agent", ownsWorkspace: false, children });
+const agent = (key: string, ...children: TreeNode[]): TreeNode => ({ key, kind: "agent", children });
 const start = "2026-12-12T20:00:00Z";
 const work = runningItems.runningEntries(new Map([["child", {
   id: "child", status: "failed", parentAgentId: "parent", provider: "codex", title: "failed subtask",
@@ -24,20 +24,30 @@ test("capsule sections reconcile nested descendants and direct work with the row
     ["parent", "running"], ["first", "waiting"], ["grandchild", "running"],
     ["failed", "failed"], ["ask", "needs_input"], ["remote", "running"],
   ]);
-  const { groups, idle, ended } = capsule.groupCapsuleItems(root, (key) => buckets.get(key), (key) => key === "closed", work);
+  const { groups, idle, ended, scheduled } = capsule.groupCapsuleItems(root, (key) => buckets.get(key), (key) => key === "closed", work);
   const summary = status.computeDescendantSummaries([{ projectKey: "p", roots: [root] }],
     new Map(Array.from(buckets, ([key, bucket]) => [key, { bucket, activeTurn: bucket === "running" }]))).get(root.key);
   const counts = status.capsuleCounts(summary, { count: work.length, failedCount: 1, active: 1 });
   assert.deepEqual(groups.running.map((row) => row.key), ["grandchild", "ws", "bg:a"]);
-  assert.deepEqual(groups.waiting.map((row) => row.key), ["first", "bg:b"]);
+  assert.deepEqual(groups.waiting.map((row) => row.key), ["first"]);
+  assert.deepEqual(scheduled.map((item) => item.entry?.key), ["bg:b"]);
   assert.equal(groups.needs_input.length, counts.needs);
   assert.equal(groups.failed.length, counts.failed);
   assert.equal(groups.running.length, counts.busy);
   assert.equal(idle, 1);
   assert.equal(ended, 1);
-  assert.equal(Object.values(groups).flat().length + idle + ended, counts.total);
+  assert.equal(Object.values(groups).flat().length + idle + ended + scheduled.length, counts.total);
   assert.equal(capsule.failureCategory("new error includes private output"), null);
   assert.equal(capsule.failureCategory("Too many requests"), "capsuleRateLimit");
+});
+
+test("a merged main chat keeps one actionable heartbeat on its workspace calendar", () => {
+  const root: TreeNode = { kind: "workspace", key: "w", agentKey: null, primaryAgentKey: "lead", children: [agent("lead")] };
+  const timer = { itemId: "b", agentKey: "lead", name: "scheduled", createdAt: start, nextRunAt: null };
+  const { scheduled, groups } = capsule.groupCapsuleItems(root, () => "done", () => false, work, [timer]);
+  assert.deepEqual(scheduled.map(row => row.entry?.key), ["bg:b"]);
+  assert.deepEqual(groups.running.map(row => row.key), ["bg:a"]);
+  assert.equal(groups.failed.length, 1);
 });
 
 const useTranslation = () => ({ t: (key: string, data?: { n: number }) => data ? key + data.n : key });
@@ -64,7 +74,7 @@ test("an opened, filtered capsule tracks the complete subtree and updates on equ
   const filtered = agent("root", agent("one"));
   const full = agent("root", agent("one"), agent("two"));
   const ctx = {
-    fullNodes: new Map([["root", full]]),
+    fullNodes: new Map([["root", full]]), schedules: new Map(),
     agentBuckets: createKeyedStore(new Map([["one", "running"], ["two", "done"]])),
     agentClosed: createKeyedStore(new Map([["two", true]])),
   };
@@ -98,10 +108,10 @@ test("detail pages stay bounded and only explicit presses navigate, closing the 
   });
   const refs = new Map([["child", { id: "child", key: "child" }], ["root", { id: "root", key: "root" }]]);
   const ctx = {
-    p: {}, agentRefs: refs, workspaceRefs: new Map(), agentDetails: new Map(), fullNodes: new Map(),
+    p: {}, agentRefs: refs, workspaceRefs: new Map(), agentDetails: new Map(), fullNodes: new Map(), schedules: new Map(),
     agentBuckets: createKeyedStore(), agentClosed: createKeyedStore(),
     openAgentRow: (agent: { key: string }) => events.push(agent.key),
-    getView: () => ({ navigation: { openTerminal: () => events.push("terminal") } }),
+    beginNavigation: () => ({ navigation: { openTerminal: () => events.push("terminal") } }),
   };
   const onClose = () => events.push("close");
   const items = Array.from({ length: 85 }, (_, i) => "row" + i);

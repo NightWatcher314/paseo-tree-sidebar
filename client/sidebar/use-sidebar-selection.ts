@@ -18,8 +18,8 @@ import {
 } from "../../shared/sidebar-selection";
 
 export function useSidebarSelection({
-  visibleRowKeys, fullBlocks, retitleAvailable, setTopPinned, openContextMenu, contextMenu,
-}: Pick<Ctx, "retitleAvailable" | "setTopPinned" | "openContextMenu"> & {
+  visibleRowKeys, fullBlocks, retitleAvailable, setPins, openContextMenu, contextMenu,
+}: Pick<Ctx, "retitleAvailable" | "setPins" | "openContextMenu"> & {
   visibleRowKeys: readonly string[];
   fullBlocks: readonly ProjectTree[];
   contextMenu: ContextMenuState | null;
@@ -29,7 +29,9 @@ export function useSidebarSelection({
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const anchorRef = useRef<string | null>(null);
+  // In the optional mirrored layout the two copies can mount and unmount independently.
   const rowDescriptorsRef = useRef(new Map<string, SelectedRowDescriptor>());
+  const pinDescriptorsRef = useRef(new Map<string, SelectedRowDescriptor>());
   const [descriptorTick, setDescriptorTick] = useState(0);
 
   const visibleRowKeysRef = useRef(visibleRowKeys);
@@ -43,7 +45,10 @@ export function useSidebarSelection({
         collect(node.children);
       }
     };
-    for (const block of fullBlocks) collect(block.roots);
+    for (const block of fullBlocks) {
+      collect(block.roots);
+      if (block.idle) collect(block.idle);
+    }
     return keys;
   }, [fullBlocks]);
 
@@ -54,8 +59,8 @@ export function useSidebarSelection({
     setSelection((prev) => pruneSelection(prev, allTreeKeys));
   }, [allTreeKeys]);
 
-  const setRowDescriptor = useCallback((key: string, descriptor: SelectedRowDescriptor | null) => {
-    const map = rowDescriptorsRef.current;
+  const setRowDescriptor = useCallback((key: string, descriptor: SelectedRowDescriptor | null, pinned = false) => {
+    const map = pinned ? pinDescriptorsRef.current : rowDescriptorsRef.current;
     const prev = map.get(key) ?? null;
     if (descriptor) {
       map.set(key, descriptor);
@@ -68,6 +73,7 @@ export function useSidebarSelection({
         descriptor !== null &&
         (prev.label !== descriptor.label ||
           prev.pinned !== descriptor.pinned ||
+          prev.nativePinned !== descriptor.nativePinned ||
           prev.canArchive !== descriptor.canArchive ||
           prev.worktree !== descriptor.worktree ||
           prev.hasChanges !== descriptor.hasChanges ||
@@ -79,6 +85,9 @@ export function useSidebarSelection({
       setDescriptorTick((n) => n + 1);
     }
   }, []);
+
+  const setPinDescriptor = useCallback((key: string, descriptor: SelectedRowDescriptor | null) =>
+    setRowDescriptor(key, descriptor, true), [setRowDescriptor]);
 
   const clearSelection = useCallback(() => {
     anchorRef.current = null;
@@ -153,7 +162,7 @@ export function useSidebarSelection({
     const seen = new Set<string>();
     for (const key of visibleRowKeys) {
       if (!selection.selected.has(key)) continue;
-      const desc = rowDescriptorsRef.current.get(key);
+      const desc = pinDescriptorsRef.current.get(key) ?? rowDescriptorsRef.current.get(key);
       if (desc) {
         ordered.push(desc);
         seen.add(key);
@@ -161,7 +170,7 @@ export function useSidebarSelection({
     }
     for (const key of selection.selected) {
       if (seen.has(key)) continue;
-      const desc = rowDescriptorsRef.current.get(key);
+      const desc = pinDescriptorsRef.current.get(key) ?? rowDescriptorsRef.current.get(key);
       if (desc) ordered.push(desc);
     }
     return ordered;
@@ -170,7 +179,7 @@ export function useSidebarSelection({
   const batch = useBatchController({
     selectedItems,
     retitleAvailable,
-    setTopPinned,
+    setPins,
     clearSelection,
     removeKeys: removeSelectedKeys,
   });
@@ -196,7 +205,7 @@ export function useSidebarSelection({
     let timer: ReturnType<typeof setTimeout>;
     const check = () => {
       // A row that never draws (its data gone meanwhile) must not hold the dialog back for long.
-      const ready = groupArchive.every((key) => rowDescriptorsRef.current.has(key));
+      const ready = groupArchive.every((key) => rowDescriptorsRef.current.has(key) || pinDescriptorsRef.current.has(key));
       if (!ready && Date.now() - started < 1000) {
         timer = setTimeout(check, 50);
         return;
@@ -242,7 +251,8 @@ export function useSidebarSelection({
   }, [selectionActive, batch.archiveOpen, batch.broadcastOpen, contextMenu, clearSelection]);
 
   return {
-    selection, selectionActive, selectedStore, selectedItems, setRowDescriptor, clearSelection, removeSelectedKeys,
+    selection, selectionActive, selectedStore, selectedItems, setRowDescriptor, setPinDescriptor, clearSelection, removeSelectedKeys,
     selectAllVisible, handleRowSelect, toggleSelectRow, batch, archiveRows, closeBatchArchive, openBatchContextMenu,
+    inactiveArchive: groupArchiveOpen.current,
   };
 }

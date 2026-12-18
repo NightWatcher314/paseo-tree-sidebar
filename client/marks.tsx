@@ -4,12 +4,27 @@ import { useEffect, useSyncExternalStore } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
+import type { Activity, ActivityMark } from "../shared/workspace-activity";
 import type { WorktreeInfo } from "../shared/project-rpc";
-import { ROW, TITLE_LINE, worktreeColor, type Bucket, type Palette, type WorktreeBadgeSpec } from "./look";
+import { isDark, ROW, TITLE_LINE, worktreeColor, type Bucket, type Palette, type WorktreeBadgeSpec } from "./look";
+import type { HostIcon } from "../shared/sidebar-settings";
 import { providerColor } from "./provider-icons";
 import { sidebarText } from "./sidebar-strings";
 
 export { agentBucket, isAgentTurnActive } from "../shared/session-status";
+
+const HOST_TINTS = {
+  Laptop: ["#356bc3", "#87b4ff"],
+  Cpu: ["#168269", "#60d2ac"],
+  Bot: ["#7953bc", "#c1a3ff"],
+  SquareTerminal: ["#ab6323", "#f6b567"],
+} as const;
+
+/** The same mark in the host section, filter menu and active filter. */
+export function HostMark({ name = "Server", size, p }: { name?: HostIcon; size: number; p: Palette }) {
+  const color = name === "Server" ? p.muted : HOST_TINTS[name][isDark(p.background) ? 1 : 0];
+  return <Icon name={name} size={size} color={color} />;
+}
 
 // ── Status mark: same geometry as Paseo's own sidebar ──────────────────
 
@@ -124,16 +139,19 @@ export const STATUS_LABEL = {
 /** Filter chips use a still running dot so a selected filter never signals live activity. */
 export function StatusGlyph({ bucket, p, compact = false }: { bucket: Bucket; p: Palette; compact?: boolean }) {
   if (bucket === "running" && !compact) return <StatusRing color={p.running} />;
-  if (bucket === "waiting") return <Icon name="Hourglass" size={compact ? 12 : 14} color={p.muted} />;
+  if (bucket === "waiting") return <Icon name="Clock" size={compact ? 12 : 14} color={p.muted} />;
   if (bucket === "needs_input") return <Icon name="CircleAlert" size={12} color={p.warning} />;
-  const color = bucket === "running" ? p.running : bucket === "failed" ? p.danger : bucket === "attention" ? p.success : p.idle;
+  if (bucket === "failed") return <Icon name="CircleX" size={13} color={p.danger} />;
+  if (bucket === "done") return null;
+  const color = bucket === "running" ? p.running : p.success;
   return (
-    <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity: bucket === "done" ? 0.3 : 1 }} />
+    <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity: 1 }} />
   );
 }
 
 export function StatusMark({ bucket, p }: { bucket: Bucket; p: Palette }) {
   const { t } = useTranslation(sidebarText);
+  if (bucket === "done") return null;
   return (
     <View
       accessible
@@ -141,6 +159,32 @@ export function StatusMark({ bucket, p }: { bucket: Bucket; p: Palette }) {
       style={{ width: 16, height: TITLE_LINE, alignItems: "center", justifyContent: "center" }}
     >
       <StatusGlyph bucket={bucket} p={p} />
+    </View>
+  );
+}
+
+/** Shared alert glyphs use the same hues in rows and aggregate headers. */
+export function CountedMark({ mark, p, showCount = mark.count > 1, fontSize = 11 }: {
+  mark: ActivityMark; p: Palette; showCount?: boolean; fontSize?: number;
+}) {
+  const { bucket, count } = mark;
+  const color = bucket === "needs_input" ? p.warning : bucket === "failed" ? p.danger : p.muted;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 3, minWidth: 12, height: TITLE_LINE, justifyContent: "center" }}>
+      <StatusGlyph bucket={bucket} p={p} />
+      {showCount ?
+        <Text numberOfLines={1} style={{ fontSize, color, fontVariant: ["tabular-nums"] }}>{count}</Text> : null}
+    </View>
+  );
+}
+
+export function WorkspaceActivityMark({ activity, p }: { activity: Activity; p: Palette }) {
+  const { t } = useTranslation(sidebarText);
+  const label = activity.map(({ bucket, count }) =>
+    t("workspaceStatusCount", { n: count, status: t(STATUS_LABEL[bucket]) })).join(" · ");
+  return (
+    <View accessible accessibilityLabel={label} style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+      {activity.map((mark) => <CountedMark key={mark.bucket} mark={mark} p={p} />)}
     </View>
   );
 }

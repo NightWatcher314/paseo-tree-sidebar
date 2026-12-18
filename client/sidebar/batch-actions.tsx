@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
   usePaseo,
@@ -7,8 +7,10 @@ import {
   type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
-import type { ArchiveTarget } from "../archive";
+import { archiveTarget, type ArchiveTarget } from "../archive";
+import { confirmImpact, type ArchiveGuard, type ArchiveReview } from "./archive-guard";
 import type { Palette } from "../look";
+import { workspacePinKey } from "../../shared/pin-groups";
 import { sidebarText } from "../sidebar-strings";
 import { requestAndConfirmAiRetitle, type WorkspaceMetadataHandle } from "../../shared/retitle-signal";
 import {
@@ -26,6 +28,7 @@ export interface SelectedRowDescriptor {
   readonly workspaceRef: WorkspaceRef | null;
   readonly agentRef: AgentRef | null;
   readonly pinned: boolean;
+  readonly nativePinned?: boolean;
   readonly canArchive: boolean;
   readonly worktree: boolean;
   readonly hasChanges: boolean;
@@ -41,36 +44,15 @@ export interface BatchItemResult {
   readonly error?: string;
 }
 
-function uniqueWorkspaceItems(
-  items: readonly SelectedRowDescriptor[],
-): readonly SelectedRowDescriptor[] {
+/** Mirrored rows share a host-scoped ref. Keep its first position in the selection. */
+function uniqueTargets(items: readonly SelectedRowDescriptor[], field: "workspaceRef" | "agentRef") {
   const seen = new Set<string>();
-  const out: SelectedRowDescriptor[] = [];
-  for (const item of items) {
-    if (!item.workspaceRef) continue;
-    if (seen.has(item.workspaceRef.key)) continue;
-    seen.add(item.workspaceRef.key);
-    out.push(item);
-  }
-  return out;
-}
-
-function uniqueAgentItems(
-  items: readonly SelectedRowDescriptor[],
-): { sendable: readonly SelectedRowDescriptor[]; skipped: readonly SelectedRowDescriptor[] } {
-  const seen = new Set<string>();
-  const sendable: SelectedRowDescriptor[] = [];
-  const skipped: SelectedRowDescriptor[] = [];
-  for (const item of items) {
-    if (!item.agentRef) {
-      skipped.push(item);
-      continue;
-    }
-    if (seen.has(item.agentRef.key)) continue;
-    seen.add(item.agentRef.key);
-    sendable.push(item);
-  }
-  return { sendable, skipped };
+  return items.filter(item => {
+    const ref = item[field];
+    if (!ref || seen.has(ref.key)) return false;
+    seen.add(ref.key);
+    return true;
+  });
 }
 
 async function runWithConcurrency<T, R>(
@@ -99,7 +81,7 @@ export interface BatchController {
   readonly workspaceItems: readonly SelectedRowDescriptor[];
   /** Selected workspaces whose host has a title plugin to answer AI rename. */
   readonly retitleItems: readonly SelectedRowDescriptor[];
-  /** Selected rows that can be pinned: agents (pinned on the agent) and empty workspaces. */
+  /** A workspace moves to the sidebar top. An agent moves to the top of its workspace. */
   readonly pinItems: readonly SelectedRowDescriptor[];
   readonly pinTarget: boolean;
   openArchive(): void;
@@ -115,20 +97,19 @@ export interface BatchController {
 export function useBatchController(options: {
   selectedItems: readonly SelectedRowDescriptor[];
   retitleAvailable(hostId: string | null | undefined): boolean;
-  setTopPinned(agentKeys: readonly string[], pinned: boolean): void;
+  setPins(keys: readonly string[], pinned: boolean): void;
   clearSelection(): void;
   removeKeys(keys: readonly string[]): void;
 }): BatchController {
-  const { selectedItems, retitleAvailable, clearSelection, setTopPinned } = options;
+  const { selectedItems, retitleAvailable, clearSelection, setPins } = options;
   const paseo = usePaseo();
   const toast = useToast();
   const { t: te } = useTranslation(extText);
-  const { t: ts } = useTranslation(sidebarText);
   const [busy, setBusy] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
 
-  const workspaceItems = useMemo(() => uniqueWorkspaceItems(selectedItems), [selectedItems]);
+  const workspaceItems = useMemo(() => uniqueTargets(selectedItems, "workspaceRef"), [selectedItems]);
   const retitleItems = useMemo(
     () => workspaceItems.filter((item) => retitleAvailable(item.workspaceRef?.hostId)),
     [workspaceItems, retitleAvailable],
@@ -142,16 +123,13 @@ export function useBatchController(options: {
   const runPin = useCallback(() => {
     if (busy || pinItems.length === 0) return;
     setBusy(true);
-    // Agent pins are one saved list: written once for the whole selection.
-    const agentKeys = pinItems.flatMap((item) => (item.agentRef ? [item.agentRef.key] : []));
-    if (agentKeys.length > 0) setTopPinned(agentKeys, pinTarget);
+    const keys = pinItems.map((item) => item.kind === "workspace" && item.workspaceRef
+      ? workspacePinKey(item.workspaceRef.key) : item.key);
+    setPins(keys, pinTarget);
     void runWithConcurrency(pinItems, 4, async (item) => {
       try {
-        if (item.agentRef) {
-          // A workspace pinned before pins moved to agents unpins with its row.
-          if (!pinTarget && item.workspaceRef) await paseo.workspaces.ref(item.workspaceRef).setPinned(false);
-        } else {
-          await paseo.workspaces.ref(item.workspaceRef!).setPinned(pinTarget);
+        if (!pinTarget && item.kind === "workspace" && item.workspaceRef && item.nativePinned) {
+          await paseo.workspaces.ref(item.workspaceRef).setPinned(false);
         }
         return true;
       } catch {
@@ -170,7 +148,7 @@ export function useBatchController(options: {
         }
       })
       .finally(() => setBusy(false));
-  }, [busy, pinItems, paseo, pinTarget, setTopPinned, toast, te]);
+  }, [busy, pinItems, paseo, pinTarget, setPins, toast, te]);
 
   const runAiRetitle = useCallback(() => {
     if (busy || retitleItems.length === 0) return;
@@ -288,7 +266,6 @@ export function useBatchController(options: {
     busy,
     pinTarget,
     te,
-    ts,
     runAiRetitle,
     runPin,
     openBroadcast,
@@ -469,7 +446,84 @@ function BarActionButton({
   );
 }
 
+/** Each operation owns its checks and execution. Only explicit errors are retryable. */
+function BatchDialog({
+  action, items, targets = items, busy, blocked, results, execute, onClose, p, children,
+}: {
+  action: "archive" | "broadcast";
+  items: readonly SelectedRowDescriptor[];
+  targets?: readonly SelectedRowDescriptor[];
+  busy: boolean;
+  blocked: boolean;
+  results: readonly BatchItemResult[] | null;
+  execute(items: readonly SelectedRowDescriptor[]): Promise<void>;
+  onClose(): void;
+  p: Palette;
+  children(): ReactNode;
+}) {
+  const { t: te } = useTranslation(extText);
+  const { t: ts } = useTranslation(sidebarText);
+  const archive = action === "archive";
+  const failedItems = useMemo(() => {
+    if (!results) return [];
+    const failed = new Set(results.filter(r => r.status === "error").map(r => r.key));
+    return items.filter(item => failed.has(item.key));
+  }, [items, results]);
+  const disabled = !results && (busy || blocked || targets.length === 0);
+  const danger = archive && !results;
+  const primary = results ? te("batchDone")
+    : busy ? (archive ? ts("archiving") : te("batchSending"))
+    : te(archive ? "batchArchiveConfirm" : "batchBroadcastConfirm", { n: targets.length });
+  const secondary = !results ? ts("cancel")
+    : busy && !archive ? te("batchSending") : te("batchRetryFailed", { n: failedItems.length });
+
+  return (
+    <Modal
+      title={te(archive ? "batchArchiveTitle" : "batchBroadcastTitle", { n: items.length })}
+      icon={<Icon name={archive ? "Archive" : "Send"} size={16} color={archive ? p.danger : p.foreground} />}
+      open
+      onOpenChange={(nextOpen) => { if (!nextOpen && !busy) onClose(); }}
+    >
+      <Modal.Content>
+        {results ? <ResultList results={results} p={p} /> : children()}
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+          {!results || failedItems.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={results ? () => void execute(failedItems) : onClose}
+              style={({ pressed }) => ({
+                paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8,
+                borderWidth: 1, borderColor: p.guide,
+                backgroundColor: pressed ? p.pressed : "transparent",
+              })}
+            >
+              <Text style={{ color: p.foreground, fontSize: 13 }}>{secondary}</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            disabled={disabled}
+            onPress={results ? onClose : () => void execute(targets)}
+            style={({ pressed }) => ({
+              paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8,
+              backgroundColor: danger ? p.danger : p.foreground,
+              opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
+            })}
+          >
+            <Text style={{ color: danger ? "#ffffff" : p.background, fontSize: 13, fontWeight: "600" }}>
+              {primary}
+            </Text>
+          </Pressable>
+        </View>
+      </Modal.Content>
+    </Modal>
+  );
+}
+
 interface BatchArchiveModalProps {
+  guard?: ArchiveGuard;
+  inactive?: boolean;
   closedEligible?(key: string): boolean;
   open: boolean;
   items: readonly SelectedRowDescriptor[];
@@ -485,11 +539,12 @@ export function BatchArchiveModal(props: BatchArchiveModalProps) {
 }
 
 function BatchArchiveModalInner({
-  open,
   items,
   onClose,
   onArchivedKeys,
   closedEligible,
+  guard,
+  inactive = false,
   p,
 }: BatchArchiveModalProps) {
   const paseo = usePaseo();
@@ -498,220 +553,154 @@ function BatchArchiveModalInner({
   const { t: ts } = useTranslation(sidebarText);
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<BatchItemResult[] | null>(null);
-  const [snapshotItems, setSnapshotItems] = useState<readonly SelectedRowDescriptor[]>([]);
-
+  // The dialog unmounts when closed. Freeze the selection, then re-check its safety
+  // against live state when the user confirms. A newly eligible row never joins it.
+  const [snapshotItems] = useState(items);
+  const [review, setReview] = useState<ArchiveReview>();
   useEffect(() => {
-    if (open) {
-      setSnapshotItems(items);
-      setResults(null);
-      setRunning(false);
-    }
-  }, [open]);
+    if (!guard) return;
+    let disposed = false;
+    void guard.inspect(snapshotItems.flatMap(item => item.archiveTarget ?? []), inactive)
+      .then(result => { if (!disposed) setReview(result); });
+    return () => { disposed = true; };
+  }, [guard, inactive, snapshotItems]);
 
-  const partition = useMemo(() => partitionArchiveCandidates(snapshotItems), [snapshotItems]);
+  const checking = !!guard && !review;
+  const partition = useMemo(() => partitionArchiveCandidates(snapshotItems.map(item => {
+    if (!item.archiveTarget || review?.get(item.archiveTarget.ref.key)?.blocked) return { ...item, canArchive: false };
+    return item;
+  })), [snapshotItems, review]);
+  const workspaces = partition.archivable.filter(item => item.archiveTarget?.kind === "workspace");
+  const impacts = workspaces.map(item => review?.get(item.key));
+  const tabs = impacts.reduce((sum, impact) => sum + (impact?.tabs ?? 0), 0);
+  const terminals = impacts.reduce((sum, impact) => sum + (impact?.terminals ?? 0), 0);
+  const unknown = impacts.some(impact => impact?.browser === "unknown");
+  const active = impacts.some(impact => impact?.browser === "active");
 
-  const execute = useCallback(
-    async (targets: readonly SelectedRowDescriptor[]) => {
-      if (running || targets.length === 0) return;
-      setRunning(true);
-      const nextResults: BatchItemResult[] = [];
-      const succeededKeys: string[] = [];
-
+  async function execute(targets: readonly SelectedRowDescriptor[]) {
+    if (running || checking || targets.length === 0) return;
+    setRunning(true);
+    const nextResults: BatchItemResult[] = [];
+    const succeededKeys: string[] = [];
+    const scope = targets.flatMap(item => item.archiveTarget ?? []);
+    const keys = scope.filter(target => target.kind === "workspace").map(target => target.ref.key);
+    const navigation = keys.length ? guard?.navigation.start(keys) : undefined;
+    try {
+      let fresh = await guard?.inspect(scope, inactive);
+      let checkedAt = Date.now();
       for (const item of targets) {
-        if (closedEligible && !closedEligible(item.key)) {
-          nextResults.push({ key: item.key, label: item.label, status: "skipped", error: te("closedArchiveChanged") });
+        const target = item.archiveTarget;
+        if (!target || (closedEligible && !closedEligible(item.key))) {
+          nextResults.push({ key: item.key, label: item.label, status: "skipped",
+            error: te(target ? "closedArchiveChanged" : "batchMissingTarget") });
           continue;
         }
-        const target = item.archiveTarget;
-        if (!target) {
-          nextResults.push({ key: item.key, label: item.label, status: "skipped", error: te("batchMissingTarget") });
-          continue;
+        if (guard) {
+          // A large inactive batch can outlive the initial browser check.
+          if (inactive && Date.now() - checkedAt > 3_000) {
+            fresh = await guard.inspect(scope, inactive);
+            checkedAt = Date.now();
+          }
+          const approved = review?.get(target.ref.key);
+          if (!approved || !confirmImpact(approved, fresh?.get(target.ref.key)) ||
+              !guard.current(target, approved, inactive)) {
+            nextResults.push({ key: item.key, label: item.label, status: "skipped", error: ts("archiveWorkspaceChanged") });
+            continue;
+          }
         }
         try {
-          if (target.kind === "workspace") {
-            if (target.rootAgent) {
-              await paseo.agents.ref(target.rootAgent).archive();
-            }
-            const res = await paseo.workspaces.ref(target.ref).archive();
-            if (res.error) throw new Error(res.error);
-          } else {
-            await paseo.agents.ref(target.ref).archive();
-          }
+          await archiveTarget(paseo, target, ts("archiveFailed"));
+          if (target.kind === "workspace") navigation?.succeeded(target.ref.key);
           succeededKeys.push(item.key);
           nextResults.push({ key: item.key, label: item.label, status: "ok" });
         } catch (error) {
-          nextResults.push({
-            key: item.key,
-            label: item.label,
-            status: "error",
-            error: error instanceof Error ? error.message : ts("archiveFailed"),
-          });
+          nextResults.push({ key: item.key, label: item.label, status: "error",
+            error: error instanceof Error ? error.message : ts("archiveFailed") });
         }
       }
-
-      if (succeededKeys.length > 0) {
-        onArchivedKeys(succeededKeys);
-      }
-
-      const failed = nextResults.filter((r) => r.status === "error");
+    } finally {
+      navigation?.finish();
       setRunning(false);
-      if (failed.length === 0 && (!closedEligible || succeededKeys.length === targets.length)) {
-        toast.show(te("batchArchiveDone", { n: succeededKeys.length }));
-        onClose();
-      } else {
-        setResults(nextResults);
-      }
-    },
-    [running, paseo, te, ts, onArchivedKeys, toast, onClose, closedEligible],
-  );
-
-  const failedItems = useMemo(() => {
-    if (!results) return [];
-    const failedKeys = new Set(results.filter((r) => r.status === "error").map((r) => r.key));
-    return snapshotItems.filter((item) => failedKeys.has(item.key));
-  }, [results, snapshotItems]);
+    }
+    if (succeededKeys.length) onArchivedKeys(succeededKeys);
+    if (succeededKeys.length === targets.length) {
+      toast.show(te("batchArchiveDone", { n: succeededKeys.length }));
+      onClose();
+    } else {
+      setResults(nextResults);
+    }
+  }
 
   return (
-    <Modal
-      title={te("batchArchiveTitle", { n: snapshotItems.length })}
-      icon={<Icon name="Archive" size={16} color={p.danger} />}
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen && !running) onClose();
-      }}
+    <BatchDialog
+      action="archive" items={snapshotItems} targets={partition.archivable} busy={running} blocked={checking}
+      results={results} execute={execute} onClose={onClose} p={p}
     >
-      <Modal.Content>
-        {!results ? (
-          <>
-            <Text style={{ color: p.foreground, fontSize: 13, lineHeight: 19 }}>
-              {te("batchArchiveSummary", {
-                archivable: partition.archivable.length,
-                skipped: partition.runningSkipped.length,
+      {() => (
+        <>
+          <Text style={{ color: p.foreground, fontSize: 13, lineHeight: 19 }}>
+            {checking ? ts("archiveChecking") : te("batchArchiveSummary", {
+              archivable: partition.archivable.length,
+              skipped: partition.runningSkipped.length,
+            })}
+          </Text>
+          {!checking && workspaces.length ? (
+            <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>
+              {[ts("archiveWorkspaceCount", { n: workspaces.length }),
+                tabs ? ts("archiveWorkspaceTabs", { n: tabs }) : null,
+                terminals ? ts("archiveWorkspaceTerminals", { n: terminals }) : null,
+                unknown ? ts("archiveBrowserUnknown") : active ? ts("archiveBrowserStops") : null]
+                .filter(Boolean).join("\n")}
+            </Text>
+          ) : null}
+          {inactive ? <Text style={{ color: p.muted, fontSize: 12 }}>{ts("archiveInactiveNotice")}</Text> : null}
+          {closedEligible ? (
+            <>
+              <Text style={{ color: p.warning, fontSize: 12 }}>{te("closedArchiveNotice")}</Text>
+              <ScrollView style={{ maxHeight: 150 }}>
+                {snapshotItems.map((item) => (
+                  <Text key={item.key} numberOfLines={1} style={{ color: p.foreground, fontSize: 12, lineHeight: 20 }}>
+                    {item.label}
+                  </Text>
+                ))}
+              </ScrollView>
+            </>
+          ) : null}
+          {partition.worktreeCount > 0 || partition.withChangesCount > 0 ? (
+            <Text style={{ color: p.danger, fontSize: 12, lineHeight: 18 }}>
+              {te("batchArchiveDanger", {
+                worktrees: partition.worktreeCount,
+                changes: partition.withChangesCount,
               })}
             </Text>
-            {closedEligible ? (
-              <>
-                <Text style={{ color: p.warning, fontSize: 12 }}>{te("closedArchiveNotice")}</Text>
-                <ScrollView style={{ maxHeight: 150 }}>
-                  {snapshotItems.map((item) => (
-                    <Text key={item.key} numberOfLines={1} style={{ color: p.foreground, fontSize: 12, lineHeight: 20 }}>
-                      {item.label}
-                    </Text>
-                  ))}
-                </ScrollView>
-              </>
-            ) : null}
-            {partition.worktreeCount > 0 || partition.withChangesCount > 0 ? (
-              <Text style={{ color: p.danger, fontSize: 12, lineHeight: 18 }}>
-                {te("batchArchiveDanger", {
-                  worktrees: partition.worktreeCount,
-                  changes: partition.withChangesCount,
-                })}
+          ) : null}
+          {partition.runningSkipped.length > 0 ? (
+            <View
+              style={{
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: p.guide,
+                padding: 8,
+                gap: 4,
+                maxHeight: 120,
+              }}
+            >
+              <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600" }}>
+                {te("batchArchiveSkippedHeading")}
               </Text>
-            ) : null}
-            {partition.runningSkipped.length > 0 ? (
-              <View
-                style={{
-                  borderRadius: 8,
-                  borderWidth: 1,
-                  borderColor: p.guide,
-                  padding: 8,
-                  gap: 4,
-                  maxHeight: 120,
-                }}
-              >
-                <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600" }}>
-                  {te("batchArchiveSkippedHeading")}
-                </Text>
-                <ScrollView>
-                  {partition.runningSkipped.map((item) => (
-                    <Text key={item.key} numberOfLines={1} style={{ color: p.muted, fontSize: 12 }}>
-                      · {item.label}
-                    </Text>
-                  ))}
-                </ScrollView>
-              </View>
-            ) : null}
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={running}
-                onPress={onClose}
-                style={({ pressed }) => ({
-                  paddingHorizontal: 14,
-                  paddingVertical: 8,
-                  borderRadius: 8,
-                  borderWidth: 1,
-                  borderColor: p.guide,
-                  backgroundColor: pressed ? p.pressed : "transparent",
+              <ScrollView>
+                {partition.runningSkipped.map(item => {
+                  const reason = review?.get(item.key)?.blocked;
+                  const detail = reason === "modified" ? ts("archiveWorkspaceDirty") : reason === "covered" ? ts("archiveCovered")
+                    : reason === "unknown" ? ts("archiveCheckUnknown") : reason === "pinned" ? ts("savedProjectPin") : ts("archiveAlreadyProtected");
+                  return <Text key={item.key} style={{ color: p.muted, fontSize: 12 }}>· {item.label} · {detail}</Text>;
                 })}
-              >
-                <Text style={{ color: p.foreground, fontSize: 13 }}>{ts("cancel")}</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                disabled={running || partition.archivable.length === 0}
-                onPress={() => void execute(partition.archivable)}
-                style={({ pressed }) => ({
-                  paddingHorizontal: 14,
-                  paddingVertical: 8,
-                  borderRadius: 8,
-                  backgroundColor: p.danger,
-                  opacity:
-                    running || partition.archivable.length === 0 ? 0.5 : pressed ? 0.85 : 1,
-                })}
-              >
-                <Text style={{ color: "#ffffff", fontSize: 13, fontWeight: "600" }}>
-                  {running
-                    ? ts("archiving")
-                    : te("batchArchiveConfirm", { n: partition.archivable.length })}
-                </Text>
-              </Pressable>
+              </ScrollView>
             </View>
-          </>
-        ) : (
-          <>
-            <ResultList results={results} p={p} />
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
-              {failedItems.length > 0 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={running}
-                  onPress={() => void execute(failedItems)}
-                  style={({ pressed }) => ({
-                    paddingHorizontal: 14,
-                    paddingVertical: 8,
-                    borderRadius: 8,
-                    borderWidth: 1,
-                    borderColor: p.guide,
-                    backgroundColor: pressed ? p.pressed : "transparent",
-                  })}
-                >
-                  <Text style={{ color: p.foreground, fontSize: 13 }}>
-                    {te("batchRetryFailed", { n: failedItems.length })}
-                  </Text>
-                </Pressable>
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                onPress={onClose}
-                style={({ pressed }) => ({
-                  paddingHorizontal: 14,
-                  paddingVertical: 8,
-                  borderRadius: 8,
-                  backgroundColor: p.foreground,
-                  opacity: pressed ? 0.85 : 1,
-                })}
-              >
-                <Text style={{ color: p.background, fontSize: 13, fontWeight: "600" }}>
-                  {te("batchDone")}
-                </Text>
-              </Pressable>
-            </View>
-          </>
-        )}
-      </Modal.Content>
-    </Modal>
+          ) : null}
+        </>
+      )}
+    </BatchDialog>
   );
 }
 
@@ -729,7 +718,6 @@ export function BatchBroadcastModal(props: BatchBroadcastModalProps) {
 }
 
 function BatchBroadcastModalInner({
-  open,
   items,
   onClose,
   p,
@@ -737,238 +725,123 @@ function BatchBroadcastModalInner({
   const paseo = usePaseo();
   const toast = useToast();
   const { t: te } = useTranslation(extText);
-  const { t: ts } = useTranslation(sidebarText);
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [results, setResults] = useState<BatchItemResult[] | null>(null);
-  const [snapshotItems, setSnapshotItems] = useState<readonly SelectedRowDescriptor[]>([]);
+  // Closing unmounts the dialog. Retain the original recipients for every retry.
+  const [{ sendable, skipped }] = useState(() => ({
+    sendable: uniqueTargets(items, "agentRef"),
+    skipped: items.filter(item => !item.agentRef),
+  }));
 
-  useEffect(() => {
-    if (open) {
-      setSnapshotItems(items);
-      setMessage("");
-      setResults(null);
-      setSending(false);
-    }
-  }, [open]);
+  async function execute(targets: readonly SelectedRowDescriptor[]) {
+    const text = message.trim();
+    if (!text || sending || targets.length === 0) return;
+    setSending(true);
 
-  const { sendable, skipped } = useMemo(() => uniqueAgentItems(snapshotItems), [snapshotItems]);
-
-  const execute = useCallback(
-    async (targets: readonly SelectedRowDescriptor[]) => {
-      const text = message.trim();
-      if (!text || sending || targets.length === 0) return;
-      setSending(true);
-
-      const sentResults = await runWithConcurrency<SelectedRowDescriptor, BatchItemResult>(
-        targets,
-        3,
-        async (item) => {
-          try {
-            const handle = paseo.agents.ref(item.agentRef!);
-            const snapshot = await handle.refresh();
-            if (!snapshot || snapshot.agent.archivedAt) {
-              return {
-                key: item.key,
-                label: item.label,
-                status: "error",
-                error: te("batchMissingTarget"),
-              };
-            }
-            await handle.send(text, { activeTurnBehavior: "steer" });
-            return { key: item.key, label: item.label, status: "ok" };
-          } catch (error) {
+    const sentResults = await runWithConcurrency<SelectedRowDescriptor, BatchItemResult>(
+      targets,
+      3,
+      async (item) => {
+        try {
+          const handle = paseo.agents.ref(item.agentRef!);
+          const snapshot = await handle.refresh();
+          if (!snapshot || snapshot.agent.archivedAt) {
             return {
               key: item.key,
               label: item.label,
               status: "error",
-              error: error instanceof Error ? error.message : te("batchSendFailed"),
+              error: te("batchMissingTarget"),
             };
           }
-        },
-      );
+          await handle.send(text, { activeTurnBehavior: "steer" });
+          return { key: item.key, label: item.label, status: "ok" };
+        } catch (error) {
+          return {
+            key: item.key,
+            label: item.label,
+            status: "error",
+            error: error instanceof Error ? error.message : te("batchSendFailed"),
+          };
+        }
+      },
+    );
 
-      const skippedResults: BatchItemResult[] = skipped.map((item) => ({
-        key: item.key,
-        label: item.label,
-        status: "skipped",
-        error: te("batchSkippedNoAgent"),
-      }));
+    const skippedResults: BatchItemResult[] = skipped.map((item) => ({
+      key: item.key,
+      label: item.label,
+      status: "skipped",
+      error: te("batchSkippedNoAgent"),
+    }));
 
-      const merged = [...sentResults, ...skippedResults];
-      setResults(merged);
-      setSending(false);
+    setResults([...sentResults, ...skippedResults]);
+    setSending(false);
 
-      const okCount = sentResults.filter((r) => r.status === "ok").length;
-      const failCount = sentResults.length - okCount;
-      if (failCount === 0 && skipped.length === 0) {
-        toast.show(te("batchBroadcastDone", { n: okCount }));
-      }
-    },
-    [message, sending, paseo, skipped, te, toast],
-  );
-
-  const failedItems = useMemo(() => {
-    if (!results) return [];
-    const failedKeys = new Set(results.filter((r) => r.status === "error").map((r) => r.key));
-    return sendable.filter((item) => failedKeys.has(item.key));
-  }, [results, sendable]);
+    if (!skipped.length && sentResults.every(r => r.status === "ok")) {
+      toast.show(te("batchBroadcastDone", { n: sentResults.length }));
+    }
+  }
 
   return (
-    <Modal
-      title={te("batchBroadcastTitle", { n: sendable.length })}
-      icon={<Icon name="Send" size={16} color={p.foreground} />}
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen && !sending) onClose();
-      }}
+    <BatchDialog
+      action="broadcast" items={sendable} busy={sending} blocked={!message.trim()}
+      results={results} execute={execute} onClose={onClose} p={p}
     >
-      <Modal.Content>
-        {!results ? (
-          <>
-            <TextInput
-              autoFocus
-              multiline
-              numberOfLines={4}
-              value={message}
-              onChangeText={setMessage}
-              placeholder={te("batchBroadcastPlaceholder")}
-              placeholderTextColor={p.muted}
-              editable={!sending}
-              style={{
-                color: p.foreground,
-                fontSize: 13,
-                minHeight: 88,
-                paddingHorizontal: 10,
-                paddingVertical: 8,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: p.guide,
-                textAlignVertical: "top",
-              }}
-            />
-            <View
-              style={{
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: p.guide,
-                padding: 8,
-                gap: 4,
-                maxHeight: 150,
-              }}
-            >
-              <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600" }}>
-                {te("batchBroadcastTargets", { sendable: sendable.length, skipped: skipped.length })}
-              </Text>
-              <ScrollView>
-                {sendable.map((item) => (
-                  <View
-                    key={item.key}
-                    style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingVertical: 2 }}
-                  >
-                    <Text numberOfLines={1} style={{ flex: 1, color: p.foreground, fontSize: 12 }}>
-                      · {item.label}
-                    </Text>
-                    <Text style={{ color: item.activeTurn ? p.running : p.muted, fontSize: 11 }}>
-                      {item.activeTurn ? te("batchTargetRunningSteer") : te("batchTargetReady")}
-                    </Text>
-                  </View>
-                ))}
-                {skipped.map((item) => (
-                  <View
-                    key={item.key}
-                    style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingVertical: 2 }}
-                  >
-                    <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 12 }}>
-                      · {item.label}
-                    </Text>
-                    <Text style={{ color: p.muted, fontSize: 11 }}>{te("batchSkippedNoAgent")}</Text>
-                  </View>
-                ))}
-              </ScrollView>
-            </View>
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={sending}
-                onPress={onClose}
-                style={({ pressed }) => ({
-                  paddingHorizontal: 14,
-                  paddingVertical: 8,
-                  borderRadius: 8,
-                  borderWidth: 1,
-                  borderColor: p.guide,
-                  backgroundColor: pressed ? p.pressed : "transparent",
-                })}
-              >
-                <Text style={{ color: p.foreground, fontSize: 13 }}>{ts("cancel")}</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                disabled={sending || sendable.length === 0 || !message.trim()}
-                onPress={() => void execute(sendable)}
-                style={({ pressed }) => ({
-                  paddingHorizontal: 14,
-                  paddingVertical: 8,
-                  borderRadius: 8,
-                  backgroundColor: p.foreground,
-                  opacity:
-                    sending || sendable.length === 0 || !message.trim() ? 0.5 : pressed ? 0.85 : 1,
-                })}
-              >
-                <Text style={{ color: p.background, fontSize: 13, fontWeight: "600" }}>
-                  {sending
-                    ? te("batchSending")
-                    : te("batchBroadcastConfirm", { n: sendable.length })}
-                </Text>
-              </Pressable>
-            </View>
-          </>
-        ) : (
-          <>
-            <ResultList results={results} p={p} />
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
-              {failedItems.length > 0 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={sending}
-                  onPress={() => void execute(failedItems)}
-                  style={({ pressed }) => ({
-                    paddingHorizontal: 14,
-                    paddingVertical: 8,
-                    borderRadius: 8,
-                    borderWidth: 1,
-                    borderColor: p.guide,
-                    backgroundColor: pressed ? p.pressed : "transparent",
-                  })}
+      {() => (
+        <>
+          <TextInput
+            autoFocus
+            multiline
+            numberOfLines={4}
+            value={message}
+            onChangeText={setMessage}
+            placeholder={te("batchBroadcastPlaceholder")}
+            placeholderTextColor={p.muted}
+            editable={!sending}
+            style={{
+              color: p.foreground,
+              fontSize: 13,
+              minHeight: 88,
+              paddingHorizontal: 10,
+              paddingVertical: 8,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: p.guide,
+              textAlignVertical: "top",
+            }}
+          />
+          <View
+            style={{
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: p.guide,
+              padding: 8,
+              gap: 4,
+              maxHeight: 150,
+            }}
+          >
+            <Text style={{ color: p.muted, fontSize: 11, fontWeight: "600" }}>
+              {te("batchBroadcastTargets", { sendable: sendable.length, skipped: skipped.length })}
+            </Text>
+            <ScrollView>
+              {[...sendable, ...skipped].map((item) => (
+                <View
+                  key={item.key}
+                  style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingVertical: 2 }}
                 >
-                  <Text style={{ color: p.foreground, fontSize: 13 }}>
-                    {sending
-                      ? te("batchSending")
-                      : te("batchRetryFailed", { n: failedItems.length })}
+                  <Text numberOfLines={1} style={{ flex: 1, color: item.agentRef ? p.foreground : p.muted, fontSize: 12 }}>
+                    · {item.label}
                   </Text>
-                </Pressable>
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                onPress={onClose}
-                style={({ pressed }) => ({
-                  paddingHorizontal: 14,
-                  paddingVertical: 8,
-                  borderRadius: 8,
-                  backgroundColor: p.foreground,
-                  opacity: pressed ? 0.85 : 1,
-                })}
-              >
-                <Text style={{ color: p.background, fontSize: 13, fontWeight: "600" }}>
-                  {te("batchDone")}
-                </Text>
-              </Pressable>
-            </View>
-          </>
-        )}
-      </Modal.Content>
-    </Modal>
+                  <Text style={{ color: item.agentRef && item.activeTurn ? p.running : p.muted, fontSize: 11 }}>
+                    {!item.agentRef ? te("batchSkippedNoAgent") : item.activeTurn ? te("batchTargetRunningSteer") : te("batchTargetReady")}
+                  </Text>
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        </>
+      )}
+    </BatchDialog>
   );
 }
 

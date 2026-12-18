@@ -16,16 +16,14 @@ import {
   SIDEBAR_LIMITS,
   SIDEBAR_STEPPER_PRESETS,
   countCustomizedSettings,
-  effectiveOlderScope,
   type DensityPreset,
   type FontScale,
   type HoverAction,
-  type OlderSessionsScope,
   type RowLayout,
   type SearchBarShape,
   type SearchBarSurface,
   type SelectionStyle,
-  type SidebarSortMode,
+  type SidebarSettings,
   type TerminalDisplayMode,
   type WorktreeBadgeMode,
 } from "../../shared/sidebar-settings";
@@ -34,6 +32,7 @@ import { useOwnHost } from "../own-host";
 import { useRetitleAvailable } from "../retitle";
 import { HOVER_ICON } from "../tree/row";
 import { extText } from "./ext-strings";
+import { ViewOptions } from "./view-options";
 import { LivePreview } from "./live-preview";
 import { useSidebarSettingsValues } from "./use-sidebar-prefs";
 
@@ -146,121 +145,53 @@ function SegmentedControl<Value extends string>({
   );
 }
 
-function Stepper({
-  value,
-  min,
-  max,
-  step,
-  unit,
-  formatValue,
-  decreaseLabel,
-  increaseLabel,
-  disabled,
-  onChange,
-  p,
-}: {
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  unit?: string;
-  formatValue?: (value: number) => string;
-  decreaseLabel: string;
-  increaseLabel: string;
-  disabled?: boolean;
-  onChange(next: number): void;
-  p: Palette;
-}) {
-  const decDisabled = disabled || value <= min;
-  const incDisabled = disabled || value >= max;
-  const btnStyle = (off: boolean, pressed: boolean) => ({
-    width: 28,
-    height: 28,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: p.guide,
-    alignItems: "center" as const,
-    justifyContent: "center" as const,
-    opacity: off ? 0.4 : 1,
-    backgroundColor: !off && pressed ? p.pressed : p.hover,
-  });
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={decreaseLabel}
-        disabled={decDisabled}
-        onPress={() => onChange(Math.max(min, value - step))}
-        style={({ pressed }) => btnStyle(decDisabled, pressed)}
-      >
-        <Icon name="Minus" size={13} color={p.foreground} />
-      </Pressable>
-      <Text
-        style={{
-          minWidth: 48,
-          textAlign: "center",
-          color: p.foreground,
-          fontSize: 13,
-          fontWeight: "600",
-          fontVariant: ["tabular-nums"],
-        }}
-      >
-        {formatValue ? formatValue(value) : `${value}${unit ?? ""}`}
-      </Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={increaseLabel}
-        disabled={incDisabled}
-        onPress={() => onChange(Math.min(max, value + step))}
-        style={({ pressed }) => btnStyle(incDisabled, pressed)}
-      >
-        <Icon name="Plus" size={13} color={p.foreground} />
-      </Pressable>
-    </View>
-  );
-}
-
 function PresetStepper({
-  value,
-  min,
-  max,
-  step,
-  presets,
-  formatValue,
-  decreaseLabel,
-  increaseLabel,
-  disabled,
-  onStepChange,
-  onPresetSelect,
-  p,
+  field, value, disabled, patch, p,
 }: {
+  field: "maxVisibleSessions" | "maxRunningRows";
   value: number;
-  min: number;
-  max: number;
-  step: number;
-  presets: readonly number[];
-  formatValue: (value: number) => string;
-  decreaseLabel: string;
-  increaseLabel: string;
-  disabled?: boolean;
-  onStepChange(next: number): void;
-  onPresetSelect(next: number): void;
+  disabled: boolean;
+  patch: ReturnType<typeof useSidebarSettingsValues>["patch"];
   p: Palette;
 }) {
+  const { t } = useTranslation(extText);
+  const { min, max, step } = SIDEBAR_LIMITS[field];
+  const presets = SIDEBAR_STEPPER_PRESETS[field];
+  const formatValue = (n: number) => n === 0 ? t("maxVisibleSessionsOff") : String(n);
+
+  function button(direction: "increase" | "decrease") {
+    const increase = direction === "increase";
+    const next = increase ? Math.min(max, value + step) : Math.max(min, value - step);
+    const off = disabled || next === value;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t(increase ? "stepperIncrease" : "stepperDecrease")}
+        disabled={off}
+        onPress={() => { void patch(field, next, { debounceMs: STEPPER_DEBOUNCE_MS }); }}
+        style={({ pressed }) => ({
+          width: 28, height: 28, borderRadius: 6, borderWidth: 1, borderColor: p.guide,
+          alignItems: "center", justifyContent: "center", opacity: off ? 0.4 : 1,
+          backgroundColor: !off && pressed ? p.pressed : p.hover,
+        })}
+      >
+        <Icon name={increase ? "Plus" : "Minus"} size={13} color={p.foreground} />
+      </Pressable>
+    );
+  }
+
   return (
     <View style={{ alignItems: "flex-end", gap: 6 }}>
-      <Stepper
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        formatValue={formatValue}
-        decreaseLabel={decreaseLabel}
-        increaseLabel={increaseLabel}
-        disabled={disabled}
-        onChange={onStepChange}
-        p={p}
-      />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        {button("decrease")}
+        <Text style={{
+          minWidth: 48, textAlign: "center", color: p.foreground,
+          fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"],
+        }}>
+          {formatValue(value)}
+        </Text>
+        {button("increase")}
+      </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 4 }}>
         {presets.map((preset) => {
           const active = value === preset;
@@ -272,7 +203,7 @@ function PresetStepper({
               accessibilityLabel={label}
               accessibilityState={{ selected: active, disabled }}
               disabled={disabled}
-              onPress={() => onPresetSelect(preset)}
+              onPress={() => { void patch(field, preset); }}
               style={({ pressed }) => ({
                 paddingHorizontal: 8,
                 paddingVertical: 3,
@@ -435,17 +366,17 @@ function ResetConfirmModal({
 export function SidebarSettingsScreen(props: PluginSurfaceProps) {
   const p = palette(props.theme.colors);
   const { t } = useTranslation(extText);
-  const { settings, ready, patch, reset } = useSidebarSettingsValues();
+  const { settings, ready, patch, patchMany, reset } = useSidebarSettingsValues();
   const ownHost = useOwnHost();
   const retitleAvailable = useRetitleAvailable();
   const retitleReady = retitleAvailable(ownHost);
 
-  const olderScope = effectiveOlderScope(settings);
+  const [viewPage, showView] = useState<"view" | "pins" | "idle" | null>(null);
   const quietLayout = settings.rowLayout === "quiet";
   const customizedCount = countCustomizedSettings(settings);
   const disabled = !ready;
 
-  const [width, setWidth] = useState(0);
+  const [wide, setWide] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resetting, setResetting] = useState(false);
 
@@ -461,7 +392,6 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
   // Wide enough for two columns: settings scroll on the left while the preview stays sticky on the
   // right. Narrow: collapsible preview at the top (collapsed by default) so settings stay reachable.
   const hostBaseFontSize = props.theme.fontSize?.base;
-  const wide = width >= TWO_COLUMN_MIN_WIDTH;
   const preview = (
     <LivePreview
       settings={settings}
@@ -472,15 +402,18 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
     />
   );
 
-  const decLabel = t("stepperDecrease");
-  const incLabel = t("stepperIncrease");
-  const formatMaxSessions = (v: number) => (v === 0 ? t("maxVisibleSessionsOff") : String(v));
-  const formatDays = (v: number) => t("daysShort", { n: v });
+  function control<K extends keyof SidebarSettings>(key: K, locked = false) {
+    return {
+      value: settings[key],
+      disabled: disabled || locked,
+      onValueChange: (next: SidebarSettings[K]) => { void patch(key, next); },
+    };
+  }
 
   return (
     // Paseo's plugin page scrolls; a scroll view of our own would also trap the sticky preview.
     // Measured on a full-width wrapper: the inner column's own width depends on `wide`.
-    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ width: "100%" }}>
+    <View onLayout={(e) => setWide(e.nativeEvent.layout.width >= TWO_COLUMN_MIN_WIDTH)} style={{ width: "100%" }}>
       <View style={{ padding: 16, maxWidth: wide ? 1160 : 720, width: "100%", alignSelf: "center" }}>
         <View style={{ flexDirection: wide ? "row" : "column", alignItems: wide ? "flex-start" : "stretch", gap: wide ? 24 : 16 }}>
           {wide ? null : preview}
@@ -489,40 +422,34 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
               <SettingsCard>
                 <SettingsRow label={t("densityPreset")} hint={t("densityPresetHint")}>
                   <SegmentedControl<DensityPreset>
-                    value={settings.densityPreset}
-                    disabled={disabled}
+                    {...control("densityPreset")}
                     options={[
                       { value: "compact", label: t("densityCompact") },
                       { value: "standard", label: t("densityStandard") },
                       { value: "relaxed", label: t("densityRelaxed") },
                     ]}
-                    onValueChange={(value) => { void patch("densityPreset", value); }}
                     p={p}
                   />
                 </SettingsRow>
                 <SettingsRow label={t("fontScale")} hint={t("fontScaleHint")}>
                   <SegmentedControl<FontScale>
-                    value={settings.fontScale}
-                    disabled={disabled}
+                    {...control("fontScale")}
                     options={[
                       { value: "small", label: t("fontScaleSmall") },
                       { value: "standard", label: t("fontScaleStandard") },
                       { value: "large", label: t("fontScaleLarge") },
                     ]}
-                    onValueChange={(value) => { void patch("fontScale", value); }}
                     p={p}
                   />
                 </SettingsRow>
                 <SettingsRow label={t("rowLayout")} hint={t("rowLayoutHint")}>
                   <SegmentedControl<RowLayout>
-                    value={settings.rowLayout}
-                    disabled={disabled}
+                    {...control("rowLayout")}
                     options={[
                       { value: "quiet", label: t("rowLayoutQuiet") },
                       { value: "single", label: t("rowLayoutSingle") },
                       { value: "two-line", label: t("rowLayoutTwoLine") },
                     ]}
-                    onValueChange={(value) => { void patch("rowLayout", value); }}
                     p={p}
                   />
                 </SettingsRow>
@@ -531,21 +458,18 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                   hint={quietLayout ? t("worktreeBadgeModeQuietHint") : t("worktreeBadgeModeHint")}
                 >
                   <SegmentedControl<WorktreeBadgeMode>
-                    value={settings.worktreeBadgeMode}
-                    disabled={disabled || quietLayout}
+                    {...control("worktreeBadgeMode", quietLayout)}
                     options={[
                       { value: "full", label: t("worktreeFull") },
                       { value: "icon", label: t("worktreeIcon") },
                       { value: "hidden", label: t("worktreeHidden") },
                     ]}
-                    onValueChange={(value) => { void patch("worktreeBadgeMode", value); }}
                     p={p}
                   />
                 </SettingsRow>
                 <SettingsRow label={t("selectionStyle")} hint={t("selectionStyleHint")}>
                   <SegmentedControl<SelectionStyle>
-                    value={settings.selectionStyle}
-                    disabled={disabled}
+                    {...control("selectionStyle")}
                     options={[
                       {
                         value: "accent-bar",
@@ -563,23 +487,18 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                         leading: <SelectionSwatch style="neutral" p={p} />,
                       },
                     ]}
-                    onValueChange={(value) => { void patch("selectionStyle", value); }}
                     p={p}
                   />
                 </SettingsRow>
                 <SettingsSwitch
                   label={t("boldActiveTitle")}
                   hint={t("boldActiveTitleHint")}
-                  value={settings.boldActiveTitle}
-                  disabled={disabled}
-                  onValueChange={(v) => { void patch("boldActiveTitle", v); }}
+                  {...control("boldActiveTitle")}
                 />
                 <SettingsSwitch
                   label={t("showProjectIcons")}
                   hint={t("showProjectIconsHint")}
-                  value={settings.showProjectIcons}
-                  disabled={disabled}
-                  onValueChange={(v) => { void patch("showProjectIcons", v); }}
+                  {...control("showProjectIcons")}
                 />
               </SettingsCard>
             </SettingsSection>
@@ -592,33 +511,27 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                 <SettingsSwitch
                   label={t("showSearchBar")}
                   hint={t("showSearchBarHint")}
-                  value={settings.showSearchBar}
-                  disabled={disabled}
-                  onValueChange={(v) => { void patch("showSearchBar", v); }}
+                  {...control("showSearchBar")}
                 />
                 {settings.showSearchBar ? (
                   <>
                     <SettingsRow label={t("searchBarShape")} hint={t("searchBarShapeHint")}>
                       <SegmentedControl<SearchBarShape>
-                        value={settings.searchBarShape}
-                        disabled={disabled}
+                        {...control("searchBarShape")}
                         options={[
                           { value: "rounded", label: t("searchBarShapeRounded") },
                           { value: "pill", label: t("searchBarShapePill") },
                         ]}
-                        onValueChange={(value) => { void patch("searchBarShape", value); }}
                         p={p}
                       />
                     </SettingsRow>
                     <SettingsRow label={t("searchBarSurface")} hint={t("searchBarSurfaceHint")}>
                       <SegmentedControl<SearchBarSurface>
-                        value={settings.searchBarSurface}
-                        disabled={disabled}
+                        {...control("searchBarSurface")}
                         options={[
                           { value: "normal", label: t("searchBarSurfaceNormal") },
                           { value: "glass", label: t("searchBarSurfaceGlass") },
                         ]}
-                        onValueChange={(value) => { void patch("searchBarSurface", value); }}
                         p={p}
                       />
                     </SettingsRow>
@@ -629,131 +542,57 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
 
             <SettingsSection title={t("settingsSectionSections")}>
               <SettingsCard>
-                <SettingsSwitch
-                  label={t("showHostHeaders")}
-                  hint={t("showHostHeadersHint")}
-                  value={settings.showHostHeaders}
-                  disabled={disabled}
-                  onValueChange={(v) => { void patch("showHostHeaders", v); }}
-                />
-                <SettingsSwitch
-                  label={t("showPinnedSection")}
-                  hint={t("showPinnedSectionHint")}
-                  value={settings.showPinnedSection}
-                  disabled={disabled}
-                  onValueChange={(v) => { void patch("showPinnedSection", v); }}
-                />
-                {settings.showPinnedSection ? (
-                  <SettingsSwitch
-                    label={t("pinnedLeaveProject")}
-                    hint={t("pinnedLeaveProjectHint")}
-                    value={settings.pinnedLeaveProject}
-                    disabled={disabled}
-                    onValueChange={(v) => { void patch("pinnedLeaveProject", v); }}
-                  />
+                <SettingsRow label={t("sortTitle")} hint={t("viewHelp")}>
+                  <Pressable testID="sidebar-settings-view" accessibilityRole="button" disabled={disabled}
+                    accessibilityState={{ expanded: !!viewPage, disabled }}
+                    onPress={() => showView(viewPage ? null : "view")}
+                    style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 5, minHeight: 34,
+                      paddingHorizontal: 8, borderRadius: 7, backgroundColor: pressed ? p.pressed : p.accentTint })}>
+                    <Text style={{ fontSize: 12, fontWeight: "500", color: p.accentText }}>{t(viewPage ? "hideView" : "showView")}</Text>
+                    <Icon name={viewPage ? "ChevronUp" : "ChevronDown"} size={14} color={p.accentText} />
+                  </Pressable>
+                </SettingsRow>
+                {viewPage ? (
+                  <View style={{ padding: 8, alignSelf: "stretch" }}>
+                    {viewPage !== "view" ? (
+                      <Pressable testID="sidebar-settings-view-back" accessibilityRole="button" onPress={() => showView("view")}
+                        style={{ alignSelf: "flex-start", minHeight: 34, flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <Icon name="ChevronLeft" size={15} color={p.accentText} />
+                        <Text style={{ color: p.accentText, fontSize: 13 }}>{t("viewBack")}</Text>
+                      </Pressable>
+                    ) : null}
+                    <ViewOptions p={p} compact={props.layout.compact} page={viewPage} onPage={showView}
+                      settings={settings} onPatch={patchMany} multiHost focusedSubtree={false} filtering={false} />
+                  </View>
                 ) : null}
                 <SettingsSwitch
                   label={t("showGeneral")}
                   hint={t("showGeneralHint")}
-                  value={settings.showGeneral}
-                  disabled={disabled}
-                  onValueChange={(v) => { void patch("showGeneral", v); }}
+                  {...control("showGeneral")}
                 />
               </SettingsCard>
             </SettingsSection>
 
             <SettingsSection title={t("settingsSectionFolding")}>
               <SettingsCard>
-                <SettingsRow label={t("projectSortMode")} hint={t("projectSortModeHint")}>
-                  <SegmentedControl<SidebarSortMode>
-                    value={settings.projectSortMode}
-                    disabled={disabled}
-                    options={[
-                      { value: "manual", label: t("sortShortManual") },
-                      { value: "last_prompt", label: t("sortShortLastPrompt") },
-                      { value: "last_activity", label: t("sortShortLastActivity") },
-                    ]}
-                    onValueChange={(value) => { void patch("projectSortMode", value); }}
-                    p={p}
-                  />
-                </SettingsRow>
-                <SettingsRow label={t("sortMode")} hint={t("sortModeHint")}>
-                  <SegmentedControl<SidebarSortMode>
-                    value={settings.sortMode}
-                    disabled={disabled}
-                    options={[
-                      { value: "last_prompt", label: t("sortShortLastPrompt") },
-                      { value: "last_activity", label: t("sortShortLastActivity") },
-                      { value: "manual", label: t("sortShortManual") },
-                    ]}
-                    onValueChange={(value) => { void patch("sortMode", value); }}
-                    p={p}
-                  />
-                </SettingsRow>
                 <SettingsSwitch
                   label={t("defaultCollapseSubagents")}
                   hint={t("defaultCollapseSubagentsHint")}
-                  value={settings.defaultCollapseSubagents}
-                  disabled={disabled}
-                  onValueChange={(v) => { void patch("defaultCollapseSubagents", v); }}
+                  {...control("defaultCollapseSubagents")}
                 />
                 <SettingsSwitch
                   label={t("keepActiveVisible")}
                   hint={t("keepActiveVisibleHint")}
-                  value={settings.keepActiveVisibleWhenCollapsed}
-                  disabled={disabled}
-                  onValueChange={(v) => { void patch("keepActiveVisibleWhenCollapsed", v); }}
+                  {...control("keepActiveVisibleWhenCollapsed")}
                 />
                 <SettingsRow label={t("maxVisibleSessions")} hint={t("maxVisibleSessionsHint")}>
-                  <PresetStepper
-                    value={settings.maxVisibleSessions}
-                    {...SIDEBAR_LIMITS.maxVisibleSessions}
-                    presets={SIDEBAR_STEPPER_PRESETS.maxVisibleSessions}
-                    formatValue={formatMaxSessions}
-                    decreaseLabel={decLabel}
-                    increaseLabel={incLabel}
-                    disabled={disabled}
-                    onStepChange={(v) => { void patch("maxVisibleSessions", v, { debounceMs: STEPPER_DEBOUNCE_MS }); }}
-                    onPresetSelect={(v) => { void patch("maxVisibleSessions", v); }}
-                    p={p}
-                  />
+                  <PresetStepper field="maxVisibleSessions" value={settings.maxVisibleSessions} disabled={disabled} patch={patch} p={p} />
                 </SettingsRow>
                 <SettingsSwitch
                   label={t("groupClosedSessions")}
                   hint={t("groupClosedSessionsHint")}
-                  value={settings.groupClosedSessions}
-                  disabled={disabled}
-                  onValueChange={(v) => { void patch("groupClosedSessions", v); }}
+                  {...control("groupClosedSessions")}
                 />
-                <SettingsRow label={t("olderSessions")} hint={t("olderSessionsHint")}>
-                  <SegmentedControl<OlderSessionsScope>
-                    value={olderScope}
-                    disabled={disabled}
-                    options={[
-                      ...(settings.showGeneral ? [{ value: "general" as const, label: t("olderSessionsGeneral") }] : []),
-                      { value: "all", label: t("olderSessionsAll") },
-                      { value: "off", label: t("olderSessionsOff") },
-                    ]}
-                    onValueChange={(value) => { void patch("olderSessions", value); }}
-                    p={p}
-                  />
-                </SettingsRow>
-                {olderScope !== "off" ? (
-                  <SettingsRow label={t("olderAfterDays")} hint={t("olderAfterDaysHint")}>
-                    <PresetStepper
-                      value={settings.olderAfterDays}
-                      {...SIDEBAR_LIMITS.olderAfterDays}
-                      presets={SIDEBAR_STEPPER_PRESETS.olderAfterDays}
-                      formatValue={formatDays}
-                      decreaseLabel={decLabel}
-                      increaseLabel={incLabel}
-                      disabled={disabled}
-                      onStepChange={(v) => { void patch("olderAfterDays", v, { debounceMs: STEPPER_DEBOUNCE_MS }); }}
-                      onPresetSelect={(v) => { void patch("olderAfterDays", v); }}
-                      p={p}
-                    />
-                  </SettingsRow>
-                ) : null}
               </SettingsCard>
             </SettingsSection>
 
@@ -762,36 +601,21 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                 <SettingsSwitch
                   label={t("showRunningItems")}
                   hint={t("showRunningItemsHint")}
-                  value={settings.showRunningItems}
-                  disabled={disabled}
-                  onValueChange={(v) => { void patch("showRunningItems", v); }}
+                  {...control("showRunningItems")}
                 />
                 <SettingsRow label={t("terminalDisplay")} hint={t("terminalDisplayHint")}>
                   <SegmentedControl<TerminalDisplayMode>
-                    value={settings.terminalDisplay}
-                    disabled={disabled}
+                    {...control("terminalDisplay")}
                     options={[
                       { value: "rows", label: t("terminalDisplayRows") },
                       { value: "chip", label: t("terminalDisplayChip") },
                     ]}
-                    onValueChange={(value) => { void patch("terminalDisplay", value); }}
                     p={p}
                   />
                 </SettingsRow>
                 {settings.showRunningItems || settings.terminalDisplay === "rows" ? (
                   <SettingsRow label={t("maxRunningRows")} hint={t("maxRunningRowsHint")}>
-                    <PresetStepper
-                      value={settings.maxRunningRows}
-                      {...SIDEBAR_LIMITS.maxRunningRows}
-                      presets={SIDEBAR_STEPPER_PRESETS.maxRunningRows}
-                      formatValue={String}
-                      decreaseLabel={decLabel}
-                      increaseLabel={incLabel}
-                      disabled={disabled}
-                      onStepChange={(v) => { void patch("maxRunningRows", v, { debounceMs: STEPPER_DEBOUNCE_MS }); }}
-                      onPresetSelect={(v) => { void patch("maxRunningRows", v); }}
-                      p={p}
-                    />
+                    <PresetStepper field="maxRunningRows" value={settings.maxRunningRows} disabled={disabled} patch={patch} p={p} />
                   </SettingsRow>
                 ) : null}
               </SettingsCard>

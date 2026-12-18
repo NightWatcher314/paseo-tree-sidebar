@@ -2,7 +2,7 @@
   "name": "tree-sidebar",
   "version": "0.19.0",
   "private": true,
-  "description": "Paseo plugin: an agent tree sidebar where sub-agents nest under the agent that started them, across git worktrees and projects, with worktree badges and pins.",
+  "description": "A workspace sidebar for Paseo with nested chats, cross-project shortcuts, open panels and live task status.",
   "license": "MIT",
   "repository": {
     "type": "git",

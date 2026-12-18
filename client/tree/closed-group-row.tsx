@@ -51,11 +51,12 @@ export function ClosedGroupRow({
       true,
     );
   };
-  const canArchive = !ctx.selectionActive && !ctx.reordering;
+  const canArchive = !ctx.selectionActive && partition.closed.some(child => child.kind !== "workspace" || !child.shortcut);
   return (
     <Row
       depth={depth}
       active={false}
+      expanded={open}
       label={label}
       onPress={() => ctx.toggleGroup(groupKey)}
       onLongPress={canArchive ? () => showRanges(16, 16) : undefined}

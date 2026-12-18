@@ -10,17 +10,19 @@ export function workspaceCustomTitle(w: { title: string | null; branch: string |
 }
 
 /**
- * What the row says: the user's title; else, for a workspace drawn as one row with its only agent
- * (`singleAgent`), that agent's title; else Paseo's name (title or derived name).
+ * A custom workspace title takes precedence. Use the compact or grouped primary chat
+ * as a fallback, then the derived workspace name.
  */
 export function workspaceRowLabel(input: {
   customTitle: string | null;
   /** Paseo's display name: `title ?? name`. */
   name: string;
   singleAgent: boolean;
+  primaryTitle?: string | null;
   agentTitle: string | null | undefined;
 }): string {
   if (input.customTitle) return input.customTitle;
+  if (input.primaryTitle) return input.primaryTitle;
   if (input.singleAgent && input.agentTitle) return input.agentTitle;
   return input.name;
 }

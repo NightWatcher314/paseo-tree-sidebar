@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { createKeyedStore } from "../client/keyed-store.ts";
-import { capSessionNodes, computeActivePath, isNodeUrgentForCap, nextSessionBatchLimit } from "../shared/sidebar-logic.ts";
+import { capSessionNodes, computeActivePath, isNodeUrgentForCap, nextSessionBatchLimit, sortTreeNodesByMode, type NodeMeta } from "../shared/sidebar-logic.ts";
 import { type AgentStatusEntry, computeDescendantSummaries } from "../shared/sidebar-perf.ts";
 import { flattenVisibleRowKeys } from "../shared/sidebar-selection.ts";
-import { buildTree, type TreeInput, type TreeNode } from "../shared/tree.ts";
+import { buildWorkspaceTree } from "../shared/workspace-tree.ts";
+import type { TreeInput, TreeNode } from "../shared/tree.ts";
 
 const batch = 5;
 const windowSize = 48; // 24 rows plus a 12-row buffer on each side.
@@ -62,9 +63,9 @@ function sample(run: () => void) {
 
 function benchmark(name: string, projects: number, busy: "two" | "branch" | "all", batches: number, expected: number, focus = false) {
   const { input, status } = fixture(projects, busy);
-  const tree = buildTree(input);
+  const tree = buildWorkspaceTree(input);
   const first = tree[0].roots[0];
-  assert.equal(first.children.length, 85);
+  assert.equal(first.children.length, 86);
   const blocks = focus ? [{ projectKey: tree[0].projectKey, roots: [first] }] : tree;
   const path = computeActivePath(blocks, null, null);
   const open = () => true;
@@ -109,7 +110,30 @@ console.log("case\trows\twindow\tderive keys\tall listeners\twindow listeners");
 benchmark("default", 1, "two", 0, 32);
 benchmark("focus", 1, "two", 0, 8, true);
 benchmark("+2 batches", 1, "two", 2, 42);
-benchmark("85 open", 1, "two", 16, 110);
-benchmark("85 running", 1, "branch", 0, 110);
-benchmark("295 running", 1, "all", 0, 300);
-benchmark("2950 running", 10, "all", 0, 3000);
+benchmark("85 open", 1, "two", 16, 111);
+benchmark("85 running", 1, "branch", 0, 111);
+benchmark("295 running", 1, "all", 0, 305);
+benchmark("2950 running", 10, "all", 0, 3050);
+
+// Shape-sensitive work that the visibility benchmark does not include.
+function benchmarkOrdering(name: string, input: TreeInput) {
+  const roots = buildWorkspaceTree(input).flatMap((b) => b.roots);
+  const meta = new Map<string, NodeMeta>(input.agents.map((key) => [key, {
+    createdMs: 1, lastPromptMs: 1, lastActivityMs: 1,
+  }]));
+  const sort = () => sortTreeNodesByMode(roots, "last_activity", meta);
+  const ordered = sort();
+  assert.deepEqual(ordered.map((n) => n.key), roots.map((n) => n.key));
+  const reused = ordered.filter((n, i) => n === roots[i]).length;
+  console.log([name, input.agents.length, sample(() => buildWorkspaceTree(input)), sample(sort), reused + "/" + roots.length].join("\t"));
+}
+
+console.log("shape\tagents\tbuild tree\tsort by activity\treused roots");
+const deep = fixture(1, "two").input;
+const chain = {
+  ...deep, workspaces: ["w"], workspaceProject: new Map([["w", "p"]]),
+  agentWorkspace: new Map(deep.agents.map((key) => [key, "w"])),
+  agentParent: new Map(deep.agents.slice(1).map((key, i) => [key, deep.agents[i]!])),
+};
+benchmarkOrdering("chain", chain);
+benchmarkOrdering("wide", fixture(10, "two").input);

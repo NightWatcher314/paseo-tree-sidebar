@@ -3,11 +3,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { branchesBelow, checkoutLanes, type TreeNode } from "../shared/tree.ts";
 
-const agent = (key: string, children: TreeNode[] = []): TreeNode => ({ kind: "agent", key, ownsWorkspace: true, children });
+const agent = (key: string, children: TreeNode[] = []): TreeNode => ({ kind: "agent", key, children });
 
 // "j" = joins: [above, below] as a two-letter string, "-" for no.
 function joins(roots: TreeNode[], checkouts: Record<string, string>, collapsed: string[] = []) {
-  const lanes = checkoutLanes(roots, new Set(collapsed), (key) => checkouts[key] ?? null);
+  const hidden = new Set(collapsed);
+  const lanes = checkoutLanes(roots, key => !hidden.has(key), (key) => checkouts[key] ?? null);
   return Object.fromEntries([...lanes].map(([key, l]) => [key, `${l.joinAbove ? "^" : "-"}${l.joinBelow ? "v" : "-"}`]));
 }
 
@@ -70,6 +71,13 @@ test("a parent on main with every nested session on one feature branch: one entr
   assert.deepEqual(summary(roots, all), { orch: "feat 4" });
 });
 
+test("a search ancestor adds no extra branch to the workspace", () => {
+  const path = { ...agent("via", [agent("match")]), contextOnly: true };
+  const rows = [agent("ws", [path])];
+  assert.deepEqual(summary(rows, { ws: "main", via: "unrelated", match: "feature" }),
+    { ws: "feature 1", via: "feature 1" });
+});
+
 test("mixed branches: most used first, ties in drawn order", () => {
   const roots = [team("")];
   const all = { orch: "main", auditor: "feat", client: "feat", tester: "main", server: "fix" };
@@ -92,5 +100,19 @@ test("a nested parent gets its own summary of its subtree", () => {
   assert.deepEqual(summary(roots, { orch: "main", lead: "main", x: "feat", y: "fix" }), {
     orch: "main 1 · feat 1 · fix 1",
     lead: "feat 1 · fix 1",
+  });
+});
+
+test("a closed branch skips its entire subtree and counts branch ties in traversal order", () => {
+  const roots = [agent("root", [agent("hide", [agent("unseen")]), agent("last")])];
+  const accessed: string[] = [];
+  const lanes = checkoutLanes(roots, key => key !== "hide", key => {
+    accessed.push(key);
+    return "main";
+  });
+  assert.deepEqual(accessed, ["root", "hide", "last"]);
+  assert.deepEqual(lanes.get("hide"), { joinAbove: true, joinBelow: true });
+  assert.deepEqual(summary(roots, { hide: "z", unseen: "a", last: "q" }), {
+    hide: "a 1", root: "z 1 · a 1 · q 1",
   });
 });

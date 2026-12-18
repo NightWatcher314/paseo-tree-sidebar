@@ -1,3 +1,4 @@
+import type { ScheduledTask } from "./heartbeat-index";
 import type { TreeNode } from "./tree";
 import type { SidebarBucket } from "./session-status";
 import { isWaitingEntry, type RunningEntry } from "./running-items";
@@ -7,12 +8,17 @@ export type DetailItem =
   | { kind: "session"; key: string; node: TreeNode; agentKey: string }
   | { kind: "work"; key: string; entry: RunningEntry };
 
+export interface ScheduledDetail extends ScheduledTask {
+  readonly entry?: Extract<RunningEntry, { type: "background" }>;
+}
+
 /** The same population as capsuleCounts: every descendant, plus this agent's own work. */
 export function groupCapsuleItems(
   parent: TreeNode,
   bucket: (agentKey: string) => SidebarBucket | undefined,
   closed: (agentKey: string) => boolean | undefined,
   entries: readonly RunningEntry[],
+  timers: readonly ScheduledTask[] = [],
 ) {
   const groups: Record<DetailBucket, DetailItem[]> = {
     needs_input: [], failed: [], running: [], waiting: [], attention: [],
@@ -21,6 +27,7 @@ export function groupCapsuleItems(
   let ended = 0;
 
   function visit(node: TreeNode) {
+    if (node.contextOnly) return node.children.forEach(visit);
     const agentKey = node.kind === "agent" ? node.key : node.agentKey;
     const status = agentKey ? bucket(agentKey) : undefined;
     if (agentKey && status && status !== "done") {
@@ -33,12 +40,28 @@ export function groupCapsuleItems(
     node.children.forEach(visit);
   }
   parent.children.forEach(visit);
+  // Folded chats have directory data only. An expanded chat can also supply the live task.
+  const parentKey = parent.kind === "agent" ? parent.key : parent.agentKey ?? parent.primaryAgentKey;
+  const scheduled: ScheduledDetail[] = [];
+  const live = new Map<string, Extract<RunningEntry, { type: "background" }>>();
   for (const entry of entries) {
+    if (entry.type === "background" && entry.item.kind === "heartbeat") {
+      live.set(entry.item.id, entry);
+      continue;
+    }
     const failed = entry.type === "subagent" && entry.subagent.status === "failed";
     const status = failed ? "failed" : isWaitingEntry(entry) ? "waiting" : "running";
     groups[status].push({ kind: "work", key: entry.key, entry });
   }
-  return { groups, idle, ended };
+  for (const timer of timers) {
+    const entry = timer.agentKey === parentKey ? live.get(timer.itemId) : undefined;
+    scheduled.push(entry ? { ...timer, entry } : timer);
+    if (entry) live.delete(timer.itemId);
+  }
+  if (parentKey) for (const [itemId, entry] of live) {
+    scheduled.push({ agentKey: parentKey, itemId, entry, name: entry.item.description, createdAt: entry.item.startedAt, nextRunAt: null });
+  }
+  return { groups, idle, ended, scheduled };
 }
 
 // Show only recognizable categories. Daemon errors can contain terminal output or credentials.

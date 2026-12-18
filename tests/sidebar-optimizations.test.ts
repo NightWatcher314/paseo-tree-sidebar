@@ -31,7 +31,7 @@ import {
 import * as sidebarSettingsMod from "../shared/sidebar-settings.ts";
 import { computeGeometry, DEFAULT_SIDEBAR_SETTINGS } from "../shared/sidebar-settings.ts";
 import { EMPTY_KEYED_STORE, createKeyedStore } from "../client/keyed-store.ts";
-import { createRowNavigationController, shouldUseLightweightWorkspaceOpen } from "../client/row-navigation.ts";
+import { createRowNavigationController } from "../client/row-navigation.ts";
 import { applyRowSelectionClick, EMPTY_SELECTION, shouldCommitSelectionState } from "../shared/sidebar-selection.ts";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 import { createLocalDaemonPool, type LocalDaemon } from "../server/core/local-daemon.ts";
@@ -40,6 +40,9 @@ import { registerAgent } from "../server/agent.ts";
 import { GENERATED_AT_META_KEY, registerTitleFollow } from "../server/title-follow.ts";
 import { createReact, findAll, loadClient, plain, textOf, typeName } from "./helpers/client-sandbox.ts";
 import { sessionContent } from "./helpers/session-presentation.ts";
+import { buildWorkspaceTree, placeConversationPins } from "../shared/workspace-tree.ts";
+import { focusSubtree } from "../shared/subtree-focus.ts";
+import { EMPTY_SIDEBAR_FILTER, filterProjectBlocks } from "../shared/sidebar-logic.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Handler = (input: Any, context?: Any) => Promise<Any>;
@@ -202,7 +205,24 @@ describe("2. node-order group capping and archived-session pruning", () => {
   });
 });
 
-describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, and PointedAgentRow menu", () => {
+function renderWorkspaceLinks(targets: readonly string[], ctx: Any, useWorkspace: (ref: Any, selector: Any) => unknown) {
+  const { WorkspaceLink } = loadClient("client/tree/workspace-links.tsx", [], {
+    modules: {
+      "@getpaseo/plugin/client": { useWorkspace, useTranslation: () => ({ t: (key: string) => key }) },
+      "../keyed-store": { useKeyed: (store: Any, key: string) => store?.get(key) },
+      "../marks": { StatusMark: "StatusMark", ProviderMark: "ProviderMark" },
+      "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+      "./context": { TrailContext: { Provider: "Trail" } },
+      "./row": { Row: "Row", Glyph: "Glyph", ForeignProjectChip: "ForeignProjectChip", titleStyle: () => ({}) },
+    },
+  });
+  return targets.flatMap(key => {
+    const reference = ctx.workspaceRefs.get(key);
+    return reference ? [WorkspaceLink({ reference, depth: 1, ctx })] : [];
+  });
+}
+
+describe("3 & 5. chat archive scope, needs_input hover mark, pin order, and workspace links", () => {
   const palette = {
     muted: "m",
     foreground: "f",
@@ -222,9 +242,12 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
     worktrees: ["c1", "c2"],
   };
 
-  test("AgentRow owning a worktree exposes clean-up-worktree, descriptor risks, hover needs_input, and consistent pin order", () => {
+  test("only the workspace owns worktree cleanup, including when a dispatched chat is focused or pinned", () => {
+    const marked: string[][] = [];
+    const copied: string[] = [];
     const descriptors = new Map<string, Any>();
-    let capturedEffects: Array<() => void> = [];
+    const capturedEffects: Array<() => void> = [];
+    const archiveTargets: Any[] = [];
     const baseReact = createReact();
     const customReact = {
       ...baseReact.react,
@@ -240,17 +263,17 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
       status: "idle",
       requiresAttention: false,
       attentionReason: null,
-      parentAgent: '["h1","parent"]',
+      parentAgent: '["h2","parent"]',
       cwd: "/repo-wt-1",
     };
     const wsSnap = {
-      kind: "worktree",
+      kind: "worktree", name: "Worktree", directory: agentSnap.cwd, pinnedAt: null,
       indicator: "idle",
       branch: "feat/sub",
       diffStat: { additions: 12, deletions: 4 },
     };
 
-    const { AgentRow } = loadClient<Any>("client/tree/session-rows.tsx", [], {
+    const { AgentRow, WorkspaceRow } = loadClient<Any>("client/tree/session-rows.tsx", [], {
       react: customReact,
       modules: {
         "./session-content": sessionContent,
@@ -263,12 +286,16 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
         },
         "@getpaseo/plugin/client/ui": {
           Icon: "Icon",
-          copyText: async () => {},
+          copyText: async (text: string) => { copied.push(text); },
           useToast: () => ({ show() {}, error() {} }),
         },
+        "../workspace-naming": { workspaceCustomTitle: () => null, workspaceRowLabel: () => wsSnap.name },
         "../archive": {
           ArchiveModal: "ArchiveModal",
-          useArchive: (target: Any) => ({ confirming: false, pending: false, target, begin() {}, cancel() {}, confirm() {} }),
+          useArchive: (target: Any) => {
+            archiveTargets.push(target);
+            return { confirming: false, begin() {} };
+          },
         },
         "../rename": {
           RenameModal: "RenameModal",
@@ -321,7 +348,7 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
     const agentKey = '["h1","sub1"]';
     const wsKey = '["h1","ws_sub1"]';
     const ctx: Any = {
-      getView: () => ({ active: { agent: null, workspace: null }, navigation: { openAgent() {} } }),
+      beginNavigation: () => ({ active: { agent: null, workspace: null }, navigation: { openAgent() {} } }),
       p: palette,
       g: computeGeometry(settings),
       settings,
@@ -330,17 +357,22 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
       projectRefs: new Map(),
       agentWorkspace: new Map([[agentKey, wsKey]]),
       activeRow: storeOf([]),
+      activeNodeChild: EMPTY_KEYED_STORE,
+      retitleAvailable: () => false,
+      times: EMPTY_KEYED_STORE,
       agentBuckets: storeOf([[agentKey, "needs_input"]]),
       descendantSummary: storeOf([]),
       selectedRows: storeOf([]),
-      workspaceTerminals: storeOf([]),
+      workspaceTerminals: storeOf([[wsKey, { scripts: [], terminals: [{ key: "term" }] }]]),
       worktrees: storeOf([[worktreeKey("h1", "/repo-wt-1"), { kind: "git", worktreePath: "/repo-wt-1", mainWorktreePath: "/repo", isMain: false, branch: "feat/sub", defaultBranch: "main", head: "1234567", detached: false }]]),
       branchesBelow: storeOf([]),
-      topPinned: storeOf([[agentKey, true]]),
-      levelPinned: storeOf([]),
-      unreadUnder: () => [],
-      markRead() {},
-      setTopPinned() {},
+      topPinned: storeOf([[wsKey, true]]),
+      mainChats: storeOf([]),
+      legacyPins: storeOf([]),
+      levelPinned: storeOf([[agentKey, true]]),
+      unreadUnder: () => [agentKey],
+      markRead: (keys: string[]) => marked.push(keys),
+      setPins() {},
       toggleSelectRow() {},
       handleRowSelect: () => true,
       setRowDescriptor: (k: string, d: Any) => descriptors.set(k, d),
@@ -354,40 +386,106 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
       return current;
     };
 
-    capturedEffects = [];
-    const node = { kind: "agent" as const, key: agentKey, ownsWorkspace: true, children: [] };
-    const out = unwrap(AgentRow({ node, depth: 1, open: true, away: wsKey, lane: null, runningBadge: null, ctx }));
-    for (const eff of capturedEffects) eff();
-
-    // Descriptor reports worktree + uncommitted changes for batch archive warnings.
+    const remote = '["h2","ws_sub1"]';
+    const peer = '["h1","peer"]';
+    const tree = buildWorkspaceTree({
+      workspaces: [wsKey, remote], agents: [peer, agentKey, agentSnap.parentAgent],
+      workspaceProject: new Map([[wsKey, "local"], [remote, "remote"]]), workspaceParentAgent: new Map(),
+      agentWorkspace: new Map([[peer, wsKey], [agentKey, wsKey], [agentSnap.parentAgent, remote]]),
+      agentParent: new Map([[agentKey, agentSnap.parentAgent]]),
+    });
+    const owner = tree.find(block => block.projectKey === "local")!.roots[0]!;
+    const source = tree.find(block => block.projectKey === "remote")!.roots[0]!;
+    assert.ok(source.kind === "workspace" && source.linkedWorkspaces?.includes(wsKey));
+    assert.ok(owner.kind === "workspace" && owner.key === wsKey);
+    const pinned = placeConversationPins(tree, new Map([[agentKey, 0]]), ctx.agentWorkspace);
+    const filtered = filterProjectBlocks(pinned, { ...EMPTY_SIDEBAR_FILTER, query: "worker" }, {
+      projectMeta: new Map(), agentStatus: new Map(),
+      rowMeta: new Map([[agentKey, { title: agentSnap.title, provider: agentSnap.provider, branch: null }]]),
+    });
+    const node = focusSubtree(filtered.blocks, agentKey)[0]!.roots[0]!;
+    assert.equal(node.kind, "agent");
+    const props = { depth: 0, open: true, lane: null, runningBadge: null, ctx };
+    const render = (row: Any) => {
+      for (const eff of capturedEffects.splice(0)) eff();
+      const el = findAll(row, (el) => el.type === "Row")[0]!;
+      el.props.onLongPress();
+      return el;
+    };
+    const rowEl = render(unwrap(AgentRow({ ...props, node })));
     const desc = plain(descriptors.get(agentKey));
-    assert.equal(desc.worktree, true);
-    assert.equal(desc.hasChanges, true);
-
-    // Menu includes clean-up-worktree and compact details are passed.
-    const rowEl = findAll(out, (el) => el.type === "Row")[0]!;
-    rowEl.props.onLongPress();
-    assert.equal(menus.length, 1);
-    assert.ok(menus[0].items.some((i: Any) => i.id === "clean-up-worktree" && !i.disabled));
+    assert.equal(desc.workspaceRef, null);
+    assert.equal(desc.worktree, false);
+    assert.equal(desc.hasChanges, false);
+    assert.deepEqual(plain(archiveTargets), [{ kind: "agent", ref: ctx.agentRefs.get(agentKey) }]);
+    assert.equal(menus[0].items.find((i: Any) => i.id === "archive").label, "archiveChat");
+    assert.ok(!menus[0].items.some((i: Any) => i.id === "clean-up-worktree"));
     assert.ok(menus[0].details, "compact long-press receives detail lines");
+
+    assert.equal(typeof rowEl.props.card, "function");
+    const action = (id: string) => menus[0].items.find((item: Any) => item.id === id);
+    action("mark-read").onPress();
+    action("copy-path").onPress();
+    action("copy-ref").onPress();
+    assert.deepEqual(marked, [[agentKey]]);
+    assert.deepEqual(copied, [agentSnap.cwd, "Sub-agent Worker (sub1)"]);
 
     // Hovering preserves the needs_input StatusMark alongside HoverActions.
     const hoverMarks = findAll(rowEl.props.children(true), (el) => typeName(el) === "StatusMark");
     assert.equal(hoverMarks.length, 1);
     assert.equal(hoverMarks[0]!.props.bucket, "needs_input");
 
-    // Pinning moves to the Row left elbow slot (global takes priority), leaving WorktreeMark in the body.
-    assert.equal(rowEl.props.pin.global, true);
-    assert.equal(rowEl.props.pin.level, false);
+    // A workspace being pinned never turns a conversation pin into a global one.
+    assert.equal(rowEl.props.pin.global, false);
+    assert.equal(rowEl.props.pin.level, true);
+    assert.equal(menus[0].items.find((i: Any) => i.id === "pin").label, "unpinLevel");
+    assert.ok(!menus[0].items.some((i: Any) => i.id === "pin-group"));
     const worktreeMarksAtRest = findAll(rowEl.props.children(false), (el) => typeName(el) === "WorktreeMark");
     assert.equal(worktreeMarksAtRest.length, 1);
+
+    render(unwrap(WorkspaceRow({ ...props, node: owner })));
+    const workspace = descriptors.get(wsKey);
+    assert.equal(workspace.archiveTarget.kind, "workspace");
+    assert.equal(workspace.worktree, true);
+    assert.equal(workspace.hasChanges, true);
+    assert.equal(menus[1].items.find((i: Any) => i.id === "archive").label, "workspaceArchive");
+
+    // A broken parent chain can leave the first chat below another root after cycle cutting.
+    const next = '["h1","next"]';
+    const cycle = buildWorkspaceTree({
+      workspaces: [wsKey], agents: [agentKey, peer, next],
+      workspaceProject: new Map([[wsKey, "local"]]), workspaceParentAgent: new Map(),
+      agentWorkspace: new Map([[agentKey, wsKey], [peer, wsKey], [next, wsKey]]),
+      agentParent: new Map([[agentKey, peer], [peer, next], [next, peer]]),
+    });
+    const focused = focusSubtree(cycle, agentKey)[0]!.roots[0]!;
+    assert.equal(focused.kind, "agent");
+    const { Node } = loadClient("client/tree/node.tsx", [], {
+      modules: {
+        "./session-rows": { AgentRow },
+        "../keyed-store": { useKeyed: (store: Any, key: string) => key ? store.get(key) : undefined },
+        "./context": { NO_NODES: [], TrailContext: { Provider: "Trail" }, DragTargetContext: { Provider: "Drag" } },
+        "./running": { useRunning: () => [], runningFoldKeys: () => ({}) },
+        "./terminal-rows": { NO_TERMINAL_ITEMS: [], TerminalRow: "TerminalRow" },
+        "../../shared/running-items": { runningOpenByDefault: () => false, capEntries: () => ({ visible: [], hidden: 0 }) },
+      },
+    });
+    const branch = Node({ node: focused, group: "focus", depth: 0, trailContinues: [], trailLast: true,
+      ctx: { ...ctx, lanes: EMPTY_KEYED_STORE, focusedSubagentEntry: EMPTY_KEYED_STORE } });
+    assert.equal(findAll(branch, el => el.type === "TerminalRow").length, 0);
+    const chat = findAll(branch, el => el.type === AgentRow)[0]!;
+    render(unwrap(AgentRow(chat.props)));
+    assert.equal(descriptors.get(agentKey).workspaceRef, null);
+    assert.ok(!menus[2].items.some((i: Any) => i.id === "clean-up-worktree"));
   });
 
   test("4. ContextMenuHost renders details header on compact layouts and omits it on desktop popovers", () => {
     const { ContextMenuHost } = loadClient<Any>("client/sidebar/context-menu.tsx", [], {
+      globals: { innerWidth: 206, innerHeight: 280 },
       modules: {
         "react-native": {
           Modal: "RNModal",
+          ScrollView: "ScrollView",
           Platform: { OS: "web" },
           Pressable: "Pressable",
           Text: "Text",
@@ -411,73 +509,71 @@ describe("3 & 5. AgentRow worktree cleanup, needs_input hover mark, pin order, a
 
     const desktopTree = ContextMenuHost({ menu, compact: false, onClose() {}, p: palette });
     assert.doesNotMatch(textOf(desktopTree), /feat\/branch · \+5 -1/);
+
+    const crowded = ContextMenuHost({
+      menu: { ...menu, x: 205, y: 279, items: Array(14).fill(menu.items[0]) },
+      compact: false, onClose() {}, p: palette,
+    });
+    const frame = findAll(crowded, (el) => el.type === "View" && el.props.style?.maxHeight)[0]!;
+    const box = frame.props.style;
+    assert.ok(box.left >= 8 && box.left + box.width <= 198);
+    assert.ok(box.top >= 8 && box.top + box.maxHeight <= 272);
+    assert.equal(findAll(frame, (el) => el.type === "ScrollView").length, 1);
   });
 
-  test("5b. PointedAgentRow offers jump-parent, mark-read, copy actions, and hover card", () => {
-    const { PointedAgentRow } = loadClient<Any>("client/tree/project.tsx", [], {
-      modules: {
-        "@getpaseo/plugin/client": {
-          useAgent: (_r: unknown, sel: (a: Any) => Any) =>
-            sel({ title: "Cross-project Worker", provider: "claude", status: "idle", requiresAttention: false, attentionReason: null, parentAgent: "p", cwd: "/other/repo" }),
-          useWorkspace: (_r: unknown, sel: (w: Any) => Any) => sel({ branch: "feat/cross", additions: 3, deletions: 1 }),
-          useHosts: () => [],
-          useProject: () => ({ displayName: "Other", rootPath: "/other" }),
-          useTranslation: () => ({ t: (k: string) => k }),
-        },
-        "@getpaseo/plugin/client/ui": {
-          Icon: "Icon",
-          copyText: async () => {},
-          useToast: () => ({ show() {}, error() {} }),
-        },
-        "../keyed-store": { useKeyed: () => undefined },
-        "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark" },
-        "../look": { worktreeBadge: () => null },
-        "../hide-project": { DeleteProjectModal: "D", HideProjectModal: "H", useDeleteProject: () => ({}), useHideProject: () => ({}) },
-        "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
-        "./session-rows": { CardBranch: "CardBranch", CardProject: "CardProject", CardTerminals: "CardTerminals" },
-        "./row": {
-          ProjectName: "ProjectName",
-          DragItem: "DragItem",
-          Row: "Row",
-          titleStyle: () => ({}),
-          Glyph: "Glyph",
-          useDragSource: () => ({}),
-        },
-      },
+  test("5b. A cross-project dispatch opens the linked workspace and its main chat once", () => {
+    const workspaceProject = new Map([["source", "p"], ["target", "q"]]);
+    const blocks = buildWorkspaceTree({
+      workspaces: ["source", "target"], agents: ["parent", "main", "worker"],
+      workspaceProject, workspaceParentAgent: new Map([["target", "parent"]]),
+      agentWorkspace: new Map([["parent", "source"], ["main", "target"], ["worker", "target"]]),
+      agentParent: new Map([["worker", "parent"]]),
     });
-
-    const revealed: Array<[string, string]> = [];
-    const marked: string[][] = [];
-    let capturedMenu: Any = null;
-    const agentKey = '["h1","pointed"]';
-    const ctx: Any = {
-      p: palette,
-      getView: () => ({ active: { agent: null }, navigation: { openAgent() {} } }),
-      agentRefs: new Map([[agentKey, { key: agentKey, id: "pointed", hostId: "h1" }]]),
-      agentWorkspace: new Map([[agentKey, '["h1","ws1"]']]),
-      workspaceRefs: new Map([['["h1","ws1"]', { key: '["h1","ws1"]', id: "ws1", hostId: "h1" }]]),
-      activeRow: EMPTY_KEYED_STORE,
-      agentBuckets: EMPTY_KEYED_STORE,
-      worktrees: EMPTY_KEYED_STORE,
-      reveal: (proj: string, root: string) => revealed.push([proj, root]),
-      unreadUnder: () => [agentKey],
-      markRead: (keys: string[]) => marked.push(keys),
-      openContextMenu: (_t: string, _x: number, _y: number, items: Any, details: Any) => {
-        capturedMenu = { items, details };
-      },
+    const source = blocks[0]!.roots[0]!;
+    assert.ok(source.kind === "workspace" && source.linkedWorkspaces);
+    const workspace = { key: "target", hostId: "remote", id: "w" };
+    const main = { key: "main", hostId: "remote", id: "a" };
+    const jumps: unknown[] = [];
+    const ctx = {
+      settings: DEFAULT_SIDEBAR_SETTINGS, workspaceProject, p: { muted: "gray" },
+      agentProviders: new Map([["parent", "gemini"], ["main", "codex"], ["worker", "claude"]]),
+      workspaceActivity: new Map([["target", [{ bucket: "failed", count: 1 }, { bucket: "running", count: 2 }]]]),
+      workspaceRefs: new Map([[workspace.key, workspace]]), agentRefs: new Map([[main.key, main]]),
+      fullNodes: new Map(blocks.flatMap(block => block.roots.map(node => [node.key, node] as const))),
+      openWorkspaceRow: (...args: unknown[]) => jumps.push(args),
     };
+    const rows = renderWorkspaceLinks(source.linkedWorkspaces, ctx, (ref, select) => {
+      assert.equal(ref, workspace);
+      return select({ title: "Worker workspace", name: "fallback" });
+    });
+    assert.equal(rows.length, 1, "the workspace and agent dispatches share one shortcut");
+    const row = rows[0].props;
+    assert.equal(row.label, "linkedWorkspace Worker workspace");
+    assert.equal(row.singleLine, true);
+    const chip = findAll(row.children(false), el => el.type === "ForeignProjectChip")[0]!;
+    assert.equal(chip.props.projectKey, "q");
+    const mark = findAll(row.children(false), el => el.type === "ProviderMark")[0]!;
+    assert.equal(mark.props.provider, "codex");
+    assert.equal(mark.props.hostId, "remote");
+    assert.equal(findAll(row.children(false), el => el.props.name === "ArrowUpRight").length, 1);
+    assert.deepEqual(findAll(row.children(false), el => el.type === "StatusMark").map(el => el.props.bucket), ["failed", "running"]);
+    row.onPress();
+    ctx.agentRefs.clear();
+    row.onPress();
+    assert.deepEqual(jumps, [[workspace, main], [workspace, undefined]], "a missing chat falls back to the workspace");
 
-    const unwrap = (el: Any): Any => (el && typeof el.type === "function" ? unwrap(el.type(el.props)) : el);
-    const row = unwrap(PointedAgentRow({ agentKey, rootProject: "proj_root", rootKey: "node_root", ctx }));
-    assert.equal(typeof row.props.card, "function", "hover card is wired");
-    row.props.onContextMenu(10, 10);
-    assert.ok(capturedMenu.details, "compact details are wired");
-    const ids = capturedMenu.items.map((i: Any) => i.id);
-    assert.deepEqual(plain(ids), ["jump-parent", "mark-read", "copy-path", "copy-ref"]);
-    capturedMenu.items[0].onPress();
-    capturedMenu.items[1].onPress();
-    assert.deepEqual(revealed, [["proj_root", "node_root"]]);
-    assert.deepEqual(marked, [[agentKey]]);
+    const link = () => renderWorkspaceLinks([workspace.key], ctx, () => "Worker workspace")[0].props;
+    const worker = { ...main, key: "worker", id: "new" };
+    ctx.agentRefs.set(worker.key, worker);
+    ctx.fullNodes.set(workspace.key, { kind: "workspace", key: workspace.key, agentKey: worker.key, children: [] });
+    const single = link();
+    assert.equal(findAll(single.children(false), el => el.type === "ProviderMark")[0]!.props.provider, "claude");
+    single.onPress();
+    assert.deepEqual(jumps.at(-1), [workspace, worker]);
+    ctx.fullNodes.delete(workspace.key);
+    const fallback = link().children(false);
+    assert.equal(findAll(fallback, el => el.type === "ProviderMark").length, 0);
+    assert.equal(findAll(fallback, el => el.props.name === "ArrowUpRight").length, 1);
   });
 });
 
@@ -687,44 +783,21 @@ describe("8. P0 + P1 client rendering optimizations", () => {
 
   test("useMarkRead keeps callback identities stable across unread changes while reading fresh data", () => {
     let unreadKeys = ["a1"];
-    const slots: unknown[] = [];
-    let idx = 0;
-    const depReact = {
-      useRef<T>(initial: T) {
-        const i = idx++;
-        if (!(i in slots)) slots[i] = { current: initial };
-        return slots[i] as { current: T };
-      },
-      useMemo<T>(factory: () => T, deps?: unknown[]) {
-        const i = idx++;
-        const prev = slots[i] as { value: T; deps?: unknown[] } | undefined;
-        if (prev && deps && prev.deps && deps.length === prev.deps.length && deps.every((d, k) => Object.is(d, prev.deps![k]))) {
-          return prev.value;
-        }
-        const value = factory();
-        slots[i] = { value, deps };
-        return value;
-      },
-      useCallback<T>(fn: T, deps?: unknown[]) {
-        return depReact.useMemo(() => fn, deps);
-      },
-    };
+    const { react, mount } = createReact();
     const markFn = async () => ({ done: true });
     const toastObj = { show() {}, error() {} };
     const tFn = (k: string) => k;
     const { useMarkRead } = loadClient<Any>("client/mark-read.ts", [], {
-      react: depReact,
+      react,
       modules: {
         "@getpaseo/plugin/client": {
           useTranslation: () => ({ t: tFn }),
           useRpc: () => markFn,
-          useAgents: () => unreadKeys.map((key) => ({ key, id: key, hostId: "h1" })),
         },
         "@getpaseo/plugin/client/ui": {
           useToast: () => toastObj,
         },
         "../shared/mark-read": {
-          indexNodes: (blocks: Any[]) => new Map(blocks.flatMap((b) => b.roots.map((r: Any) => [r.key, r]))),
           unreadAgentsIn: (nodes: Any[], unread: Set<string>) => nodes.map((n) => n.key).filter((k) => unread.has(k)),
         },
       },
@@ -733,14 +806,14 @@ describe("8. P0 + P1 client rendering optimizations", () => {
     const blocks = [{ projectKey: "p1", roots: [{ kind: "agent", key: "a1", children: [] }, { kind: "agent", key: "a2", children: [] }] }];
     const agentRefs = new Map([["a1", { key: "a1", id: "a1", hostId: "h1" }], ["a2", { key: "a2", id: "a2", hostId: "h1" }]]);
 
-    idx = 0;
-    const first = useMarkRead(blocks, agentRefs);
+    const nodes = new Map(blocks[0]!.roots.map(node => [node.key, node]));
+    const hook = mount(() => useMarkRead(nodes, agentRefs, new Set(unreadKeys), blocks), undefined);
+    const first = hook.tree();
     assert.deepEqual(plain(first.unreadUnder("a1")), ["a1"]);
     assert.deepEqual(plain(first.unreadInProject("p1")), ["a1"]);
 
     unreadKeys = ["a2"];
-    idx = 0;
-    const second = useMarkRead(blocks, agentRefs);
+    const second = hook.update(undefined);
     assert.equal(second.unreadUnder, first.unreadUnder);
     assert.equal(second.unreadInProject, first.unreadInProject);
     assert.equal(second.markRead, first.markRead);
@@ -787,7 +860,6 @@ describe("8. P0 + P1 client rendering optimizations", () => {
       compact: false,
       pinnedScope: false,
       selectionActive: false,
-      flashing: EMPTY_KEYED_STORE,
       selectedRows: EMPTY_KEYED_STORE,
       dragItems: {
         get: (k: string) => (k === "grp\0rowA" ? { dy: 24, mark: "bottom" } : undefined),
@@ -796,7 +868,6 @@ describe("8. P0 + P1 client rendering optimizations", () => {
       register() {},
       pressed() {},
       guard: <T>(fn: T) => fn,
-      scrollToRow() {},
     };
 
     const restingRow = Row({ depth: 0, active: false, label: "A", onPress() {}, ctx: baseCtx, children: () => null });
@@ -874,7 +945,7 @@ describe("8. P0 + P1 client rendering optimizations", () => {
     const settings = DEFAULT_SIDEBAR_SETTINGS;
     const agentKey = '["h1","ag1"]';
     const ctx: Any = {
-      getView: () => ({ active: { agent: null, workspace: null }, navigation: { openAgent() {} } }),
+      beginNavigation: () => ({ active: { agent: null, workspace: null }, navigation: { openAgent() {} } }),
       p: { muted: "m", foreground: "f", background: "bg", accent: "a", accentTint: "at", accentBorder: "ab", success: "s", danger: "d", dangerTint: "dt", warning: "w", warningTint: "wt", running: "r", hover: "h", pressed: "p", guide: "g", worktrees: ["c1"] },
       g: computeGeometry(settings),
       settings,
@@ -883,6 +954,8 @@ describe("8. P0 + P1 client rendering optimizations", () => {
       projectRefs: new Map(),
       agentWorkspace: new Map(),
       activeRow: EMPTY_KEYED_STORE,
+      activeNodeChild: EMPTY_KEYED_STORE,
+      times: EMPTY_KEYED_STORE,
       agentBuckets: EMPTY_KEYED_STORE,
       descendantSummary: EMPTY_KEYED_STORE,
       selectedRows: EMPTY_KEYED_STORE,
@@ -890,10 +963,12 @@ describe("8. P0 + P1 client rendering optimizations", () => {
       worktrees: EMPTY_KEYED_STORE,
       branchesBelow: EMPTY_KEYED_STORE,
       topPinned: EMPTY_KEYED_STORE,
+      mainChats: EMPTY_KEYED_STORE,
+      legacyPins: EMPTY_KEYED_STORE,
       levelPinned: EMPTY_KEYED_STORE,
       unreadUnder: () => [],
       markRead() {},
-      setTopPinned() {},
+      setPins() {},
       toggleSelectRow() {},
       handleRowSelect: () => true,
       setRowDescriptor() {},
@@ -907,19 +982,152 @@ describe("8. P0 + P1 client rendering optimizations", () => {
       return current;
     };
 
-    const idleTree = unwrap(AgentRow({ node, depth: 0, open: false, away: null, lane: null, runningBadge: null, ctx }));
+    const idleTree = unwrap(AgentRow({ node, depth: 0, open: false, lane: null, runningBadge: null, ctx }));
     assert.equal(findAll(idleTree, (el) => el.type === "ArchiveModal").length, 0);
     assert.equal(findAll(idleTree, (el) => el.type === "RenameModal").length, 0);
 
     archiveConfirming = true;
     renameEditing = true;
-    const activeTree = unwrap(AgentRow({ node, depth: 0, open: false, away: null, lane: null, runningBadge: null, ctx }));
+    const activeTree = unwrap(AgentRow({ node, depth: 0, open: false, lane: null, runningBadge: null, ctx }));
     assert.equal(findAll(activeTree, (el) => el.type === "ArchiveModal").length, 1);
     assert.equal(findAll(activeTree, (el) => el.type === "RenameModal").length, 1);
   });
 });
 
 describe("9. First-principles mobile performance invariants (#81)", () => {
+  test("resume keeps the primary chat stable while sibling order and ownership changes propagate", async () => {
+    const { react, mount } = createReact();
+    const project = { key: "p", hostId: "own" };
+    const linked = { key: "linked", hostId: "own" };
+    const ws = { key: "ws", hostId: "own" };
+    const sorted = ["first", "second", "last"].map((key) => ({ key, hostId: "own" }));
+    const other = { key: "another", hostId: "own" };
+    const chat = { key: "other-chat", hostId: "own" };
+    const workspaceOrder = [ws, other];
+    const owners = [{ key: ["linked", "-", "/wt"].join("\u001f"), items: workspaceOrder }];
+    const agents = [
+      { key: ["ws", "-", "codex", "/wt"].join("\u001f"), items: sorted },
+      { key: ["another", "-", "claude", "/wt"].join("\u001f"), items: [chat] },
+    ];
+    const times = [{ key: "2026-12-11", items: [sorted[2]] }, { key: "2026-12-10", items: sorted.slice(0, 2) }];
+    let created = [...times, { key: "2026-12-09", items: [chat] }];
+    const { useTreeData } = loadClient<Any>("client/sidebar/use-tree-data.ts", [], {
+      react: { ...react, useLayoutEffect: (commit: () => void) => commit() },
+      modules: {
+        "../../shared/sidebar-perf": sidebarPerf,
+        "../../shared/project-rpc": projectRpc,
+        "../../shared/tree": await import("../shared/tree.ts"),
+        "../../shared/workspace-tree": await import("../shared/workspace-tree.ts"),
+        "../tree/context": { ROOT: "-" },
+        "@getpaseo/plugin/client": {
+          useWorkspaces: (opts: Any) => opts.orderBy ? workspaceOrder : owners,
+          useAgents: (opts: Any) => opts.orderBy ? [...sorted, chat] : opts.groupBy({ createdAt: "time", workspace: ws }) === "time"
+            ? created : agents,
+          useProjects: (opts: Any) => opts.orderBy ? [project, linked] : [{ key: "/repo", items: [project] }, { key: "/wt", items: [linked] }],
+        },
+      },
+    });
+    const harness = mount((p: { branch: string; main: string; grouped: boolean }) =>
+      useTreeData("own", new Map([[worktreeKey("own", "/wt"), { branch: p.branch, mainWorktreePath: p.main }]]), p.grouped),
+      { branch: "work", main: "/repo", grouped: true });
+    const initial = harness.tree();
+    assert.equal(initial.tree[0].projectKey, "p");
+    assert.equal(initial.tree[0].roots[0].primaryAgentKey, "first");
+    // A resume moves a chat from the oldest to the newest timestamp across workspaces.
+    created = [...times, { key: "2026-12-12", items: [chat] }];
+    const resumed = harness.update({ branch: "work", main: "/repo", grouped: true });
+    assert.equal(resumed.tree, initial.tree);
+    assert.equal(resumed.creationGroups, created, "the sort index still sees the fresh timestamps");
+    const next = harness.update({ branch: "another", main: "/repo", grouped: false });
+    assert.equal(next.projectAlias, initial.projectAlias);
+    assert.equal(next.tree, initial.tree);
+    assert.equal(next.creationGroups.length, 0);
+    // Resuming the first chat can give it the newest timestamp within its own workspace.
+    created = [
+      { key: "2026-12-10", items: [sorted[1]!, chat] },
+      { key: "2026-12-11", items: [sorted[2]!] },
+      { key: "2026-12-12", items: [sorted[0]!] },
+    ];
+    const local = harness.update({ branch: "another", main: "/repo", grouped: true });
+    assert.equal(local.tree, initial.tree);
+    assert.equal(local.creationGroups, created);
+    created = [{ key: "2026-12-10", items: [sorted[1]!, sorted[0]!, sorted[2]!, chat] }];
+    const changed = harness.update({ branch: "another", main: "/repo", grouped: true });
+    assert.equal(changed.tree[0].roots[0].primaryAgentKey, "first");
+    assert.deepEqual(plain(changed.tree[0].roots[0].children.map((n: Any) => n.key)), ["first", "last", "second"]);
+    assert.equal(changed.workspaceProject, initial.workspaceProject);
+    const moved = harness.update({ branch: "another", main: "/wt", grouped: false });
+    assert.notEqual(moved.projectAlias, next.projectAlias);
+    assert.equal(moved.tree[0].projectKey, "linked");
+  });
+
+  test("each host retains its own main chat until that root is archived or reparented", async () => {
+    const { react, mount } = createReact();
+    const ref = (hostId: string, id: string) => ({ hostId, id, key: JSON.stringify([hostId, id]) });
+    const local = ref("local", "w"), remote = ref("remote", "w");
+    const chat = (workspace: typeof local, id: string, createdAt: string) => ({
+      workspace, ref: ref(workspace.hostId, id), provider: workspace === local ? "claude" : "codex", createdAt, cwd: "/work", parentAgent: null as typeof local | null,
+    });
+    const a = chat(local, "a", "02"), b = chat(local, "b", "02"), c = chat(local, "c", "03");
+    const remoteA = chat(remote, "a", "02"), remoteB = chat(remote, "b", "01");
+    let agents = [b, a, c, remoteA, remoteB];
+    const { useTreeData } = loadClient<Any>("client/sidebar/use-tree-data.ts", [], {
+      react: { ...react, useLayoutEffect: (commit: () => void) => commit() },
+      modules: {
+        "../../shared/sidebar-perf": sidebarPerf,
+        "../../shared/project-rpc": projectRpc,
+        "../../shared/tree": await import("../shared/tree.ts"),
+        "../../shared/workspace-tree": await import("../shared/workspace-tree.ts"),
+        "../tree/context": { ROOT: "-" },
+        "@getpaseo/plugin/client": {
+          useProjects: () => [],
+          useWorkspaces: (opts: Any) => opts.orderBy ? [local, remote]
+            : [{ key: ["p", "-", "/work"].join("\u001f"), items: [local, remote] }],
+          useAgents: (opts: Any) => opts.orderBy ? [...agents].sort(opts.orderBy).map((a) => a.ref)
+            : agents.map((a) => ({ key: opts.groupBy(a), items: [a.ref] })),
+        },
+      },
+    });
+    const harness = mount(() => useTreeData("local", new Map(), false), null);
+    const main = () => harness.tree().tree[0].roots.map((n: Any) => n.primaryAgentKey ?? n.agentKey);
+    assert.deepEqual(main(), [a.ref.key, remoteB.ref.key], "equal timestamps use stable ref keys");
+    assert.equal(harness.tree().agentProviders.get(a.ref.key), "claude");
+    assert.equal(harness.tree().agentProviders.get(remoteA.ref.key), "codex");
+    a.createdAt = remoteB.createdAt = "04";
+    harness.update(null);
+    assert.deepEqual(main(), [a.ref.key, remoteB.ref.key]);
+    a.parentAgent = b.ref;
+    harness.update(null);
+    assert.deepEqual(main(), [b.ref.key, remoteB.ref.key]);
+    agents = [a, c, remoteA];
+    harness.update(null);
+    assert.deepEqual(main(), [c.ref.key, remoteA.ref.key]);
+    agents = [b, ...agents];
+    harness.update(null);
+    assert.deepEqual(main(), [c.ref.key, remoteA.ref.key], "restoring a peer cannot replace the new main chat");
+  });
+
+  test("keyed render stores skip unchanged sources and preserve equal entries", () => {
+    const { react, mount } = createReact();
+    const keyed = loadClient<Any>("client/keyed-store.ts", [], {
+      react, modules: { "../shared/sidebar-perf": sidebarPerf },
+    });
+    let comparisons = 0;
+    const eq = (a: { n: number }, b: { n: number }) => { comparisons++; return a.n === b.n; };
+    const before = new Map([["one", { n: 1 }], ["two", { n: 2 }]]);
+    const after = new Map([["one", { n: 1 }], ["two", { n: 3 }]]);
+    const hook = mount((map: typeof before) => keyed.useKeyedStore(map, eq), before);
+    const store = hook.tree();
+    assert.equal(hook.update(after), store);
+    assert.equal(store.get("one"), before.get("one"));
+    assert.equal(store.get("two"), after.get("two"));
+    assert.equal(comparisons, 2);
+    for (let i = 0; i < 200; i++) assert.equal(hook.update(after), store);
+    assert.equal(comparisons, 2, "unrelated renders never walk the same input again");
+    hook.update(new Map());
+    assert.equal(store.get("one"), undefined);
+  });
+
   test("createKeyedStore and mapKeyedStoreKey notify only listeners for keys whose value actually changed", () => {
     const keyed = loadClient<Any>("client/keyed-store.ts", [], {
       modules: { "../shared/sidebar-perf": sidebarPerf },
@@ -1064,7 +1272,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     assert.equal(granted, reveal.MAX_CONCURRENT_REVEALS);
   });
 
-  test("AgentRow without ownWorkspace skips useWorkspace and WorkspaceRow without rootAgent skips useAgent", () => {
+  test("AgentRow skips useWorkspace and WorkspaceRow without rootAgent skips useAgent", () => {
     let indicator = "running";
     let useWorkspaceCalls = 0;
     let useAgentCalls = 0;
@@ -1073,9 +1281,9 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
         "./session-content": sessionContent,
         "../../shared/project-rpc": projectRpc,
         "@getpaseo/plugin/client": {
-          useAgent: (_ref: unknown, sel: (a: Any) => Any) => {
+          useAgent: (ref: Any, sel: (a: Any) => Any) => {
             useAgentCalls += 1;
-            return sel({ title: "Agent", provider: "claude", status: "idle", requiresAttention: false, attentionReason: null, parentAgent: null, cwd: "/repo" });
+            return sel({ title: "Agent", provider: ref?.id === "ag2" ? "codex" : "claude", status: "idle", requiresAttention: false, attentionReason: null, parentAgent: null, cwd: "/repo" });
           },
           useWorkspace: (_ref: unknown, sel: (w: Any) => Any) => {
             useWorkspaceCalls += 1;
@@ -1106,7 +1314,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     const agentKey = '["h1","ag1"]';
     const wsKey = '["h1","ws1"]';
     const ctx: Any = {
-      getView: () => ({ active: { agent: null, workspace: null }, navigation: { openAgent() {}, openWorkspace() {} } }),
+      beginNavigation: () => ({ active: { agent: null, workspace: null }, navigation: { openAgent() {}, openWorkspace() {} } }),
       p: { muted: "m", foreground: "f", background: "bg", accent: "a", accentTint: "at", accentBorder: "ab", success: "s", danger: "d", dangerTint: "dt", warning: "w", warningTint: "wt", running: "r", hover: "h", pressed: "p", guide: "g", worktrees: ["c1"] },
       g: computeGeometry(settings),
       settings,
@@ -1116,6 +1324,8 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
       projectRefs: new Map(),
       agentWorkspace: new Map([[agentKey, wsKey]]),
       activeRow: EMPTY_KEYED_STORE,
+      activeNodeChild: EMPTY_KEYED_STORE,
+      times: EMPTY_KEYED_STORE,
       agentBuckets: EMPTY_KEYED_STORE,
       descendantSummary: EMPTY_KEYED_STORE,
       selectedRows: EMPTY_KEYED_STORE,
@@ -1123,10 +1333,12 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
       worktrees: EMPTY_KEYED_STORE,
       branchesBelow: EMPTY_KEYED_STORE,
       topPinned: EMPTY_KEYED_STORE,
+      mainChats: EMPTY_KEYED_STORE,
+      legacyPins: EMPTY_KEYED_STORE,
       levelPinned: EMPTY_KEYED_STORE,
       unreadUnder: () => [],
       markRead() {},
-      setTopPinned() {},
+      setPins() {},
       toggleSelectRow() {},
       handleRowSelect: () => true,
       setRowDescriptor() {},
@@ -1135,8 +1347,8 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
       retitleAvailable: () => false,
     };
 
-    // Plain sub-agent row (away=null): calls useAgent, NEVER calls useWorkspace.
-    unwrap(AgentRow({ node: { kind: "agent", key: agentKey, ownsWorkspace: false, children: [] }, depth: 1, open: false, away: null, lane: null, runningBadge: null, ctx }));
+    // Plain sub-agent row: calls useAgent, NEVER calls useWorkspace.
+    unwrap(AgentRow({ node: { kind: "agent", key: agentKey, children: [] }, depth: 1, open: false, lane: null, runningBadge: null, ctx }));
     assert.equal(useAgentCalls, 1);
     assert.equal(useWorkspaceCalls, 0);
 
@@ -1147,40 +1359,152 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     assert.equal(useWorkspaceCalls, 1);
     assert.equal(useAgentCalls, 0);
 
+    // The header and its detail card follow the primary, even if a different
+    // provider's child comes first or the workspace is mirrored above projects.
+    const renderWorkspace = (node: Any, open: boolean, pinnedScope: boolean) => {
+      const row = unwrap(WorkspaceRow({ node, depth: 0, lane: null, runningBadge: null, open,
+        ctx: { ...ctx, pinnedScope, ownHost: "another-host" } }));
+      const props = findAll(row, el => el.type === "Row")[0]!.props;
+      const leading = findAll(props.children(false), el => el.type === "ProviderMark" || el.type === "Glyph")[0]!;
+      const card = findAll(props.card(), el => el.type === "CardTitle")[0]!.props.mark;
+      return [leading, card];
+    };
+    const empty = { kind: "workspace", key: wsKey, agentKey: null, children: [] };
+    const childKey = '["h1","ag2"]';
+    const grouped = { ...empty, primaryAgentKey: agentKey, children: [
+      { kind: "agent", key: childKey, children: [] },
+      { kind: "agent", key: agentKey, primary: true, children: [] },
+    ] };
+    ctx.agentRefs.set(childKey, { key: childKey, id: "ag2", hostId: "h1" });
+    for (const open of [false, true]) {
+      for (const pinnedScope of [false, true]) {
+        const calls: number = useAgentCalls;
+        for (const mark of renderWorkspace(grouped, open, pinnedScope)) {
+          assert.equal(mark.type, "ProviderMark");
+          assert.equal(mark.props.provider, "claude");
+          assert.equal(mark.props.hostId, "h1");
+        }
+        assert.equal(useAgentCalls, calls + 1, "reuse the existing primary chat subscription");
+      }
+    }
+    for (const mark of renderWorkspace(empty, false, false)) assert.equal(mark.props.name, "FolderGit2");
+    for (const mark of renderWorkspace({ ...grouped, primaryAgentKey: "missing" }, false, false)) {
+      assert.equal(mark.props.name, "Layers");
+    }
+
+    // A workspace jump and its explicit resume act on different targets. They
+    // never inherit the menu or archive scope of the chosen chat.
+    const jumps: string[] = [];
+    let menu: Any[] = [];
+    ctx.openWorkspaceRow = (_ws: Any, agent: Any) => jumps.push(agent?.key ?? "layout");
+    ctx.resumeWorkspace = (ws: Any) => jumps.push("resume:" + ws.key);
+    ctx.openContextMenu = (_label: string, _x: number, _y: number, items: Any[]) => { menu = items; };
+    ctx.setMainChat = (wk: string, key: string | null) => jumps.push(wk + ":" + String(key));
+    const props = { open: false, depth: 0, lane: null, runningBadge: null };
+    const rowProps = (row: Any) => findAll(unwrap(row), el => el.type === "Row")[0]!.props;
+    const header = (node: Any) => rowProps(WorkspaceRow({ ...props, node, ctx }));
+    // The workspace already identifies the main chat's provider and latest activity.
+    const main = grouped.children[1]!;
+    const stamp = { short: "01:37", full: "2026/12/18 01:37" };
+    const mainCtx = {
+      ...ctx, activeNodeChild: new Map([[wsKey, agentKey]]), activeRow: new Map([[agentKey, true]]),
+      settings: { ...ctx.settings, showSessionTime: true }, times: new Map([[wsKey, stamp], [agentKey, stamp]]),
+    };
+    const owner = (open: boolean, panelFocused = false) => rowProps(WorkspaceRow({
+      ...props, node: grouped, ctx: panelFocused ? { ...mainCtx, activeRow: new Map([[wsKey, true]]) } : mainCtx,
+      mainVisible: open, panelFocused, open,
+    }));
+    const chat = (depth: number, input = mainCtx) => rowProps(AgentRow({ ...props, node: main, ctx: input, depth }));
+    const headerBody = owner(true).children(false);
+    assert.equal(owner(true).active, false);
+    assert.ok(!owner(true).containsFocus, "no second tint behind the expanded workspace");
+    assert.equal(owner(false).active, true, "folding restores the active workspace");
+    assert.equal(owner(true, true).active, false, "the active panel owns its highlight");
+    assert.equal(chat(1).active, true);
+    assert.match(textOf(headerBody), /01:37/);
+    assert.ok(findAll(headerBody, el => el.type === "RowCapsule")[0]!.props.mainVisible);
+    const nested = chat(1).children(false);
+    assert.equal(findAll(nested, el => el.props.name === "MessageSquare").length, 1);
+    assert.equal(findAll(nested, el => el.type === "ProviderMark").length, 0);
+    assert.doesNotMatch(textOf(nested), /01:37/);
+    assert.ok(chat(1).hint, "the activity timestamp is still available to accessibility and details");
+    for (const independent of [chat(0), chat(1, { ...mainCtx, focusedKey: "other" })]) {
+      assert.equal(findAll(independent.children(false), el => el.type === "ProviderMark").length, 1);
+      assert.match(textOf(independent.children(false)), /01:37/);
+    }
+    mainCtx.times.set(wsKey, { short: "02:00", full: "2026/12/18 02:00" });
+    assert.match(textOf(chat(1).children(false)), /01:37/, "keep a different chat time");
+
+    header(empty).onPress({});
+    header({ ...empty, agentKey }).onPress({});
+    const child = grouped.children[0]!;
+    const chatRow = () => rowProps(AgentRow({ ...props, node: child, ctx }));
+    ctx.agentWorkspace.set(childKey, wsKey);
+    chatRow().onContextMenu(20, 40);
+    const action = (id: string) => menu.find(item => item.id === id);
+    assert.equal(action("main-chat").label, "setMainChat");
+    action("main-chat").onPress();
+    ctx.mainChats = new Map([[wsKey, childKey]]);
+    chatRow().onLongPress();
+    assert.equal(action("main-chat").label, "autoMainChat");
+    assert.match(textOf(chatRow().children(false)), /Agent/, "a separately shown main chat keeps its real title");
+    const unified = rowProps(WorkspaceRow({ ...props, open: true, node: grouped, mergedMain: agentKey, ctx: mainCtx }));
+    assert.equal(unified.active, true);
+    unified.onContextMenu(20, 40);
+    assert.equal(action("archive-chat").label, "archiveChat");
+    assert.equal(action("archive").label, "workspaceArchive");
+    assert.ok(action("pin-chat"));
+    const selected = { ...grouped, primaryAgentKey: childKey };
+    const mirror = header(selected);
+    mirror.onPress({});
+    mirror.onContextMenu(20, 40);
+    assert.equal(action("archive").label, "workspaceArchive");
+    assert.equal(action("open-main"), undefined);
+    action("resume-workspace").onPress();
+    action("workspace-main").onPress();
+    assert.deepEqual(jumps, ["layout", agentKey, wsKey + ":" + childKey, childKey, "resume:" + wsKey, wsKey + ":null"]);
+    ctx.mainChats = EMPTY_KEYED_STORE;
+
     const marked: string[] = [];
-    let items: Any[] = [];
     ctx.ownHost = "h1";
     ctx.markUnread = (ref: Any) => marked.push(ref.id);
-    ctx.openContextMenu = (_title: string, _x: number, _y: number, menu: Any[]) => { items = menu; };
-    const workspaceMenu = () => {
-      const row = unwrap(WorkspaceRow({ node: { kind: "workspace", key: wsKey, agentKey, children: [] }, depth: 0, open: false, lane: null, runningBadge: null, ctx }));
-      findAll(row, (el) => el.type === "Row")[0]!.props.onContextMenu(10, 10);
-      return items.find((item) => item.id === "mark-unread");
+    const unreadAction = (node: Any) => {
+      header(node).onContextMenu(20, 40);
+      return action("mark-unread");
     };
-    assert.equal(workspaceMenu(), undefined);
+    assert.equal(unreadAction(grouped), undefined, "busy workspace");
     indicator = "done";
-    workspaceMenu().onPress();
-    assert.deepEqual(marked, ["ws1"]);
+    unreadAction(grouped).onPress();
+    unreadAction({ ...empty, agentKey }).onPress();
+    assert.deepEqual(marked, ["ws1", "ws1"]);
+    assert.equal(unreadAction(empty), undefined);
+    chatRow().onContextMenu(20, 40);
+    assert.equal(action("mark-unread"), undefined, "a child chat is not a workspace");
     ctx.unreadUnder = () => [agentKey];
-    assert.equal(workspaceMenu(), undefined);
-    assert.ok(items.some((item) => item.id === "mark-read"));
+    assert.equal(unreadAction(grouped), undefined);
+    assert.ok(action("mark-read"));
     ctx.unreadUnder = () => [];
+    ctx.descendantSummary = { get: () => ({ hasActiveDescendants: true }) };
+    assert.equal(unreadAction(grouped), undefined);
+    ctx.descendantSummary = EMPTY_KEYED_STORE;
     ctx.ownHost = "other";
-    assert.equal(workspaceMenu(), undefined);
+    assert.equal(unreadAction(grouped), undefined);
     indicator = "running";
 
     // A busy workspace and hidden descendants never replace a session's own mark.
-    ctx.descendantSummary = { get: () => ({ totalCount: 2, runningCount: 1, urgentBelow: "running" }) };
+    ctx.descendantSummary = { get: () => ({ totalCount: 2, runningCount: 1 }) };
     for (const open of [true, false]) {
       for (const own of ["done", "waiting", "running", "needs_input", "failed"]) {
         ctx.agentBuckets = { get: (key: string) => key === agentKey ? own : undefined };
         const props = { open, depth: 0, lane: null, runningBadge: null, ctx };
         for (const row of [
           WorkspaceRow({ ...props, node: { kind: "workspace", key: wsKey, agentKey, children: [] } }),
-          AgentRow({ ...props, away: null, node: { kind: "agent", key: agentKey, children: [] } }),
+          AgentRow({ ...props, node: { kind: "agent", key: agentKey, children: [] } }),
         ]) {
           const body = findAll(unwrap(row), (el) => el.type === "Row")[0]!.props.children(false);
-          assert.equal(findAll(body, (el) => typeName(el) === "StatusMark")[0]!.props.bucket, own);
+          const marks = findAll(body, (el) => typeName(el) === "StatusMark");
+          if (own === "done") assert.equal(marks.length, 0, "idle rows leave the status slot empty");
+          else assert.equal(marks[0]!.props.bucket, own);
           assert.equal(findAll(body, (el) => typeName(el) === "RowCapsule")[0]!.props.summary.runningCount, 1);
         }
       }
@@ -1219,13 +1543,11 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
       compact: true,
       pinnedScope: false,
       selectionActive: false,
-      flashing: EMPTY_KEYED_STORE,
       selectedRows: EMPTY_KEYED_STORE,
       dragItems: EMPTY_KEYED_STORE,
       register() {},
       pressed() {},
       guard: <T>(fn: T) => fn,
-      scrollToRow() {},
     };
 
     const dragProps = useDragSource({ group: "grp", key: "rowA" }, compactCtx);
@@ -1314,74 +1636,40 @@ describe("10. Second-pass deep audit invariants (#85)", () => {
     assert.equal(listCalls, 0, "useRunning must not fire per-row providerSubagents.list RPCs");
   });
 
-  test("useSyncRemoteHostSubagents skips ownHost and deduplicates per syncEpoch", async () => {
+  test("useSyncHostSubagents batches by host and deduplicates each host independently on reconnect", async () => {
     const listed: string[] = [];
     const seeded: string[] = [];
     const baseReact = createReact();
-    const { useSyncRemoteHostSubagents } = loadClient<Any>("client/running-items.ts", [], {
-      react: {
-        ...baseReact.react,
-        useEffect: (fn: () => (() => void) | void) => {
-          fn();
-        },
-      },
+    const { useSyncHostSubagents } = loadClient<Any>("client/running-items.ts", [], {
+      react: { ...baseReact.react, useEffect: (fn: () => unknown) => { fn(); } },
       modules: {
         "@getpaseo/plugin/client": {
-          useHosts: () => [],
-          useRpc: () => async () => ({ done: false, subagents: {} }),
-          getPaseoClient: (hostId: string) => ({
-            agents: {
-              ref: (agentId: string) => ({
-                providerSubagents: {
-                  list: async () => {
-                    listed.push(`${hostId}:${agentId}`);
-                    return [];
-                  },
-                },
-              }),
-            },
-          }),
+          useRpc: () => async ({ hostId, parentAgentIds }: Any) => {
+            listed.push(hostId + ":" + parentAgentIds.join(","));
+            return { done: true, subagents: {} };
+          },
         },
-        "./background-work-store": { backgroundWorkStore: { rememberLiveItems() {} } },
       },
     });
-    const subagents: Any = {
-      syncEpoch: 1,
-      seed(ref: Any) {
-        seeded.push(ref.key);
-      },
+    const subagents = {
+      byHost: new Map(),
+      syncEpoch: new Map([["own", 1], ["remote", 1]]),
+      seedHostBatch(hostId: string) { seeded.push(hostId); },
     };
-    const candidates = [
-      { key: '["own","a1"]', hostId: "own", id: "a1" },
-      { key: '["remote","a2"]', hostId: "remote", id: "a2" },
-    ];
+    const candidates = new Map([["own", new Set(["a"])], ["remote", new Set(["a", "b"])]]);
     const mounted = baseReact.mount(
-      (p: Any) => {
-        useSyncRemoteHostSubagents(p);
-        return null;
-      },
-      {
-        enabled: true,
-        ownHost: "own",
-        subagents,
-        candidates,
-        includeFailedKeys: new Set(['["remote","a2"]']),
-      },
-    );
-    await new Promise((r) => setTimeout(r, 10));
-    assert.deepEqual(plain(listed), ["remote:a2"]);
-    assert.deepEqual(plain(seeded), ['["remote","a2"]']);
-
-    // Re-rendering in the same syncEpoch must NOT re-fetch already seeded remote agents.
-    mounted.update({
-      enabled: true,
-      ownHost: "own",
+      (p: Any) => useSyncHostSubagents(true, p, candidates),
       subagents,
-      candidates,
-      includeFailedKeys: new Set(['["remote","a2"]']),
-    });
-    await new Promise((r) => setTimeout(r, 10));
-    assert.deepEqual(plain(listed), ["remote:a2"]);
+    );
+    mounted.update(subagents);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(listed, ["own:a", "remote:a,b"]);
+    assert.deepEqual(seeded, ["own", "remote"]);
+    subagents.syncEpoch.set("remote", 2);
+    mounted.update(subagents);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(listed, ["own:a", "remote:a,b", "remote:a,b"]);
+    assert.deepEqual(seeded, ["own", "remote", "remote"]);
   });
 
   test("useBatchController uses passed retitleAvailable without useQuery and batch modals short-circuit when closed", () => {
@@ -1446,7 +1734,7 @@ describe("10. Second-pass deep audit invariants (#85)", () => {
         },
       ],
       retitleAvailable: (hostId: string | null | undefined) => hostId === "h1",
-      setTopPinned() {},
+      setPins() {},
       clearSelection() {},
       removeKeys() {},
     });
@@ -1508,126 +1796,54 @@ describe("10. Second-pass deep audit invariants (#85)", () => {
     assert.equal(delRemote.available, false);
   });
 
-  test("PointerRow and PointedAgentRow skip useWorkspace/useAgent when refs are absent", () => {
-    let agentCalls = 0;
-    let wsCalls = 0;
-    const baseReact = createReact();
-    const { PointerRow, PointedAgentRow } = loadClient<Any>("client/tree/project.tsx", [], {
-      react: { ...baseReact.react, useContext: () => ({ continues: [], last: true }) },
-      modules: {
-        "react-native": { Pressable: "Pressable", Text: "Text", View: "View" },
-        "@getpaseo/plugin/client": {
-          useAgent: () => {
-            agentCalls += 1;
-            return { title: "A", provider: "claude", status: "idle", requiresAttention: false, attentionReason: null, parentAgent: null, cwd: "/a" };
-          },
-          useWorkspace: () => {
-            wsCalls += 1;
-            return { branch: "main", diffStat: null };
-          },
-          useHosts: () => [],
-          useProject: () => ({ displayName: "P", rootPath: "/p" }),
-          useTranslation: () => ({ t: (k: string) => k }),
-        },
-        "@getpaseo/plugin/client/ui": { Icon: "Icon", copyText: async () => {}, useToast: () => ({ show() {}, error() {} }) },
-        "../keyed-store": { useKeyed: () => undefined },
-        "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark" },
-        "../look": { worktreeBadge: () => null },
-        "../hide-project": { DeleteProjectModal: "D", HideProjectModal: "H", useDeleteProject: () => ({}), useHideProject: () => ({}) },
-        "./hover-card": { CardDiff: "CardDiff", CardLine: "CardLine", CardTitle: "CardTitle" },
-        "./session-rows": { CardBranch: "CardBranch", CardProject: "CardProject", CardTerminals: "CardTerminals" },
-        "./row": { ProjectName: "ProjectName", DragItem: "DragItem", Row: "Row", titleStyle: () => ({}), Glyph: "Glyph", useDragSource: () => ({}) },
-      },
-    });
-    const unwrap = (el: Any): Any => (el && typeof el.type === "function" ? unwrap(el.type(el.props)) : el);
-    const ctx: Any = {
-      p: { foreground: "#fff", muted: "#888" },
-      agentRefs: new Map(),
-      workspaceRefs: new Map(),
-      projectRefs: new Map(),
-      agentWorkspace: new Map(),
-      groupOpen: EMPTY_KEYED_STORE,
-      activeRow: EMPTY_KEYED_STORE,
-      agentBuckets: EMPTY_KEYED_STORE,
-      worktrees: EMPTY_KEYED_STORE,
-      reveal() {},
-      guard: <T>(fn: T) => fn,
-      unreadUnder: () => [],
-      markRead() {},
-      openContextMenu() {},
+  test("workspace links skip missing refs and do not render unavailable snapshots", () => {
+    const workspace = { key: "known", id: "w", hostId: "h" };
+    const ctx = {
+      settings: DEFAULT_SIDEBAR_SETTINGS, workspaceProject: new Map(),
+      workspaceRefs: new Map([[workspace.key, workspace]]),
     };
-
-    unwrap(PointerRow({ pointer: { key: "ptr", rootProject: "p1", rootKey: "missing_ws", rootAgent: null, agents: [] }, projectKey: "p2", ctx }));
-    assert.equal(agentCalls, 0);
-    assert.equal(wsCalls, 0);
-
-    unwrap(PointedAgentRow({ agentKey: "a1", rootProject: "p1", rootKey: "r1", ctx }));
-    assert.equal(agentCalls, 1);
-    assert.equal(wsCalls, 0, "PointedAgentRow without a workspace ref skips useWorkspace");
+    const calls: unknown[] = [];
+    const rows = renderWorkspaceLinks(["missing", workspace.key], ctx, ref => {
+      calls.push(ref);
+      return null;
+    });
+    assert.deepEqual(calls, [workspace]);
+    assert.deepEqual(rows, [null]);
   });
 });
 
 describe("11. Tap-to-switch responsiveness & navigation invariants (#87)", () => {
-  test("shouldUseLightweightWorkspaceOpen matches Paseo native openWorkspace on cross-workspace single-agent switches", () => {
-    // Empty workspace always uses openWorkspace.
-    assert.equal(
-      shouldUseLightweightWorkspaceOpen({
-        workspaceKey: "ws-b",
-        rootAgentKey: null,
-        activeWorkspaceKey: "ws-a",
-        workspaceAgentCount: 0,
-      }),
-      true,
-    );
-    // Cross-workspace switch into a single-agent workspace uses lightweight openWorkspace.
-    assert.equal(
-      shouldUseLightweightWorkspaceOpen({
-        workspaceKey: "ws-b",
-        rootAgentKey: "ag-b",
-        activeWorkspaceKey: "ws-a",
-        workspaceAgentCount: 1,
-      }),
-      true,
-    );
-    // Switching within the already-active workspace uses openAgent so root agent tab is focused.
-    assert.equal(
-      shouldUseLightweightWorkspaceOpen({
-        workspaceKey: "ws-a",
-        rootAgentKey: "ag-a",
-        activeWorkspaceKey: "ws-a",
-        workspaceAgentCount: 1,
-      }),
-      false,
-    );
-    // Multi-agent workspaces keep openAgent so clicking the workspace row lands on its root agent.
-    assert.equal(
-      shouldUseLightweightWorkspaceOpen({
-        workspaceKey: "ws-b",
-        rootAgentKey: "ag-b",
-        activeWorkspaceKey: "ws-a",
-        workspaceAgentCount: 2,
-      }),
-      false,
-    );
-    // Explicit opt-out keeps openAgent.
-    assert.equal(
-      shouldUseLightweightWorkspaceOpen({
-        workspaceKey: "ws-b",
-        rootAgentKey: "ag-b",
-        activeWorkspaceKey: "ws-a",
-        workspaceAgentCount: 1,
-        allowLightweight: false,
-      }),
-      false,
-    );
+  test("a workspace without a main chat keeps its existing tab, including on a remote host", () => {
+    const events: string[] = [];
+    const workspace = { kind: "workspace" as const, key: "ws", hostId: "remote", id: "w" };
+    const agent = { kind: "agent" as const, key: "chat", hostId: "remote", id: "a" };
+    const host = new Map([["chat", true]]);
+    const activeRowStore = createKeyedStore<boolean>(host);
+    const view: Any = {
+      layout: { compact: false },
+      active: { workspace, agent },
+      navigation: {
+        openAgent: (ref: Any) => events.push("agent:" + ref.id),
+        openWorkspace: (ref: Any) => events.push("workspace:" + ref.id),
+      },
+    };
+    const nav = createRowNavigationController({ getView: () => view, activeRowStore, getHostActiveMap: () => host, frameScheduler: null });
+    nav.openWorkspaceRow(workspace);
+    assert.equal(activeRowStore.get("chat"), true);
+    view.active.agent = null; // File or terminal.
+    nav.openWorkspaceRow(workspace);
+    nav.openAgentRow(agent);
+    assert.deepEqual(events, ["workspace:w", "workspace:w", "agent:a"]);
+    nav.dispose();
   });
 
-  test("createRowNavigationController paints optimistic highlight & dismisses mobile drawer before rAF navigation, and coalesces rapid taps", async () => {
+  test("compact navigation yields to the drawer and only commits the last tap", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const hostMapRef = { current: new Map<string, boolean>([["ag-a", true]]) };
     const activeRowStore = createKeyedStore<boolean>(hostMapRef.current, (a, b) => a === b);
     const notified: string[] = [];
     activeRowStore.subscribe("ag-a", () => notified.push("ag-a"));
-    activeRowStore.subscribe("ag-b", () => notified.push("ag-b"));
+    activeRowStore.subscribe("ws-b", () => notified.push("ws-b"));
     activeRowStore.subscribe("ag-c", () => notified.push("ag-c"));
     activeRowStore.subscribe("ag-unrelated", () => notified.push("ag-unrelated"));
 
@@ -1647,7 +1863,6 @@ describe("11. Tap-to-switch responsiveness & navigation invariants (#87)", () =>
     const controller = createRowNavigationController({
       getView: () => currentView,
       activeRowStore,
-      getWorkspaceAgentCount: (wsKey) => (wsKey === "ws-multi" ? 2 : 1),
       getHostActiveMap: () => hostMapRef.current,
       frameScheduler: {
         schedule: (fn) => {
@@ -1662,63 +1877,101 @@ describe("11. Tap-to-switch responsiveness & navigation invariants (#87)", () =>
       ttlMs: 30,
     });
 
+    const frame = () => {
+      assert.equal(frames.size, 1);
+      const [run] = frames.values();
+      frames.clear();
+      run!();
+    };
+    const flushMobile = () => {
+      const before = [...events];
+      frame();
+      frame();
+      assert.deepEqual(events, before, "the paint callbacks must stay free of navigation");
+      t.mock.timers.tick(0);
+    };
+
     // 1. Tap single-agent workspace B: optimistic highlight + mobile dismiss run synchronously before rAF.
     controller.openWorkspaceRow(
       { kind: "workspace", key: "ws-b", hostId: "h1", id: "wb" },
-      { kind: "agent", key: "ag-b", hostId: "h1", id: "ab" },
     );
     assert.equal(activeRowStore.get("ag-a"), undefined);
-    assert.equal(activeRowStore.get("ag-b"), true);
-    assert.deepEqual(notified, ["ag-a", "ag-b"], "only old and new active rows should be notified");
+    assert.equal(activeRowStore.get("ws-b"), true);
+    assert.deepEqual(notified, ["ag-a", "ws-b"], "only old and new active rows should be notified");
     assert.deepEqual(events, ["dismiss"], "mobile drawer dismiss starts before navigation frame");
 
     // 2. Rapid second tap on agent C before frame fires cancels B's queued navigation.
     controller.openAgentRow({ kind: "agent", key: "ag-c", hostId: "h1", id: "ac" });
     assert.equal(frames.size, 1, "rapid tap replaces previous queued navigation frame");
-    assert.equal(activeRowStore.get("ag-b"), undefined);
+    assert.equal(activeRowStore.get("ws-b"), undefined);
     assert.equal(activeRowStore.get("ag-c"), true);
 
-    // Flush the single surviving frame: only C navigates.
-    for (const fn of [...frames.values()]) {
-      frames.clear();
-      fn();
-    }
+    // Only C navigates.
+    flushMobile();
     assert.deepEqual(events, ["dismiss", "dismiss", "openAgent:ag-c"]);
 
     // 3. Reconciling host active cancels fallback TTL timer and keeps C active.
     hostMapRef.current = new Map([["ag-c", true]]);
     controller.reconcileHostActive(hostMapRef.current);
-    await new Promise((r) => setTimeout(r, 45));
+    t.mock.timers.tick(45);
     assert.equal(activeRowStore.get("ag-c"), true);
 
-    // 4. Single-agent cross-workspace tap executes lightweight openWorkspace on frame flush.
+    // 4. The same scheduler applies to a single-chat workspace.
     events.length = 0;
     controller.openWorkspaceRow(
       { kind: "workspace", key: "ws-b", hostId: "h1", id: "wb" },
-      { kind: "agent", key: "ag-b", hostId: "h1", id: "ab" },
     );
-    for (const fn of [...frames.values()]) {
-      frames.clear();
-      fn();
-    }
+    flushMobile();
     assert.deepEqual(events, ["dismiss", "openWorkspace:ws-b"]);
 
     // 5. If host blocks/ignores navigation, TTL reconciles optimistic highlight back to host active.
-    await new Promise((r) => setTimeout(r, 45));
-    assert.equal(activeRowStore.get("ag-b"), undefined);
+    t.mock.timers.tick(45);
+    assert.equal(activeRowStore.get("ws-b"), undefined);
     assert.equal(activeRowStore.get("ag-c"), true);
 
-    // 6. Multi-agent workspace still navigates via openAgent to land on its root agent.
+    // 6. Opening a multi-agent workspace also preserves its current tab.
     events.length = 0;
     controller.openWorkspaceRow(
       { kind: "workspace", key: "ws-multi", hostId: "h1", id: "wm" },
-      { kind: "agent", key: "ag-m", hostId: "h1", id: "am" },
     );
-    for (const fn of [...frames.values()]) {
-      frames.clear();
-      fn();
-    }
-    assert.deepEqual(events, ["dismiss", "openAgent:ag-m"]);
+    flushMobile();
+    assert.deepEqual(events, ["dismiss", "openWorkspace:ws-multi"]);
+
+    // Replace a target between frames, then replace the already queued task.
+    const row = (key: string) => controller.openWorkspaceRow({ kind: "workspace", key, id: key, hostId: "h1" });
+    events.length = 0;
+    row("first");
+    frame();
+    row("second");
+    frame();
+    frame();
+    row("third");
+    flushMobile();
+    assert.deepEqual(events, ["dismiss", "dismiss", "dismiss", "openWorkspace:third"]);
+
+    // A direct navigation from a different kind of row supersedes a queued tap.
+    events.length = 0;
+    row("local");
+    frame();
+    controller.beginNavigation().navigation.openAgent({ kind: "agent", key: "remote-parent", id: "p", hostId: "remote" });
+    assert.equal(frames.size, 0);
+    assert.equal(activeRowStore.get("local"), undefined);
+    t.mock.timers.tick(45);
+    assert.deepEqual(events, ["dismiss", "openAgent:remote-parent"]);
+
+    events.length = 0;
+    row("disposed");
+    frame();
+    frame();
+    controller.dispose();
+    t.mock.timers.tick(100);
+    assert.deepEqual(events, ["dismiss"]);
+
+    currentView = { ...currentView, layout: { compact: false } };
+    events.length = 0;
+    row("desktop");
+    frame();
+    assert.deepEqual(events, ["openWorkspace:desktop"]);
     controller.dispose();
   });
 
@@ -1745,7 +1998,7 @@ describe("11. Tap-to-switch responsiveness & navigation invariants (#87)", () =>
   test("NestedSidebar defers desktop drag layout measurement until drag grant and defers activePath", () => {
     const src = readFileSync(join(process.cwd(), "client/nested-sidebar.tsx"), "utf8");
     assert.match(src, /useDeferredValue\(view\.active\.workspace\?\.key \?\? null\)/);
-    assert.match(src, /useDeferredValue\(view\.active\.agent\?\.key \?\? focusedSubagentParentKey\)/);
+    assert.match(src, /useDeferredValue\(activeAgentKey \?\? focusedSubagentParentKey\)/);
     const drag = readFileSync(join(process.cwd(), "client/sidebar/use-sidebar-drag.ts"), "utf8");
     assert.match(drag, /onPanResponderGrant:[\s\S]*?measureGroupRef\.current\(target\.group\)/);
     assert.doesNotMatch(drag, /const pressed = useCallback\([\s\S]{0,160}measureGroup\(/);

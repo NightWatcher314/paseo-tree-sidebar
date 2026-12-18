@@ -1,13 +1,13 @@
-// Hand-set order of projects and sessions: the saved order from the daemon, the bar shown while reordering, and the
+// Hand-set order of projects and sessions: the saved order from the daemon and the
 // long-press menu of compact layouts, where a long press used to remove the project directly.
 import { useCallback, useMemo } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { getProjectOrder, pruneNodeOrders, setNodeOrder, setProjectOrder, type NodeOrders } from "../shared/project-order";
 import type { HiddenProject } from "../shared/project-rpc";
-import { ROW, type Palette } from "./look";
+import type { Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 
 export const PROJECT_ORDER_KEY = ["projectOrder", 2] as const;
@@ -119,79 +119,6 @@ export function useProjectOrder(): ProjectOrder {
 function withGroup(nodes: NodeOrders, group: string, order: readonly string[] | undefined): NodeOrders {
   const { [group]: _dropped, ...rest } = nodes;
   return order === undefined ? rest : { ...rest, [group]: order };
-}
-
-/** Pinned above the projects while reordering. */
-export function ReorderBar({ onDone, onReset, canReset, p }: { onDone(): void; onReset(): void; canReset: boolean; p: Palette }) {
-  const { t } = useTranslation(sidebarText);
-  return (
-    <View
-      style={{
-        minHeight: ROW.minHeight,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        paddingLeft: 8,
-        paddingRight: 4,
-        marginBottom: 6,
-      }}
-    >
-      <Icon name="ArrowUpDown" size={14} color={p.muted} />
-      <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 13 }}>
-        {t("reordering")}
-      </Text>
-      {canReset ? <BarButton label={t("resetOrder")} onPress={onReset} p={p} /> : null}
-      <BarButton label={t("done")} onPress={onDone} p={p} primary />
-    </View>
-  );
-}
-
-function BarButton({ label, onPress, p, primary }: { label: string; onPress(): void; p: Palette; primary?: boolean }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      hitSlop={4}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 6,
-        backgroundColor: primary ? p.foreground : pressed ? p.pressed : "transparent",
-        opacity: primary && pressed ? 0.85 : 1,
-      })}
-    >
-      <Text style={{ color: primary ? p.background : p.muted, fontSize: 12, fontWeight: primary ? "600" : "400" }}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-/** One place up or down, beside a project header while reordering. */
-export function MoveButton({ up, disabled, onPress, p }: { up: boolean; disabled: boolean; onPress(): void; p: Palette }) {
-  const { t } = useTranslation(sidebarText);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={up ? t("moveUp") : t("moveDown")}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      hitSlop={4}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        width: 24,
-        height: 24,
-        borderRadius: 6,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: pressed ? p.pressed : "transparent",
-        opacity: disabled ? 0.3 : 1,
-      })}
-    >
-      <Icon name={up ? "ChevronUp" : "ChevronDown"} size={14} color={p.foreground} />
-    </Pressable>
-  );
 }
 
 /** Compact layouts have no hover: a long press on a project header offers these two. */

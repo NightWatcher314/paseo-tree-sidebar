@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { computeGeometry } from "../shared/sidebar-settings.ts";
-import { listProviderSubagents } from "../shared/agent-rpc.ts";
+import { listProviderSubagents, markAgentsRead } from "../shared/agent-rpc.ts";
 import {
   applySubagentUpdate,
   capEntries,
@@ -232,21 +232,32 @@ test("trails continue lines to later siblings and to what follows the list", () 
 test("cached background work stays indexed while only online agents can subscribe", async () => {
   const agents = [{ key: "a", hostId: "local" }, { key: "b", hostId: "remote" }];
   const { react, mount } = createReact();
+  const statusModule = await import("../shared/session-status.ts");
+  const groups = [{ key: statusModule.agentStatusKey({
+    status: "idle", parentAgent: null, lastActivityAt: "", requiresAttention: false, attentionReason: null,
+    backgroundWork: { count: 2 },
+  }), items: agents }];
   const { useSessionStatus } = loadClient("client/sidebar/use-session-status.ts", [], {
     react,
     modules: {
       "@getpaseo/plugin/client": {
-        useAgents: (opts: { groupBy?: unknown }) => opts.groupBy ? [] : agents,
+        useAgents: () => groups,
         useWorkspaces: () => [],
       },
-      "../../shared/session-status": await import("../shared/session-status.ts"),
+      "../../shared/session-status": statusModule,
+      "../../shared/workspace-activity": await import("../shared/workspace-activity.ts"),
+      "../agent-activity": { useAgentActivity: () => new Map() },
       "../../shared/sidebar-perf": await import("../shared/sidebar-perf.ts"),
       "../keyed-store": stubModule({ useKeyedStore: (map: unknown) => map }),
     },
   });
   const status = mount((hosts: string[]) => useSessionStatus([], new Map(), new Set(hosts)), ["local"]);
   assert.deepEqual(plain([...status.tree().backgroundWorkAgentsStore]), [["a", true], ["b", false]]);
-  assert.equal(status.update(["local", "remote"]).backgroundWorkAgentsStore.get("b"), true);
+  const counts = status.tree().backgroundWorkMap;
+  assert.equal(counts.get("b"), 2);
+  const reconnected = status.update(["local", "remote"]);
+  assert.equal(reconnected.backgroundWorkAgentsStore.get("b"), true);
+  assert.equal(reconnected.backgroundWorkMap, counts);
 });
 
 test("only host lifecycle failures are recoverable during subscription setup", () => {
@@ -274,6 +285,7 @@ test("remounting a running row after filtering tolerates disconnects and resumes
   let deps: unknown[] = [];
   let online = false;
   let attempts = 0;
+  let error = "Paseo host is disconnected: remote";
   let released = false;
   const remembered: BackgroundWorkItem[][] = [];
   const items = loadClient("client/running-items.ts", [], {
@@ -285,7 +297,7 @@ test("remounting a running row after filtering tolerates disconnects and resumes
       "@getpaseo/plugin/client": {
         getPaseoClient() {
           attempts++;
-          if (!online) throw new Error("Paseo host is disconnected: remote");
+          if (!online) throw new Error(error);
           return { agents: { ref: () => ({ backgroundWork: {
             subscribe(next: (items: BackgroundWorkItem[]) => void) {
               next([work("task")]);
@@ -321,6 +333,12 @@ test("remounting a running row after filtering tolerates disconnects and resumes
   assert.equal(row.tree()[0].item.id, "task");
   cleanup?.();
   assert.equal(released, true);
+  row.update(false);
+  effect!();
+  online = false;
+  error = "invalid agent ref";
+  row.update(true);
+  assert.throws(() => effect!(), /invalid agent ref/);
 });
 
 test("the sub-agent subscription runs per online host, bumps syncEpoch on snapshot, ignores timeline rows, notifies only the affected parent without setState, and releases on cleanup", async () => {
@@ -354,11 +372,17 @@ test("the sub-agent subscription runs per online host, bumps syncEpoch on snapsh
     useSyncExternalStore: () => undefined,
   };
   const plugin = {
-    useHosts: () => [{ serverId: "lost", status: "online" }, { serverId: "one", status: "online" }, { serverId: "off", status: "offline" }],
+    useHosts: () => [
+      ...["lost", "gone", "changed", "expired", "one"].map((serverId) => ({ serverId, status: "online" })),
+      { serverId: "off", status: "offline" },
+    ],
     useRpc: () => async () => ({ done: false, subagents: {} }),
     getPaseoClient: (id: string) => ({
       observeEvents: (events: string[], { signal }: { signal: AbortSignal }) => {
         if (id === "lost") throw new Error("Paseo host is disconnected: lost");
+        if (id === "gone") throw new Error("Unknown Paseo host: gone");
+        if (id === "changed") throw new Error("Paseo connection changed; call getPaseoClient again: changed");
+        if (id === "expired") throw new Error("Paseo client is released: expired");
         assert.equal(JSON.stringify(events), JSON.stringify(["agent.provider_subagents.update"]));
         assert.equal(signal.aborted, false);
         return {
@@ -375,7 +399,7 @@ test("the sub-agent subscription runs per online host, bumps syncEpoch on snapsh
   const moduleExports: {
     useProviderSubagents?: (enabled: boolean) => {
       byHost: ReadonlyMap<string, SubagentIndex>;
-      syncEpoch: number;
+      syncEpoch: ReadonlyMap<string, number>;
       subscribeAgent(hostId: string, agentId: string, listener: () => void): () => void;
     };
   } = {};
@@ -392,9 +416,9 @@ test("the sub-agent subscription runs per online host, bumps syncEpoch on snapsh
   const api = moduleExports.useProviderSubagents!(true);
   assert.deepEqual([...observers.keys()], ["one"]);
   const one = observers.get("one")!;
-  assert.equal(slots[0], 0);
+  assert.equal((slots[0] as Map<string, number>).size, 0);
   one.snapshot();
-  assert.equal(slots[0], 1, "snapshot increments syncEpoch for own-host seeding");
+  assert.equal((slots[0] as Map<string, number>).get("one"), 1, "snapshot increments only this host’s epoch");
   const stateUpdatesAfterSnapshot = stateUpdates;
 
   let pTicks = 0;
@@ -433,7 +457,7 @@ test("heartbeats and other background kinds wait; shells, monitors and sub-agent
   assert.equal(runningOpenByDefault([subEntry]), true);
 });
 
-test("agent.provider-subagents.list lists running and failed sub-agents on ownHost only", async () => {
+test("agent.provider-subagents.list lists running and failed sub-agents, skipping hosts without a route", async () => {
   const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
   const queried: string[] = [];
   const pool = createLocalDaemonPool(async (): Promise<LocalDaemon> => ({
@@ -477,6 +501,52 @@ test("agent.provider-subagents.list lists running and failed sub-agents on ownHo
       ["r1", "f1"],
       "completed sub-agents are filtered on the server",
     );
+  } finally {
+    await stop();
+  }
+});
+
+test("mark-read and sub-agent lists use the registered host, validate its identity and release the channel", async () => {
+  const calls: unknown[] = [];
+  const local: LocalDaemon = {
+    connect: async () => {},
+    close: async () => {},
+    getLastServerInfoMessage: () => ({ serverId: "own" }),
+    listHosts: async () => ({ hosts: [{ serverId: "a", status: "online" }, { serverId: "b", status: "offline" }] }),
+    clearAgentAttention: async () => { assert.fail("never mark local"); },
+    updateAgent: async () => {},
+    removeProject: async () => ({ removedWorkspaceIds: [] }),
+  };
+  let identity = "a";
+  const pool = createLocalDaemonPool(async () => local, async (origin, id) => {
+    assert.equal(origin, local);
+    assert.equal(id, "a");
+    return {
+      ...local,
+      getLastServerInfoMessage: () => ({ serverId: identity }),
+      close: async () => { calls.push("close"); },
+      clearAgentAttention: async (ids) => { calls.push(["mark", ids]); },
+      listProviderSubagents: async (id) => {
+        calls.push(["list", id]);
+        return { subagents: [sub("remote", { parentAgentId: id })] };
+      },
+    };
+  });
+  const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
+  const stop = registerAgent({
+    handle(contract: { name: string }, handler: (input: unknown) => Promise<unknown>) {
+      handlers.set(contract.name, handler);
+    },
+  } as unknown as PluginServerContext, pool);
+  try {
+    const mark = (hostId: string) => handlers.get(markAgentsRead.name)!({ hostId, agentIds: ["p", "p"] });
+    assert.deepEqual(await mark("b"), { done: false });
+    assert.deepEqual(await mark("a"), { done: true });
+    const list = await handlers.get(listProviderSubagents.name)!({ hostId: "a", parentAgentIds: ["p"] });
+    assert.deepEqual(list, { done: true, subagents: { p: [sub("remote")] } });
+    identity = "wrong";
+    assert.deepEqual(await mark("a"), { done: false });
+    assert.deepEqual(calls, [["mark", ["p"]], "close", ["list", "p"], "close", "close"]);
   } finally {
     await stop();
   }
@@ -635,6 +705,7 @@ test("RunningRow opens sub-agent and background-work tabs on ownHost, dismisses 
         useToast: () => ({ show: () => {}, error: () => {} }),
       }),
       "../../shared/running-items": sharedRunning,
+      "../../shared/heartbeat-index": await import("../shared/heartbeat-index.ts"),
       "../workspace-layout": wl,
       "../keyed-store": keyedStore,
       "./hover-card": hoverCard,
@@ -695,6 +766,7 @@ test("RunningRow opens sub-agent and background-work tabs on ownHost, dismisses 
       get: () => ({ focusedTabId: null, tabs: [] }),
       subscribe: () => () => {},
     }),
+    schedules: { get: () => undefined, subscribe: () => () => {} },
     activeSubagent: {
       subscribe: () => () => {},
       get: (k: string) => (k === tabKey ? true : undefined),
@@ -712,7 +784,7 @@ test("RunningRow opens sub-agent and background-work tabs on ownHost, dismisses 
     subagents: {
       dismiss: (_ref: unknown, id: string) => dismissed.push(id),
     },
-    getView: () => defaultView,
+    beginNavigation: () => defaultView,
     guard: <T extends (...args: never[]) => unknown>(fn: T) => fn,
     openContextMenu: (
       title: string,
@@ -792,6 +864,17 @@ test("RunningRow opens sub-agent and background-work tabs on ownHost, dismisses 
     }
   }
 
+  const tomorrow = new Date(Date.now() + 86400000);
+  tomorrow.setHours(9, 30, 0, 0);
+  const schedule = { agentKey: parentRef.key, itemId: "timer", nextRunAt: tomorrow.toISOString() };
+  const timer = mount(mod.RunningRow, { entry: waitingEntry, parent: parentRef, depth: 1,
+    ctx: makeCtx({ schedules: { get: () => [schedule], subscribe: () => () => {} },
+      g: computeGeometry({ densityPreset: "compact", fontScale: "standard" }) }) }).tree();
+  const timerBody = timer.props.children(false);
+  assert.match(textOf(timerBody), /09:30/);
+  assert.equal(findAll(timerBody, (el) => el.type === "StatusMark").length, 0, "no duplicate waiting clock");
+  assert.equal(findAll(timerBody, (el) => el.props.name === "CalendarDays").length, 1);
+  assert.doesNotMatch(textOf(timer.props.children(true)), /09:30/, "actions replace, rather than move, the time");
   const bgTree = expand(mount(mod.RunningRow, { entry: bgEntry, parent: parentRef, depth: 1, ctx: makeCtx() }).tree());
   const bgRow = findAll(bgTree, (el) => el.type === "Row")[0]!;
   assert.ok(
@@ -836,7 +919,7 @@ test("RunningRow opens sub-agent and background-work tabs on ownHost, dismisses 
   openedMenu = null;
   const awayCtx = makeCtx({
     ownHost: "srv_other",
-    getView: () => ({
+    beginNavigation: () => ({
       active: { workspace: wsRef, agent: { kind: "agent", key: '["srv_a","ag_other"]', hostId: "srv_a", id: "ag_other" } },
       navigation: {
         openWorkspace: (r: { id: string }) => actions.push(`ws:${r.id}`),

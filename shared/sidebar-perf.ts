@@ -1,15 +1,6 @@
 // Pure sidebar performance helpers: coarse activity bucketing and O(N) tree status aggregation.
-import type { Lane, ProjectTree } from "./tree";
+import type { Lane, ProjectTree, TreeNode } from "./tree";
 import type { WorktreeInfo } from "./project-rpc";
-import {
-  rankToBucket,
-  urgentRank,
-  URGENT_BUCKETS,
-  type AgentStatusEntry,
-  type NodeDescendantSummary,
-  type SidebarBucket,
-} from "./session-status";
-
 export {
   computeDescendantSummaries,
   sameDescendantSummary,
@@ -55,62 +46,30 @@ export function computeProjectIndex(
   return map;
 }
 
-/**
- * Computes which projects have at least one pending-permission agent anywhere in their tree,
- * reusing the already-computed `descendantSummary` map in O(R) without recursive walks.
- */
-export function computeProjectPendingPermissions(
-  blocks: readonly ProjectTree[],
-  summaries: ReadonlyMap<string, NodeDescendantSummary>,
-  agentStatus: ReadonlyMap<string, AgentStatusEntry>,
-): ReadonlySet<string> {
-  const pending = new Set<string>();
-  for (const block of blocks) {
-    for (const root of block.roots) {
-      if (summaries.get(root.key)?.hasPendingPermission) {
-        pending.add(block.projectKey);
-        break;
-      }
-      const rootAgentKey = root.kind === "agent" ? root.key : root.agentKey;
-      if (rootAgentKey && agentStatus.get(rootAgentKey)?.pendingPermission) {
-        pending.add(block.projectKey);
-        break;
-      }
-    }
-  }
-  return pending;
+/** An updated timestamp need not change the ordered forest. Preserve downstream
+ * memoized paths and pages only when every project object is still in place. */
+export function reuseProjectList(previous: readonly ProjectTree[], next: readonly ProjectTree[]) {
+  return previous.length === next.length && next.every((block, i) => block === previous[i]) ? previous : next;
 }
 
-export const PROJECT_INDICATOR_SEP = "\u001f";
+function sameNodeOrder(a: readonly TreeNode[], b: readonly TreeNode[]): boolean {
+  return a === b || (a.length === b.length && a.every((node, i) => {
+    const other = b[i]!;
+    return node === other || (node.key === other.key && sameNodeOrder(node.children, other.children));
+  }));
+}
 
-/**
- * Computes the most urgent workspace indicator per project from one grouped `useWorkspaces`
- * query (`${projectKey}\u001f${indicator}`), replacing 4 `useWorkspaces` hooks per ProjectRow.
- */
-export function computeProjectUrgency(
-  groups: readonly { readonly key: string; readonly items: readonly unknown[] }[],
-): ReadonlyMap<string, SidebarBucket> {
-  const bestRankByProject = new Map<string, number>();
-
-  for (const group of groups) {
-    if (group.items.length === 0) continue;
-    const sepIndex = group.key.lastIndexOf(PROJECT_INDICATOR_SEP);
-    if (sepIndex <= 0) continue;
-    const projectKey = group.key.slice(0, sepIndex);
-    const indicator = group.key.slice(sepIndex + 1) as SidebarBucket;
-    const rank = urgentRank(indicator);
-    if (rank >= URGENT_BUCKETS.length) continue;
-    const prev = bestRankByProject.get(projectKey);
-    if (prev === undefined || rank < prev) {
-      bestRankByProject.set(projectKey, rank);
-    }
-  }
-
-  const result = new Map<string, SidebarBucket>();
-  for (const [projectKey, rank] of bestRankByProject) {
-    result.set(projectKey, rankToBucket(rank));
-  }
-  return result;
+/** Sorting and hoisting only move nodes. Compare orders under the same immutable
+ * source block so a new title, link, primary chat or pin projection cannot go stale. */
+export function createProjectOrderCache() {
+  const previous = new WeakMap<ProjectTree, ProjectTree>();
+  return (source: ProjectTree, roots: readonly TreeNode[]): ProjectTree => {
+    const last = previous.get(source) ?? source;
+    if (sameNodeOrder(last.roots, roots)) return last;
+    const ordered = { ...source, roots };
+    previous.set(source, ordered);
+    return ordered;
+  };
 }
 
 type GitWorktree = Extract<WorktreeInfo, { kind: "git" }>;
@@ -258,6 +217,8 @@ export function shareUnchanged<V>(
   next: ReadonlyMap<string, V>,
   same: (a: V, b: V) => boolean,
 ): ReadonlyMap<string, V> {
+  if (previous === next || (!previous.size && !next.size)) return previous;
+  if (!previous.size || !next.size) return next;
   let changed = previous.size !== next.size;
   const result = new Map<string, V>();
   for (const [key, value] of next) {
@@ -274,28 +235,4 @@ export function shareUnchanged<V>(
 /** The branches shown on a row's line: the first `max`, and how many more there are. */
 export function shownBranches<T>(branches: readonly T[], max = 2): { shown: readonly T[]; more: number } {
   return branches.length <= max ? { shown: branches, more: 0 } : { shown: branches.slice(0, max), more: branches.length - max };
-}
-
-/**
- * Project urgency for folded headers. Workspace indicators give everything but "attention": Paseo
- * raises that for any finished agent in the workspace, sub-agents included, and those are not
- * unread here. "Attention" comes from the tree instead, from the project's own rows and below.
- */
-export function mergeProjectUrgency(
-  fromWorkspaces: ReadonlyMap<string, SidebarBucket>,
-  blocks: readonly ProjectTree[],
-  agentStatus: ReadonlyMap<string, AgentStatusEntry>,
-  summaries: ReadonlyMap<string, NodeDescendantSummary>,
-): ReadonlyMap<string, SidebarBucket> {
-  const result = new Map<string, SidebarBucket>();
-  for (const [projectKey, bucket] of fromWorkspaces) if (bucket !== "attention") result.set(projectKey, bucket);
-  for (const block of blocks) {
-    if (result.has(block.projectKey)) continue;
-    const unread = block.roots.some((root) => {
-      const own = root.kind === "agent" ? root.key : root.agentKey;
-      return (own !== null && agentStatus.get(own)?.bucket === "attention") || summaries.get(root.key)?.urgentBelow === "attention";
-    });
-    if (unread) result.set(block.projectKey, "attention");
-  }
-  return result;
 }

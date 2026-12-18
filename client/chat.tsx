@@ -22,10 +22,12 @@ import type { Palette } from "./look";
 const NEVER = () => false;
 
 /** The chat folder's absolute path on the daemon; created on first use unless `create` is false. */
-export function useChatDir(create = true): string | null {
+export function useChatDir(create: boolean, settingsReady: boolean): string | null {
   const ensure = useRpc(ensureChatDir);
   const query = useQuery({
     queryKey: ["chat", "dir", create],
+    // Wait for the saved toggle before the default could create a hidden folder.
+    enabled: settingsReady,
     queryFn: () => ensure({ create }),
     staleTime: Infinity,
     retry: 2,
@@ -86,12 +88,12 @@ export const GeneralPlaceholder = memo(function GeneralPlaceholder({
         style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
           minHeight: g.rowMinHeight,
           paddingVertical: g.rowPaddingY,
-          paddingLeft: 8,
+          paddingLeft: g.x0 - 8,
           paddingRight: 8,
           borderRadius: 7,
           flexDirection: "row",
           alignItems: "center",
-          gap: 7,
+          gap: 6,
           backgroundColor: pressed ? p.pressed : hovered ? p.hover : "transparent",
         })}
       >

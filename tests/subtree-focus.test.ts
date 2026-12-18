@@ -8,13 +8,13 @@ import type { TreeNode } from "../shared/tree.ts";
 import { createReact, loadClient } from "./helpers/client-sandbox.ts";
 
 function agent(key: string, ...children: TreeNode[]): TreeNode {
-  return { kind: "agent", key, ownsWorkspace: false, children };
+  return { kind: "agent", key, children };
 }
 
-test("focus preserves the original branch while excluding siblings, project pointers and unrelated search hits", () => {
+test("focus preserves the original branch while excluding siblings and unrelated search hits", () => {
   const leaf = agent("leaf");
   const root = agent("chosen", leaf);
-  const forest = [{ projectKey: "project", roots: [agent("parent", root, agent("other"))], idle: [], pointers: [] }];
+  const forest = [{ projectKey: "project", roots: [agent("parent", root, agent("other"))], idle: [] }];
   const focused = focusSubtree(forest, "chosen");
   assert.deepEqual(focused, [{ projectKey: "project", roots: [root] }]);
   assert.equal(focused[0]!.roots[0], root);
@@ -100,4 +100,33 @@ test("closed archive rechecks resumed, newly nested, and recently active branche
   assert.equal(request.eligible("d"), true);
   ui.tree().cancel();
   assert.equal(ui.tree().request, null);
+});
+
+test("search folds apply only to the current results while pin actions remain persistent", () => {
+  const { react, mount } = createReact();
+  const { useSearchCollapse } = loadClient("client/sidebar/use-sidebar-prefs.ts", [], {
+    react, modules: { "../../shared/sidebar-state": state, "../tree/reveal": { markToggle() {} } },
+  });
+  const pins: string[] = [];
+  const base = {
+    state: { ...state.EMPTY_COLLAPSE_STATE, collapsedProjects: ["p"], collapsedNodes: ["w"] },
+    setPins(keys: string[]) { pins.push(...keys); },
+  };
+  const query = { ...logic.EMPTY_SIDEBAR_FILTER, query: "layout" };
+  const ui = mount<typeof query | null>((filter) => useSearchCollapse(base, filter), query);
+  assert.equal(ui.tree().isProjectOpen("p"), true);
+  assert.equal(ui.tree().isNodeOpen("w", true), true);
+  ui.tree().toggleNode("w", true);
+  ui.tree().toggleProject("p");
+  assert.equal(ui.tree().isProjectOpen("p"), false);
+  assert.equal(ui.tree().isNodeOpen("w", true), false);
+  ui.tree().setPins(["c"], true);
+  assert.deepEqual(pins, ["c"]);
+  ui.update({ ...query, query: "changed" });
+  assert.equal(ui.tree().isProjectOpen("p"), true);
+  assert.equal(ui.tree().isNodeOpen("w", true), true);
+  ui.update(null);
+  assert.equal(ui.tree(), base);
+  assert.deepEqual(base.state.collapsedProjects, ["p"]);
+  assert.deepEqual(base.state.collapsedNodes, ["w"]);
 });

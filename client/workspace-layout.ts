@@ -15,12 +15,16 @@ export interface WorkspaceLayoutTab {
   readonly id: string;
   readonly paneId: string | null;
   readonly panelId: string;
+  readonly title?: string;
+  readonly modified?: boolean;
   readonly params: Readonly<Record<string, string | number | undefined>>;
 }
 
 export interface WorkspaceLayoutState {
   readonly focusedTabId: string | null;
   readonly tabs: readonly WorkspaceLayoutTab[];
+  readonly panes?: readonly { readonly id: string; readonly kind: "main" | "explorer"; readonly activeTabId: string | null }[];
+  readonly explorer?: { readonly visible: boolean };
 }
 
 export interface WorkspaceLayoutHandle {
@@ -28,6 +32,9 @@ export interface WorkspaceLayoutHandle {
     target: { readonly panelId: string; readonly params?: Readonly<Record<string, string | number | undefined>> },
     options?: { readonly placement?: WorkspaceTabPlacement; readonly intent?: "reveal" | "background" | "new" },
   ): { readonly tabId: string; readonly paneId: string | null };
+  focus?(tabId: string): void;
+  close?(tabId: string): void;
+  readonly explorer?: { hide(): void; show(): void };
   get(): WorkspaceLayoutState;
   subscribe(listener: () => void): () => void;
 }
@@ -186,26 +193,57 @@ export function parseFocusedRunningTab(raw: string | null): FocusedRunningTab | 
 
 const subscribeNever = () => () => {};
 
+/** Distinguish a known non-chat tab from an unavailable layout. */
+export function readSidebarFocus(state: WorkspaceLayoutState, hostId: string): string | null {
+  const tab = state.tabs.find((entry) => entry.id === state.focusedTabId);
+  if (!tab) return null;
+  if (tab.panelId === "paseo/agent" && typeof tab.params.agentId === "string") {
+    return "chat:" + JSON.stringify([hostId, tab.params.agentId]);
+  }
+  if (tab.panelId === "paseo/terminal" && typeof tab.params.terminalId === "string") {
+    return "terminal:" + tab.params.terminalId;
+  }
+  return readFocusedRunningTabKey(state, hostId) ?? "workspace";
+}
+
+export function focusedChatKey(focus: string | null, fallback: string | null): string | null {
+  if (focus === null) return fallback;
+  return focus.startsWith("chat:") ? focus.slice(5) : null;
+}
+
 /**
- * Tracks whether the currently visible workspace on `ownHost` has a `paseo/subagent` or
- * `tree-sidebar/background-work` tab focused. Subscribes to at most the one active workspace's
- * layout and returns a primitive key string so unrelated tab updates never re-render the sidebar.
+ * Share the active layout subscription with the per-workspace tab index. The primitive
+ * focus key keeps unrelated tab updates out of the sidebar's render path.
  */
-export function useFocusedRunningTabKey(
+export function useSidebarFocus(
   workspaceLayout: WorkspaceLayoutGetter | undefined,
   activeWorkspace: WorkspaceRef | null,
   ownHost: string | null,
+  onLayoutChange?: (key: string, state: WorkspaceLayoutState) => void,
 ): string | null {
   const activeOnOwnHost =
     Boolean(workspaceLayout && activeWorkspace && ownHost && activeWorkspace.hostId === ownHost);
   const workspaceId = activeOnOwnHost && activeWorkspace ? activeWorkspace.id : null;
+  const workspaceKey = activeWorkspace?.key;
   const subscribe = useCallback(
     (listener: () => void) => {
-      if (!workspaceLayout || !workspaceId) return subscribeNever();
+      if (!workspaceLayout || !workspaceId || !workspaceKey) return subscribeNever();
       let unsubLayout = subscribeNever();
       try {
-        unsubLayout = workspaceLayout(workspaceId).subscribe(listener);
+        const layout = workspaceLayout(workspaceId);
+        const publish = () => {
+          if (!onLayoutChange || typeof layout.focus !== "function" || typeof layout.close !== "function") return;
+          try {
+            onLayoutChange(workspaceKey, layout.get());
+          } catch { /* A layout can disappear while its workspace is closing. */ }
+        };
+        unsubLayout = layout.subscribe(() => {
+          publish();
+          listener();
+        });
+        publish();
       } catch {
+        unsubLayout();
         unsubLayout = subscribeNever();
       }
       const unsubBg = backgroundWorkStore.subscribe(listener);
@@ -214,12 +252,12 @@ export function useFocusedRunningTabKey(
         unsubBg();
       };
     },
-    [workspaceLayout, workspaceId],
+    [workspaceLayout, workspaceId, workspaceKey, onLayoutChange],
   );
   const getSnapshot = useCallback((): string | null => {
     if (!workspaceLayout || !workspaceId || !ownHost) return null;
     try {
-      return readFocusedRunningTabKey(workspaceLayout(workspaceId).get(), ownHost);
+      return readSidebarFocus(workspaceLayout(workspaceId).get(), ownHost);
     } catch {
       return null;
     }
@@ -232,7 +270,7 @@ export function useFocusedSubagentKey(
   activeWorkspace: WorkspaceRef | null,
   ownHost: string | null,
 ): string | null {
-  const raw = useFocusedRunningTabKey(workspaceLayout, activeWorkspace, ownHost);
+  const raw = useSidebarFocus(workspaceLayout, activeWorkspace, ownHost);
   return parseSubagentTabKey(raw) ? raw : null;
 }
 

@@ -1,12 +1,15 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { Modal as RNModal, Platform, Pressable, Text, View, type ViewStyle } from "react-native";
+import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { Modal as RNModal, Platform, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
+import { useTranslation, type PluginSerializableIcon } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import type { Palette } from "../look";
+import { contextMenuPages } from "./context-menu-pages";
+import { contextMenuText } from "./context-menu-strings";
 
 export interface ContextMenuItem {
   readonly id: string;
   readonly label: string;
-  readonly icon?: string;
+  readonly icon?: PluginSerializableIcon;
   readonly disabled?: boolean;
   readonly disabledReason?: string;
   readonly danger?: boolean;
@@ -66,14 +69,15 @@ const DETAIL_MENU_WIDTH = 280;
 const ROW_ESTIMATE = 34;
 const VIEWPORT_PAD = 8;
 
-function clampMenuPosition(x: number, y: number, itemCount: number, width: number, extraHeight: number): { left: number; top: number } {
+function clampMenuPosition(x: number, y: number, itemCount: number, preferredWidth: number, extraHeight: number) {
   const win = typeof globalThis !== "undefined" ? (globalThis as { innerWidth?: number; innerHeight?: number }) : {};
   const vw = typeof win.innerWidth === "number" ? win.innerWidth : 1200;
   const vh = typeof win.innerHeight === "number" ? win.innerHeight : 800;
+  const width = Math.max(1, Math.min(preferredWidth, vw - 2 * VIEWPORT_PAD));
   const estHeight = 36 + extraHeight + itemCount * ROW_ESTIMATE + 16;
   const left = Math.max(VIEWPORT_PAD, Math.min(x, vw - width - VIEWPORT_PAD));
   const top = Math.max(VIEWPORT_PAD, Math.min(y, vh - estHeight - VIEWPORT_PAD));
-  return { left, top };
+  return { left, top, width, maxHeight: Math.max(1, vh - top - VIEWPORT_PAD) };
 }
 
 /**
@@ -92,47 +96,92 @@ export function ContextMenuHost({
   onClose(): void;
   p: Palette;
 }) {
+  const [moreFor, setMoreFor] = useState<ContextMenuState | null>(null);
+  const inMore = !!menu && moreFor === menu;
+  const navigation = useRef<View>(null);
+  const pages = menu && contextMenuPages(menu.items);
+  const paged = !!pages && pages.more.length > 1;
+
   useEffect(() => {
-    if (!menu || Platform.OS !== "web" || compact) return;
+    if (moreFor && !inMore) setMoreFor(null);
+  }, [moreFor, inMore]);
+
+  useEffect(() => {
+    if (!menu || Platform.OS !== "web" || (compact && !paged)) return;
+    type KeyEvent = { key: string; repeat?: boolean; preventDefault(): void; stopPropagation(): void };
     const target = globalThis as unknown as {
-      addEventListener?: (type: string, fn: (e: { key?: string }) => void) => void;
-      removeEventListener?: (type: string, fn: (e: { key?: string }) => void) => void;
+      addEventListener?(type: string, fn: (e: KeyEvent) => void, capture?: boolean): void;
+      removeEventListener?(type: string, fn: (e: KeyEvent) => void, capture?: boolean): void;
     };
-    const onKey = (e: { key?: string }) => {
-      if (e.key === "Escape") onClose();
+    // React Native Web also dismisses modals on keyup. Consume both halves of a
+    // single Escape so returning from More doesn't also dismiss the parent.
+    const consumeEscape = (e: KeyEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
     };
-    const onDismiss = () => onClose();
-    target.addEventListener?.("keydown", onKey);
-    target.addEventListener?.("resize", onDismiss);
-    target.addEventListener?.("blur", onDismiss);
+    const onKey = (e: KeyEvent) => {
+      if (e.key !== "Escape") return;
+      if (paged) consumeEscape(e);
+      if (e.repeat) return;
+      if (inMore) setMoreFor(null);
+      else onClose();
+    };
+    target.addEventListener?.("keydown", onKey, paged);
+    if (paged) target.addEventListener?.("keyup", consumeEscape, true);
+    if (!compact) {
+      target.addEventListener?.("resize", onClose);
+      target.addEventListener?.("blur", onClose);
+    }
     return () => {
-      target.removeEventListener?.("keydown", onKey);
-      target.removeEventListener?.("resize", onDismiss);
-      target.removeEventListener?.("blur", onDismiss);
+      target.removeEventListener?.("keydown", onKey, paged);
+      if (paged) target.removeEventListener?.("keyup", consumeEscape, true);
+      if (!compact) {
+        target.removeEventListener?.("resize", onClose);
+        target.removeEventListener?.("blur", onClose);
+      }
     };
-  }, [menu, compact, onClose]);
+  }, [menu, compact, paged, inMore, onClose]);
+
+  const previous = useRef({ menu, inMore });
+  useEffect(() => {
+    if (menu && previous.current.menu === menu && previous.current.inMore !== inMore) {
+      navigation.current?.focus();
+    }
+    previous.current = { menu, inMore };
+  }, [menu, inMore]);
 
   if (!menu) return null;
 
-  if (compact || Platform.OS !== "web") {
+  const sheet = compact || Platform.OS !== "web";
+  const items = pages ? (inMore ? pages.more : pages.main) : menu.items;
+  const rows = items.map((item) => typeof item === "string" ? (
+    <MenuNavigationRow key={item} direction={item} buttonRef={navigation} compact={sheet} p={p}
+      onPress={() => setMoreFor(inMore ? null : menu)} />
+  ) : (
+    <Fragment key={item.id}>
+      {item.separatorBefore ? (
+        <View style={{ height: 1, backgroundColor: p.guide, marginVertical: 4, marginHorizontal: sheet ? 0 : 4 }} />
+      ) : null}
+      <MenuItemRow item={item} compact={sheet} onClose={onClose} p={p} />
+    </Fragment>
+  ));
+
+  if (sheet) {
     return (
       <Modal title={menu.title} open onOpenChange={(open) => { if (!open) onClose(); }}>
-        <Modal.Content>
-          {menu.details ? (
+        <Modal.Content contentContainerStyle={paged ? { padding: 12, gap: 4 } : undefined}>
+          {!paged && menu.details ? (
             <View style={{ paddingBottom: 8, marginBottom: 4, borderBottomWidth: 1, borderBottomColor: p.guide, gap: 4 }}>
               {menu.details}
             </View>
           ) : null}
-          <View style={{ gap: 4 }}>
-            {menu.items.map((item) => (
-              <Fragment key={item.id}>
-                {item.separatorBefore ? (
-                  <View style={{ height: 1, backgroundColor: p.guide, marginVertical: 4 }} />
-                ) : null}
-                <MenuItemRow item={item} compact onClose={onClose} p={p} />
-              </Fragment>
-            ))}
-          </View>
+          <View style={{ gap: paged ? 0 : 4 }}>{rows}</View>
+          {inMore && menu.details ? (
+            <View style={{ padding: 12, borderTopWidth: 1, borderTopColor: p.guide, gap: 4 }}>
+              {menu.details}
+            </View>
+          ) : null}
         </Modal.Content>
       </Modal>
     );
@@ -140,7 +189,9 @@ export function ContextMenuHost({
 
   const showWebDetails = Boolean(menu.details && menu.showDetailsOnWeb);
   const width = showWebDetails ? DETAIL_MENU_WIDTH : MENU_WIDTH;
-  const pos = clampMenuPosition(menu.x, menu.y, menu.items.length, width, showWebDetails ? 72 : 0);
+  // Keep the same anchor when switching pages, including near the viewport edge.
+  const rowCount = pages ? Math.max(pages.main.length, pages.more.length) : items.length;
+  const pos = clampMenuPosition(menu.x, menu.y, rowCount, width, showWebDetails ? 72 : 0);
   const rootStyle = {
     flex: 1,
     width: "100%",
@@ -157,8 +208,8 @@ export function ContextMenuHost({
     position: "absolute",
     left: pos.left,
     top: pos.top,
-    width,
-    maxHeight: "75vh",
+    width: pos.width,
+    maxHeight: pos.maxHeight,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: p.guide,
@@ -169,7 +220,7 @@ export function ContextMenuHost({
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 8 },
     elevation: 16,
-  } as unknown as ViewStyle;
+  } as ViewStyle;
 
   const stopBackdropContext = {
     onContextMenu: (e: WebContextEvent) => {
@@ -179,62 +230,78 @@ export function ContextMenuHost({
   } as Record<string, unknown>;
 
   return (
-    <RNModal transparent visible animationType="none" onRequestClose={onClose}>
+    <RNModal transparent visible animationType="none" onRequestClose={inMore ? () => setMoreFor(null) : onClose}>
       <View style={rootStyle}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close menu"
+          focusable={!paged}
           onPress={onClose}
           style={backdropStyle}
           {...stopBackdropContext}
         />
         <View style={popoverStyle}>
-          <View style={{ paddingHorizontal: 8, paddingTop: 4, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: p.guide, marginBottom: 4, gap: 4 }}>
-            <Text numberOfLines={showWebDetails ? 4 : 1} style={{ color: showWebDetails ? p.foreground : p.muted, fontSize: showWebDetails ? 12.5 : 11, lineHeight: showWebDetails ? 17 : 15, fontWeight: "600" }}>
-              {menu.title}
-            </Text>
-            {showWebDetails ? menu.details : null}
-          </View>
-          {menu.items.map((item) => (
-            <Fragment key={item.id}>
-              {item.separatorBefore ? (
-                <View style={{ height: 1, backgroundColor: p.guide, marginVertical: 4, marginHorizontal: 4 }} />
-              ) : null}
-              <MenuItemRow item={item} compact={false} onClose={onClose} p={p} />
-            </Fragment>
-          ))}
+          <ScrollView key={inMore ? "more" : "main"} style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+            <View style={{ paddingHorizontal: 8, paddingTop: 4, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: p.guide, marginBottom: 4, gap: 4 }}>
+              <Text numberOfLines={showWebDetails ? 4 : 1} style={{ color: showWebDetails ? p.foreground : p.muted, fontSize: showWebDetails ? 12.5 : 11, lineHeight: showWebDetails ? 17 : 15, fontWeight: "600" }}>
+                {menu.title}
+              </Text>
+              {showWebDetails ? menu.details : null}
+            </View>
+            {rows}
+          </ScrollView>
         </View>
       </View>
     </RNModal>
   );
 }
 
+function MenuNavigationRow({ direction, buttonRef, compact, p, onPress }: {
+  direction: "more" | "back";
+  buttonRef: Ref<View>;
+  compact: boolean;
+  p: Palette;
+  onPress(): void;
+}) {
+  const { t } = useTranslation(contextMenuText);
+  return (
+    <MenuItemRow buttonRef={buttonRef} compact={compact} p={p} forward={direction === "more"}
+      item={{ id: direction, label: t(direction), icon: direction === "more" ? "Ellipsis" : "ChevronLeft", onPress }} />
+  );
+}
+
 function MenuItemRow({
   item,
+  buttonRef,
+  forward,
   compact,
   onClose,
   p,
 }: {
   item: ContextMenuItem;
+  buttonRef?: Ref<View>;
+  forward?: boolean;
   compact: boolean;
-  onClose(): void;
+  onClose?(): void;
   p: Palette;
 }) {
   const [hovered, setHovered] = useState(false);
   const color = item.disabled ? p.muted : item.danger ? p.danger : p.foreground;
   return (
     <Pressable
+      ref={buttonRef}
       accessibilityRole="button"
       accessibilityLabel={item.label}
+      accessibilityHint={item.disabled ? item.disabledReason : undefined}
       accessibilityState={{ disabled: !!item.disabled }}
       disabled={item.disabled}
       onPress={() => {
         if (item.disabled) return;
-        onClose();
+        onClose?.();
         item.onPress();
       }}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
+      onPointerEnter={compact ? undefined : () => setHovered(true)}
+      onPointerLeave={compact ? undefined : () => setHovered(false)}
       style={({ pressed }) => ({
         minHeight: compact ? 44 : 30,
         paddingHorizontal: compact ? 12 : 8,
@@ -251,17 +318,18 @@ function MenuItemRow({
             : "transparent",
       })}
     >
-      {item.icon ? <Icon name={item.icon} size={14} color={item.danger && !item.disabled ? p.danger : p.muted} /> : null}
+      {item.icon ? <Icon icon={item.icon} size={14} color={item.danger && !item.disabled ? p.danger : p.muted} /> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={{ color, fontSize: compact ? 14 : 13 }}>
           {item.label}
         </Text>
         {item.disabled && item.disabledReason ? (
-          <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11, marginTop: 1 }}>
+          <Text style={{ color: p.muted, fontSize: 11, marginTop: 1 }}>
             {item.disabledReason}
           </Text>
         ) : null}
       </View>
+      {forward ? <Icon name="ChevronRight" size={14} color={p.muted} /> : null}
     </Pressable>
   );
 }

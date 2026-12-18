@@ -6,14 +6,14 @@ import { closedArchiveKeys, partitionClosedSessions } from "../shared/closed-ses
 import { createReact, loadClient } from "./helpers/client-sandbox.ts";
 import type { TreeNode } from "../shared/tree.ts";
 
-const node = (key: string, ...children: TreeNode[]): TreeNode => ({ kind: "agent", key, children, ownsWorkspace: false });
+const node = (key: string, ...children: TreeNode[]): TreeNode => ({ kind: "agent", key, children });
 const branch = node("branch", node("history"));
 const root = node("root", branch, node("idle"), node("other"));
 const blocks = [{ projectKey: "p", roots: [root] }];
 const old = "2026-12-13T20:00:40.180Z";
 const opened = "2026-12-14T05:35:41.070Z";
 
-test("opening a stored child can change labels, initialize the provider and leave it idle without a turn", () => {
+test("opening a stored child can change labels, initialize the provider and leave it idle without a turn", async () => {
   const { react, mount } = createReact();
   let rows: { key: string; items: { key: string }[] }[] = [];
   let commit = () => {};
@@ -21,6 +21,7 @@ test("opening a stored child can change labels, initialize the provider and leav
     react: { ...react, useLayoutEffect: (effect: () => void) => { commit = effect; } },
     modules: {
       "@getpaseo/plugin/client": { useAgents: (opts: { groupBy?: unknown }) => opts.groupBy ? rows : [], useWorkspaces: () => [] },
+      "../../shared/workspace-activity": await import("../shared/workspace-activity.ts"),
       "../../shared/session-status": status,
       "../../shared/sidebar-perf": perf,
       "../agent-activity": { useAgentActivity: () => new Map() },

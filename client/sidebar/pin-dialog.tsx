@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
-import { newPinGroupId, PIN_GROUP_NAME_LIMIT, validPinGroupName, workspacePinKey, type PinGroup, type PinGroupAction } from "../../shared/pin-groups";
+import { newPinGroupId, PIN_GROUP_NAME_LIMIT, validPinGroupName, type PinGroup, type PinGroupAction } from "../../shared/pin-groups";
 import { neighborBefore, type PinSection } from "../../shared/pin-layout";
 import type { Palette } from "../look";
 import { sidebarText } from "../sidebar-strings";
@@ -14,13 +14,10 @@ export type PinDialogState =
   | { kind: "rename"; group: PinGroup }
   | { kind: "delete"; group: PinGroup };
 
-export function usePinDialog(edit: (action: PinGroupAction) => void) {
+export function usePinDialog() {
   const [dialog, showDialog] = useState<PinDialogState | null>(null);
   const choosePinGroup = useCallback((key: string, label: string) => showDialog({ kind: "choose", key, label }), []);
-  const forgetWorkspacePin = useCallback((key: string) => {
-    edit({ type: "move-pin", groupId: null, key: workspacePinKey(key) });
-  }, [edit]);
-  return { dialog, showDialog, choosePinGroup, forgetWorkspacePin };
+  return { dialog, showDialog, choosePinGroup };
 }
 
 export function PinDialog({ dialog, sections, edit, close, p }: {

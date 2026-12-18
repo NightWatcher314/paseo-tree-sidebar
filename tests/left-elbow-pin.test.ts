@@ -1,7 +1,7 @@
 import "./helpers/isolated-home.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { computeGeometry, DEFAULT_SIDEBAR_SETTINGS, effectiveOlderScope, HOVER_ACTIONS } from "../shared/sidebar-settings.ts";
+import { computeGeometry, DEFAULT_SIDEBAR_SETTINGS, effectiveOlderScope, HOVER_ACTIONS, PINNED_GUTTER, pinnedGeometry } from "../shared/sidebar-settings.ts";
 import { createReact, findAll, loadClient, typeName } from "./helpers/client-sandbox.ts";
 import { entryTrails } from "../shared/running-items.ts";
 import { rowPresentation, sessionContent } from "./helpers/session-presentation.ts";
@@ -102,9 +102,6 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     selectionActive: false,
     pinnedScope: false,
     filtering: false,
-    flashing: { get: () => undefined, subscribe: () => () => {} },
-    filterDimmed: { get: () => undefined, subscribe: () => () => {} },
-    scrollToRow() {},
     guard: <T extends (...args: Any[]) => Any>(fn: T) => fn,
     register() {},
     pressed() {},
@@ -268,14 +265,104 @@ describe("left elbow pin slot", () => {
     );
   });
 
-  test("LivePreview aligns pinned rows to slotX(0), renders elbow pins, and omits level-pin from trailing HoverButtons", () => {
+  test("a chat pin stays on the right with a single pointer target even as the glyph changes", () => {
+    const { mod, mount } = makeRowModule();
+    let removed = 0;
+    const ctx = makeCtx({ pinnedScope: true });
+    const pin = { trailing: true, global: false, level: true, label: "unpin chat", onPress() { removed++; } };
+    const tree = mount(mod.Row, {
+      depth: 1, active: false, pin, ctx, label: "chat", onPress() { assert.fail("unexpected navigation"); },
+      children: (_hovered: boolean, button: unknown) => button,
+    }).tree();
+    assert.equal(findAll(tree, (el) => el.type === mod.ElbowPin).length, 0);
+    const button = findAll(tree, (el) => el.type === "Pressable" && el.props.accessibilityLabel === pin.label)[0]!;
+    for (const hovered of [false, true]) {
+      const mark = button.props.children({ hovered });
+      assert.equal(mark.props.pointerEvents, "none");
+    }
+    let stopped = false;
+    button.props.onPress({ stopPropagation: () => { stopped = true; } });
+    assert.equal(stopped, true);
+    assert.equal(removed, 1);
+  });
+
+  test("top pins have no elbow, including on hover, while descendants retain their level pins", () => {
+    const pin = { global: true, level: true, showOnHover: true, label: "unpin", onPress() {} };
+    for (const compact of [false, true]) {
+      const { mod, mount } = makeRowModule();
+      const ctx = makeCtx({ pinnedScope: true, compact });
+      const props = { depth: 0, active: true, pin, ctx, label: "top", onPress() {}, children: () => null };
+      const row = mount(mod.Row, props);
+      const elbows = () => findAll(row.tree(), (el) => el.type === mod.ElbowPin);
+      assert.equal(elbows().length, 0);
+      findAll(row.tree(), (el) => el.type === "Pressable")[0]!.props.onPointerEnter?.();
+      assert.equal(elbows().length, 0);
+      row.update({ ...props, depth: 1, pin: { ...pin, global: false } });
+      assert.equal(elbows().length, 1);
+      assert.equal(elbows()[0]!.props.interactive, !compact);
+    }
+  });
+
+  test("top pins expose the menu's unpin action on hover only at the root", () => {
+    const { mod } = makeRowModule();
+    const ctx = makeCtx({ pinnedScope: true, settings: { ...DEFAULT_SIDEBAR_SETTINGS, hoverActions: [] } });
+    let calls = 0;
+    const item = { id: "pin", label: "Unpin", icon: "PinOff", onPress() { calls++; } };
+    const buttons = (depth: number, overrides = {}) => findAll(
+      mod.HoverActions({ depth, items: [item], ctx: { ...ctx, ...overrides } }), (el) => typeName(el) === "HoverButton",
+    );
+    assert.equal(buttons(1).length, 0);
+    assert.equal(buttons(0, { pinnedScope: false }).length, 0);
+    assert.equal(buttons(0, { selectionActive: true }).length, 0);
+    const [button] = buttons(0);
+    assert.equal(button!.props.icon, "PinOff");
+    assert.equal(button!.props.label, item.label);
+    button!.props.onPress();
+    assert.equal(calls, 1);
+  });
+
+  test("the selection outline leaves a pinned row's leading edge and height unchanged", () => {
+    const { mod, mount } = makeRowModule();
+    const ctx = makeCtx({ pinnedScope: true, g: pinnedGeometry(computeGeometry(DEFAULT_SIDEBAR_SETTINGS)) });
+    const props = { depth: 0, active: false, selected: false, label: "top", onPress() {}, ctx, children: () => null };
+    const row = mount(mod.Row, props);
+    const frame = () => findAll(row.tree(), (el) => el.type === "Pressable")[0]!.props.style({ pressed: false });
+    const before = frame();
+    row.update({ ...props, selected: true });
+    assert.equal(frame().paddingLeft, before.paddingLeft);
+    assert.equal(frame().borderWidth, undefined);
+    const outline = findAll(row.tree(), (el) => el.type === mod.RowOutline)[0]!;
+    const border = mod.RowOutline(outline.props);
+    assert.equal(border.props.style.position, "absolute");
+    assert.equal(border.props.pointerEvents, "none");
+  });
+
+  test("the outer column stays fixed when toggling hosts, with a full step between visible levels", () => {
+    for (const densityPreset of ["compact", "standard", "relaxed"] as const) {
+      for (const showHostHeaders of [true, false]) {
+        const g = computeGeometry({ densityPreset, showHostHeaders });
+        const pinned = pinnedGeometry(g);
+        assert.equal(g.x0, g.outerX + (showHostHeaders ? g.indentStep : 0));
+        assert.equal(pinned.slotX(0) + 8 - PINNED_GUTTER, g.outerX);
+        assert.equal(g.slotX(0) + 8 - g.x0, g.indentStep);
+        assert.equal(pinned.slotX(1) - PINNED_GUTTER + 8, g.outerX + g.indentStep);
+        for (let depth = 1; depth <= g.maxIndentDepth; depth++) {
+          assert.equal(pinned.connectorX(depth), pinned.slotX(depth - 1) + 8);
+          assert.equal(pinned.slotX(depth) - pinned.slotX(depth - 1), g.indentStep);
+        }
+        assert.equal(pinned.slotX(100), pinned.slotX(g.maxIndentDepth));
+      }
+    }
+  });
+
+  test("the flat settings preview aligns top pins with projects and shows only the in-tree pin", () => {
     const { react, mount } = createReact();
     const { LivePreview } = loadClient<Any>("client/sidebar/live-preview.tsx", [], {
       react,
       modules: {
         "@getpaseo/plugin/client": { useTranslation: () => ({ t: (k: string) => k }) },
         "@getpaseo/plugin/client/ui": { Icon: "Icon" },
-        "../../shared/sidebar-settings": { computeGeometry, effectiveOlderScope },
+        "../../shared/sidebar-settings": { computeGeometry, effectiveOlderScope, PINNED_GUTTER, pinnedGeometry },
         "../../shared/running-items": { entryTrails },
         "../tree/session-content": sessionContent,
         "../look": {
@@ -301,18 +388,21 @@ describe("left elbow pin slot", () => {
     };
     const tree = expand(mount(LivePreview, { settings, p: PALETTE }).tree());
     const icons = findAll(tree, (el) => el.type === "Icon");
-    // Top-pinned + level-pinned rows render solid pins at the elbow.
+    // Only the level pin within the project needs a persistent glyph.
     const solidPins = icons.filter((el) => el.props.icon?.svg === rowPresentation.SOLID_PIN_SVG);
-    assert.equal(solidPins.length, 2);
+    assert.equal(solidPins.length, 1);
     // Hovered unpinned row renders a single outline Pin at the elbow (and none in trailing HoverButtons).
     const outlinePins = icons.filter((el) => el.props.name === "Pin");
     assert.equal(outlinePins.length, 1);
-    // All sample rows at depth 0 (including the pinned section row) share paddingLeft === g.slotX(0).
+    // The first row uses the gutter. Rows inside a project still sit one level further in.
     const rowContainers = findAll(
       tree,
       (el) => el.type === "View" && el.props.style?.borderRadius === 7 && typeof el.props.style?.paddingLeft === "number",
     );
-    assert.ok(rowContainers.length > 0);
-    assert.equal(rowContainers[0]!.props.style.paddingLeft, g.slotX(0));
+    assert.ok(rowContainers.length > 1);
+    assert.equal(rowContainers[0]!.props.style.paddingLeft - PINNED_GUTTER, g.x0 - 8);
+    assert.equal(rowContainers[1]!.props.style.paddingLeft, g.slotX(0));
+    const gutter = findAll(tree, (el) => el.props.style?.marginLeft === -PINNED_GUTTER);
+    assert.equal(gutter.length, 1);
   });
 });

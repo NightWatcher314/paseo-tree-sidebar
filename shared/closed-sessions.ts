@@ -2,6 +2,7 @@ import type { AgentStatusEntry } from "./session-status";
 import type { ProjectTree, TreeNode } from "./tree";
 
 export interface ClosedPartition {
+  readonly mergedMain?: string;
   readonly regular: readonly TreeNode[];
   readonly closed: readonly TreeNode[];
   /** null protects a loaded history branch from archive. Infinity denotes an unknown date. */
@@ -15,7 +16,7 @@ export function closedGroupKey(parentKey: string, pinned: boolean): string {
 }
 
 export function sameClosedPartition(a: ClosedPartition, b: ClosedPartition): boolean {
-  return a.viewedChildKey === b.viewedChildKey && a.regular.length === b.regular.length && a.closed.length === b.closed.length &&
+  return a.mergedMain === b.mergedMain && a.viewedChildKey === b.viewedChildKey && a.regular.length === b.regular.length && a.closed.length === b.closed.length &&
     a.regular.every((node, i) => node === b.regular[i]) &&
     a.closed.every((node, i) => node === b.closed[i] && a.lastActivityMs[i] === b.lastActivityMs[i]);
 }
@@ -68,6 +69,51 @@ export function partitionClosedSessions(
 
   for (const block of blocks) for (const root of block.roots) visit(root);
   return partitions;
+}
+
+/** Project only the displayed children. Ownership, summaries and archive lineage
+ * continue to use the original workspace tree. */
+export function workspaceRows(
+  blocks: readonly ProjectTree[],
+  partitions: ReadonlyMap<string, ClosedPartition>,
+  isPinned: (key: string) => boolean,
+  isFinished: (key: string) => boolean,
+): ReadonlyMap<string, ClosedPartition> {
+  const rows = new Map(partitions);
+  for (const block of blocks) for (const root of block.roots) {
+    if (root.kind !== "workspace" || !root.primaryAgentKey) continue;
+    const partition = partitions.get(root.key);
+    const children = partition?.regular ?? root.children;
+    // Keep an explicit pin or a separate branch accessible in its original place.
+    const main = children.find(child => child.key === root.primaryAgentKey);
+    const mergedMain = main && !main.children.length && !isPinned(main.key) ? main.key : undefined;
+    if (!mergedMain && !root.linkedWorkspaces?.length) continue;
+    const regular = children.filter(child => child.key !== mergedMain);
+    const closed = [...(partition?.closed ?? [])];
+    const lastActivityMs = [...(partition?.lastActivityMs ?? [])];
+    for (const key of root.linkedWorkspaces ?? []) {
+      const link: TreeNode = { kind: "workspace", key, agentKey: null, children: [], shortcut: true };
+      if (isFinished(key)) {
+        closed.push(link);
+        lastActivityMs.push(null);
+      } else regular.push(link);
+    }
+    rows.set(root.key, { mergedMain, regular, closed, lastActivityMs, viewedChildKey: partition?.viewedChildKey });
+  }
+  return rows;
+}
+
+/** Silence alone does not mean closed. Check all chats in the destination. */
+export function dispatchEnded(
+  node: TreeNode, statuses: ReadonlyMap<string, AgentStatusEntry>, protectedKeys: ReadonlyMap<string, number>,
+): boolean {
+  const key = node.kind === "agent" ? node.key : node.agentKey;
+  if (key) {
+    const state = statuses.get(key);
+    if (!(state?.closed || state?.historyOnly) || state.bucket !== "done" || state.activeTurn ||
+        state.pendingPermission || protectedKeys.has(key)) return false;
+  } else if (!node.children.length) return false;
+  return node.children.every(child => dispatchEnded(child, statuses, protectedKeys));
 }
 
 export function canArchiveClosedChild(partition: ClosedPartition, i: number, beforeMs?: number): boolean {

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { ProjectTree } from "../shared/tree.ts";
-import { computeDescendantSummaries, mergeProjectUrgency, type AgentStatusEntry } from "../shared/sidebar-perf.ts";
+import { workspaceBuckets, projectActivity } from "../shared/workspace-activity.ts";
+import { computeDescendantSummaries, type AgentStatusEntry, type SidebarBucket } from "../shared/sidebar-perf.ts";
 
 const done: AgentStatusEntry = { bucket: "done", activeTurn: false };
 const unread: AgentStatusEntry = { bucket: "attention", activeTurn: false };
@@ -16,32 +17,39 @@ const blocks: ProjectTree[] = [
         kind: "workspace",
         key: "ws-hub",
         agentKey: "parent",
-        children: [{ kind: "agent", key: "child", ownsWorkspace: true, children: [] }],
+        children: [{ kind: "agent", key: "child", children: [] }],
       },
     ],
   },
   { projectKey: "chip", roots: [{ kind: "workspace", key: "ws-chip", agentKey: "chip-root", children: [] }] },
 ];
 
-describe("mergeProjectUrgency", () => {
+function activity(status: Map<string, AgentStatusEntry>, indicators?: Map<string, SidebarBucket>) {
+  return projectActivity(blocks, workspaceBuckets(blocks, status, computeDescendantSummaries(blocks, status), indicators));
+}
+
+describe("workspace attention", () => {
   test("drops workspace attention that only a finished sub-agent raised", () => {
     const status = new Map([["parent", done], ["child", done], ["chip-root", done]]);
-    const merged = mergeProjectUrgency(new Map([["hub", "attention"], ["chip", "attention"]]), blocks, status, computeDescendantSummaries(blocks, status));
+    const merged = activity(status, new Map([["ws-hub", "attention"], ["ws-chip", "attention"]]));
     assert.equal(merged.get("hub"), undefined);
     assert.equal(merged.get("chip"), undefined);
   });
 
   test("keeps attention for an unread top-level row and for unread rows below it", () => {
     const own = new Map([["parent", unread], ["child", done], ["chip-root", done]]);
-    assert.equal(mergeProjectUrgency(new Map(), blocks, own, computeDescendantSummaries(blocks, own)).get("hub"), "attention");
+    assert.equal(activity(own).get("hub")?.[0]?.bucket, "attention");
     const below = new Map([["parent", done], ["child", unread], ["chip-root", done]]);
-    assert.equal(mergeProjectUrgency(new Map(), blocks, below, computeDescendantSummaries(blocks, below)).get("hub"), "attention");
+    assert.equal(activity(below).get("hub")?.[0]?.bucket, "attention");
   });
 
-  test("passes the other workspace states through", () => {
-    const status = new Map([["parent", done], ["child", done], ["chip-root", unread]]);
-    const merged = mergeProjectUrgency(new Map([["hub", "needs_input"], ["chip", "running"]]), blocks, status, computeDescendantSummaries(blocks, status));
-    assert.equal(merged.get("hub"), "needs_input");
-    assert.equal(merged.get("chip"), "running");
+  test("keeps native activity while loading and defers to conversation data once available", () => {
+    const native = new Map<string, SidebarBucket>([["ws-hub", "needs_input"], ["ws-chip", "running"]]);
+    const loading = activity(new Map(), native);
+    assert.equal(loading.get("hub")?.[0]?.bucket, "needs_input");
+    assert.equal(loading.get("chip")?.[0]?.bucket, "running");
+    const ready = activity(new Map([["parent", done], ["child", done], ["chip-root", unread]]), native);
+    assert.equal(ready.has("hub"), false);
+    assert.equal(ready.get("chip")?.[0]?.bucket, "attention");
   });
 });

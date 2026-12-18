@@ -7,6 +7,26 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Open a workspace’s main chat from its title, choose another main chat or return to the previous view.
+- Switch between open panels from the tree. Files have type-specific icons and duplicate filenames show their directories. Selecting a panel keeps the list open and preserves the page.
+- Fold hosts independently, combine filters in a pinnable panel and show optional activity times. Reorder projects and conversations separately with a preview before saving.
+- Inspect scheduled tasks alongside alerts and progress. Follow cross-workspace shortcuts with the destination provider, project and activity visible.
+- Return to a recently visited workspace after archiving and undo workspace archives on supported hosts.
+
+### Changed
+
+- Group conversations by workspace. A main chat normally shares the workspace title. Cross-workspace tasks remain in their own projects and appear as shortcuts in the source tree.
+- Pin workspaces to the sidebar, their project or both. Pin individual chats within their workspace. Existing top-level chat pins resolve to their workspace and duplicates merge.
+- Check open panels and browser activity before batch archiving inactive workspaces. Closed-group archive skips shortcuts.
+- Reuse sidebar indexes, refresh worktree badges when turns finish and keep log polling separate from task rendering.
+
+### Fixed
+
+- Keep workspace shortcuts usable in a focused branch and align provider icons, activity marks and project names at different text sizes.
+- Preserve the selected main chat when resuming a session changes its timestamp.
+
 ## [0.19.0] - 2026-12-17
 
 ### Added
@@ -591,7 +611,9 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.18.2...HEAD
+[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.19.0
+[0.18.3]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.3
 [0.18.2]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.2
 [0.18.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.1
 [0.18.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.0

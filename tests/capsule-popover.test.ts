@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { leadingActivity } from "../shared/workspace-activity.ts";
 import { capsuleCounts } from "../shared/session-status.ts";
 import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox.ts";
 
@@ -29,6 +30,7 @@ function setup(compact = false) {
     react: runtime,
     modules: {
       "../../shared/session-status": { capsuleCounts },
+      "../../shared/workspace-activity": { leadingActivity },
       "./capsule-popover": popover,
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, { n }: { n: number }) => `${key} ${n}` }) },
     },

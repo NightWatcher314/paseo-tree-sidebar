@@ -4,6 +4,7 @@
 // installation, as the Project Groups plugin does, so nothing extra ships with the plugin.
 // One connection is shared and closed when the plugin unloads; a failed call drops it so the next
 // one reconnects.
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import type { HeartbeatRun } from "../../shared/agent-rpc.ts";
@@ -28,35 +29,70 @@ export interface LocalDaemonScheduleSnapshot {
 export interface LocalDaemon {
   connect(): Promise<void>;
   close(): Promise<void>;
-  getLastServerInfoMessage(): { serverId?: string } | null;
+  getLastServerInfoMessage(): { serverId?: string; features?: { workspaceArchiveUndo?: boolean } } | null;
+  undoWorkspaceArchive?(workspaceId: string): Promise<void>;
   markWorkspaceUnread?(workspaceId: string): Promise<void>;
+  listPlugins?(): Promise<readonly { id: string; status: string }[]>;
+  invokePluginRpc?(pluginId: string, method: string, input: unknown): Promise<unknown>;
+  listHosts?(): Promise<{ hosts: readonly { serverId: string | null; status: string }[] }>;
   clearAgentAttention(agentId: string | string[]): Promise<void>;
   updateAgent(agentId: string, updates: { name?: string; labels?: Record<string, string> }): Promise<void>;
   removeProject(projectId: string, requestId?: string): Promise<{ removedWorkspaceIds: string[] }>;
   listProviderSubagents?(parentAgentId: string): Promise<{ subagents: readonly ProviderSubagent[] }>;
+  scheduleList?(): Promise<{
+    schedules: readonly (Pick<LocalDaemonScheduleSnapshot, "id" | "status" | "name" | "target" | "nextRunAt"> & { createdAt: string })[];
+    error: string | null;
+  }>;
   scheduleInspect?(options: { id: string }): Promise<{ schedule: LocalDaemonScheduleSnapshot | null; error: string | null }>;
 }
+
+type AgentClient = Pick<LocalDaemon,
+  "clearAgentAttention" | "listProviderSubagents" | "scheduleList" | "getLastServerInfoMessage" | "undoWorkspaceArchive"
+  | "listPlugins" | "invokePluginRpc"
+>;
 
 export interface LocalDaemonPool {
   /** Runs `fn` on this daemon's connection. */
   call<T>(fn: (daemon: LocalDaemon) => Promise<T>, timeoutMs?: number): Promise<T>;
   /** Null when `hostId` is not this daemon: another host's ids must never be used here. */
   onHost<T>(hostId: string, fn: (daemon: LocalDaemon) => Promise<T>, timeoutMs?: number): Promise<T | null>;
+  /** Status, read actions, archive undo and heartbeat summaries can use connected-host routes. */
+  onAgentHost<T>(hostId: string, fn: (client: AgentClient) => Promise<T>): Promise<T | null>;
   stop(): Promise<void>;
 }
 
 const TIMEOUT_MS = 10_000;
 
-export async function connectLocalDaemon(clientId = "cid_tree_sidebar"): Promise<LocalDaemon> {
+function hostModule(name: string) {
   const entry = process.argv[1];
   if (!entry) throw new Error("Paseo host modules are unavailable");
   const require = createRequire(entry);
   // Computed specifiers on purpose: these modules come from the host, never from the plugin.
-  const load = (name: string) => import(pathToFileURL(require.resolve(name)).href);
+  return import(pathToFileURL(require.resolve(name)).href);
+}
+
+// The public PaseoApi still lacks mark-read and listProviderSubagents. Borrow a virtual
+// session on the existing daemon link for each batch, using the same transport as hosts.client.
+async function agentRoute(origin: LocalDaemon, hostId: string): Promise<LocalDaemon> {
+  const [{ DaemonClient }, { createHostChannelTransport }] = await Promise.all([
+    hostModule("@getpaseo/client/internal/daemon-client"),
+    hostModule("@getpaseo/client/node"),
+  ]);
+  const clientId = randomUUID();
+  return new DaemonClient({
+    url: "ws://routed-host/ws",
+    clientId,
+    transportFactory: createHostChannelTransport(origin, hostId, clientId, null),
+    connectTimeoutMs: TIMEOUT_MS,
+    reconnect: { enabled: false },
+  });
+}
+
+export async function connectLocalDaemon(clientId = "cid_tree_sidebar"): Promise<LocalDaemon> {
   const [client, control, ws] = await Promise.all([
-    load("@getpaseo/client/internal/daemon-client"),
-    load("@getpaseo/server/daemon-control"),
-    load("ws"),
+    hostModule("@getpaseo/client/internal/daemon-client"),
+    hostModule("@getpaseo/server/daemon-control"),
+    hostModule("ws"),
   ]);
   const home = process.env.PASEO_HOME || control.resolvePaseoHome(process.env);
   const listen: string | undefined = (await control.readDaemonInstance(home))?.listen?.trim();
@@ -83,7 +119,10 @@ export async function connectLocalDaemon(clientId = "cid_tree_sidebar"): Promise
 }
 
 /** Runs calls on this host's daemon over one shared connection. */
-export function createLocalDaemonPool(connect: () => Promise<LocalDaemon> = () => connectLocalDaemon()): LocalDaemonPool {
+export function createLocalDaemonPool(
+  connect: () => Promise<LocalDaemon> = () => connectLocalDaemon(),
+  route = agentRoute,
+): LocalDaemonPool {
   let connection: Promise<LocalDaemon> | null = null;
   let stopped = false;
   const drop = async (pending: Promise<LocalDaemon>) => {
@@ -121,6 +160,22 @@ export function createLocalDaemonPool(connect: () => Promise<LocalDaemon> = () =
         (daemon) => (stopped || daemon.getLastServerInfoMessage()?.serverId !== hostId ? Promise.resolve(null) : fn(daemon)),
         timeoutMs,
       );
+    },
+    async onAgentHost<T>(hostId: string, fn: (client: AgentClient) => Promise<T>) {
+      if (stopped) return null;
+      return runWithTimeout(async (origin) => {
+        if (origin.getLastServerInfoMessage()?.serverId === hostId) return fn(origin);
+        const directory = await origin.listHosts?.();
+        if (!directory?.hosts.some((host) => host.serverId === hostId && host.status === "online")) return null;
+        const remote = await route(origin, hostId);
+        try {
+          await remote.connect();
+          if (remote.getLastServerInfoMessage()?.serverId !== hostId) return null;
+          return await fn(remote);
+        } finally {
+          await remote.close();
+        }
+      });
     },
     async stop() {
       stopped = true;

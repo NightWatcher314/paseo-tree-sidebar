@@ -102,6 +102,17 @@ function makeHookRuntime() {
 }
 
 describe("settings-screen helpers", () => {
+  test("host icons are stable across parses and unknown icons only fall back for their own host", () => {
+    const parse = (hostIcons: Record<string, string>) => sidebarSettingsMod.sidebarSettingsSchema.parse({ hostIcons });
+    const a = parse({ h1: "Laptop", h2: "Cpu", h3: "Bot", h4: "SquareTerminal" });
+    const b = parse({ h2: "Cpu", h1: "Laptop", h3: "Bot", h4: "SquareTerminal" });
+    assert.equal(sameSidebarSettings(a, b), true);
+    assert.equal(countCustomizedSettings(a), 1);
+    assert.equal(sameSidebarSettings(a, parse({ ...b.hostIcons, h1: "Cpu" })), false);
+    assert.deepEqual(parse({ h1: "Laptop", h2: "unknown" }).hostIcons, { h1: "Laptop", h2: "Server" });
+    assert.equal(sameSidebarSettings(DEFAULT_SIDEBAR_SETTINGS, parse({})), true);
+  });
+
   test("countCustomizedSettings and sameSidebarSettings handle defaults, scalars, and hoverActions order", () => {
     assert.equal(countCustomizedSettings(DEFAULT_SIDEBAR_SETTINGS), 0);
     assert.equal(sameSidebarSettings(DEFAULT_SIDEBAR_SETTINGS, { ...DEFAULT_SIDEBAR_SETTINGS }), true);
@@ -226,6 +237,19 @@ describe("useSidebarSettingsValues optimistic coalesced saving", () => {
     assert.equal(api.settings.boldActiveTitle, true, "rolls back on failed save");
     assert.deepEqual(errors, ["saveFailed"]);
 
+    // Switching to manual after saving an order can queue behind another change.
+    const both = api.patchMany({ showPinnedSection: true, pinnedLeaveProject: false });
+    assert.equal(saves.length, 4);
+    assert.equal(saves[3].values.showPinnedSection, true);
+    assert.equal(saves[3].values.pinnedLeaveProject, false);
+    void api.patchMany({ sortMode: "manual" }, { failureMessage: "modeFailed" });
+    saves[3].resolve(false);
+    assert.equal(await both, false);
+    api = rt.rerender(() => useSidebarSettingsValues());
+    assert.deepEqual(errors, ["saveFailed", "modeFailed"]);
+    assert.equal(api.settings.sortMode, remoteValues.sortMode);
+    assert.equal(api.settings.pinnedLeaveProject, remoteValues.pinnedLeaveProject);
+
     // Reset cancels pending debounced writes and clears draft.
     void api.patch("maxVisibleSessions", 12, { debounceMs: 50 });
     assert.equal(await api.reset(), true);
@@ -304,12 +328,18 @@ describe("SidebarSettingsScreen", () => {
             archive: "Archive",
           },
         },
+        "./view-options": { ViewOptions: "ViewOptions" },
         "./live-preview": { LivePreview: "LivePreview" },
         "./use-sidebar-prefs": {
           useSidebarSettingsValues: () => ({
             settings,
             saving: false,
             ready: opts.ready ?? true,
+            patchMany: async (values: Partial<SidebarSettings>) => {
+              for (const [key, value] of Object.entries(values)) patches.push({ key, value });
+              settings = { ...settings, ...values };
+              return true;
+            },
             patch: async (key: keyof SidebarSettings, value: Any, options?: unknown) => {
               patches.push({ key, value, options });
               settings = patchSidebarSetting(settings, key, value);
@@ -325,14 +355,14 @@ describe("SidebarSettingsScreen", () => {
       },
     });
 
-    const mounted = mount(mod.SidebarSettingsScreen, { theme: { colors: {} } } as Any);
+    const mounted = mount(mod.SidebarSettingsScreen, { theme: { colors: {} }, layout: { compact: false } } as Any);
     return {
       mounted,
       patches,
       getResetCalls: () => resetCalls,
       setSettings: (next: SidebarSettings) => {
         settings = next;
-        mounted.update({ theme: { colors: {} } } as Any);
+        mounted.update({ theme: { colors: {} }, layout: { compact: false } } as Any);
       },
     };
   }
@@ -361,9 +391,12 @@ describe("SidebarSettingsScreen", () => {
     // Dependent children visible by default (including search bar shape & surface).
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "searchBarShape").length, 1);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "searchBarSurface").length, 1);
-    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsSwitch" && el.props.label === "pinnedLeaveProject").length, 1);
+    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsSwitch" && el.props.label === "pinnedLeaveProject").length, 0);
+    for (const key of ["sortMode", "projectSortMode", "olderSessions", "showPinnedSection", "showHostHeaders"]) {
+      assert.equal(findAll(mounted.tree(), el => el.props.label === key).length, 0, key + " is now in the shared panel");
+    }
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "maxRunningRows").length, 1);
-    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "olderAfterDays").length, 1);
+    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "olderAfterDays").length, 0);
 
     // Turning off parent toggles hides dependent children; switching layout enables worktreeBadgeMode.
     setSettings({
@@ -437,6 +470,25 @@ describe("SidebarSettingsScreen", () => {
     assert.deepEqual(plain(patches[3]), { key: "fontScale", value: "small" });
   });
 
+  test("the settings link reuses the sidebar view controls, including the opt-in activity time", () => {
+    const { mounted, patches } = setupScreen(DEFAULT_SIDEBAR_SETTINGS);
+    const opener = findAll(mounted.tree(), el => el.props.testID === "sidebar-settings-view")[0]!;
+    assert.equal(opener.props.disabled, false);
+    opener.props.onPress();
+    const panel = () => findAll(mounted.tree(), el => el.type === "ViewOptions")[0]!.props;
+    assert.equal(panel().page, "view");
+    assert.equal(panel().settings.showSessionTime, false);
+    panel().onPage("idle");
+    assert.equal(panel().page, "idle");
+    findAll(mounted.tree(), el => el.props.testID === "sidebar-settings-view-back")[0]!.props.onPress();
+    assert.equal(panel().page, "view");
+    panel().onPatch({ showSessionTime: true });
+    assert.deepEqual(plain(patches), [{ key: "showSessionTime", value: true }]);
+    const enabled = patchSidebarSetting(DEFAULT_SIDEBAR_SETTINGS, "showSessionTime", true);
+    assert.equal(sameSidebarSettings(DEFAULT_SIDEBAR_SETTINGS, enabled), false);
+    assert.equal(countCustomizedSettings(enabled), 1);
+  });
+
   test("renders compact hover action chips, presets vs debounced stepper, reset modal confirmation, and responsive preview", () => {
     const custom: SidebarSettings = {
       ...DEFAULT_SIDEBAR_SETTINGS,
@@ -455,6 +507,9 @@ describe("SidebarSettingsScreen", () => {
     wrapper.props.onLayout({ nativeEvent: { layout: { width: 1024 } } });
     const widePreview = findAll(mounted.tree(), (el) => el.type === "LivePreview")[0];
     assert.equal(widePreview.props.collapsible, false);
+    const renders = mounted.renders();
+    wrapper.props.onLayout({ nativeEvent: { layout: { width: 930 } } });
+    assert.equal(mounted.renders(), renders, "resizing within the same layout keeps the preview stable");
 
     // Hover action chips: 6 checkboxes + AI retitle plugin hint when unavailable.
     const expanded = expand(mounted.tree());
@@ -540,6 +595,14 @@ describe("LivePreview parity and collapsible narrow mode", () => {
         "../../shared/sidebar-settings": sidebarSettingsMod,
         "../../shared/running-items": { entryTrails },
         "../tree/session-content": sessionContent,
+        "../tree/section-heading": loadClient("client/tree/section-heading.tsx", [], {
+          modules: {
+            "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+            "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
+            "../marks": { HostMark: "HostMark", WorkspaceActivityMark: "WorkspaceActivityMark" },
+            "../web": { HOST_FONT_FAMILY: "TreeSidebarInter" },
+          },
+        }),
         "../look": {
           selectionColors: () => ({ barColor: "#09f", borderColor: "transparent", backgroundColor: "#012" }),
         },
@@ -573,16 +636,63 @@ describe("LivePreview parity and collapsible narrow mode", () => {
     assert.ok(textOf(expand(mounted.tree())).includes("previewParent"), "expanded preview renders sample rows");
   });
 
-  test("preview counts closed children and places local work under its own session", () => {
+  test("host header toggles the sample projects without hiding pins or changing their settings", () => {
+    const mounted = renderPreview({ ...DEFAULT_SIDEBAR_SETTINGS, showHostHeaders: true, showPinnedSection: true });
+    const header = () => findAll(expand(mounted.tree()), (el) => el.props.accessibilityLabel === "previewHost")[0]!;
+    assert.equal(header().props.accessibilityRole, "button");
+    assert.equal(header().props["aria-expanded"], true);
+    header().props.onPress();
+    assert.equal(header().props["aria-expanded"], false);
+    assert.doesNotMatch(textOf(expand(mounted.tree())), /previewParent/);
+    assert.match(textOf(expand(mounted.tree())), /previewPinned/);
+    header().props.onPress();
+    assert.match(textOf(expand(mounted.tree())), /previewParent/);
+  });
+
+  test("host labels match project size and line height, with lighter type and larger icons at every scale", () => {
+    for (const fontScale of ["small", "standard", "large"] as const) {
+      const settings = { ...DEFAULT_SIDEBAR_SETTINGS, showHostHeaders: true, showPinnedSection: false, fontScale };
+      const g = sidebarSettingsMod.computeGeometry(settings);
+      const tree = expand(renderPreview(settings).tree());
+      const label = (name: string) => findAll(tree, (el) => el.type === "Text" && el.props.children === name)[0]!;
+      const host = label("previewHost").props.style;
+      const project = label("previewProject").props.style;
+      assert.equal(project.fontSize, g.titleFontSize);
+      assert.equal(project.lineHeight, g.titleLine);
+      assert.equal(host.fontSize, project.fontSize);
+      assert.equal(host.lineHeight, project.lineHeight);
+      assert.equal(host.fontFamily, "TreeSidebarInter");
+      assert.equal(host.fontWeight, "500");
+      assert.equal(project.fontFamily, undefined);
+      assert.equal(project.fontWeight, "600");
+      const mark = findAll(tree, (el) => el.type === "HostMark")[0]!;
+      assert.equal(mark.props.size, Math.max(14, Math.min(20, g.titleFontSize + 2)) + 2);
+    }
+  });
+
+  test("preview shows dates on pinned workspaces and times on nested chats in each layout", () => {
+    for (const rowLayout of ["quiet", "single", "two-line"] as const) {
+      const sample = (showSessionTime: boolean) => textOf(expand(renderPreview({
+        ...DEFAULT_SIDEBAR_SETTINGS, rowLayout, showSessionTime,
+      }).tree()));
+      assert.doesNotMatch(sample(false), /14:32|09:16|12\/08/);
+      const on = sample(true);
+      assert.match(on, /12\/08/);
+      assert.match(on, /14:32/);
+      assert.match(on, /09:16/);
+    }
+  });
+
+  test("preview keeps closed counts in the group and only shows active counts in capsules", () => {
     const tree = expand(renderPreview({
       ...DEFAULT_SIDEBAR_SETTINGS, terminalDisplay: "rows", showRunningItems: true, maxRunningRows: 1,
     }).tree());
     const capsules = findAll(tree, (el) => el.type === "View" && el.props.style?.height === 20 && el.props.style?.borderRadius === 10);
     assert.ok(textOf(tree).includes('closedGroup:{"n":3}'));
-    // The parent counts two descendants, three closed rows and two terminals.
-    assert.equal(textOf(capsules[0]), "1/7");
+    // Closed chats and open terminals do not inflate progress.
+    assert.equal(textOf(capsules[0]), "1");
     // Its child counts one descendant plus all three tasks, including the two behind "more".
-    assert.equal(textOf(capsules[1]), "4/4");
+    assert.equal(textOf(capsules[1]), "4");
   });
 
   test("ungrouped preview shows closed children as ordinary capped rows", () => {
@@ -634,15 +744,16 @@ describe("LivePreview parity and collapsible narrow mode", () => {
     assert.ok(!txt2.includes("sessionsMore"));
     assert.ok(!txt2.includes("olderPreviewDetail"));
     assert.ok(txt2.includes("searchPlaceholder"));
-    assert.ok(txt2.includes("dev"));
-    assert.ok(txt2.includes("zsh"));
+    assert.ok(txt2.includes('panels:{"n":2}'));
+    assert.ok(txt2.indexOf("previewActive") < txt2.indexOf("panels:"));
+    assert.ok(txt2.indexOf("panels:") < txt2.indexOf("closedGroup:"));
 
     const mTerm = renderPreview({
       ...DEFAULT_SIDEBAR_SETTINGS,
       terminalDisplay: "chip",
     });
     const txtTerm = textOf(expand(mTerm.tree()));
-    assert.ok(!txtTerm.includes("zsh"));
+    assert.ok(!txtTerm.includes("panels:"));
 
     const m3 = renderPreview({ ...DEFAULT_SIDEBAR_SETTINGS, showSearchBar: false });
     assert.ok(!textOf(expand(m3.tree())).includes("searchPlaceholder"));
