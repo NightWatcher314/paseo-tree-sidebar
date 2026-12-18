@@ -23,6 +23,8 @@ export type TreeNode = {
       readonly agentKey: string | null;
       /** The chat a grouped workspace opens. It may be nested below another chat. */
       readonly primaryAgentKey?: string;
+      /** Independent root chats, excluding workers lifted for a single initiator. */
+      readonly multipleRoots?: boolean;
       /** Dispatch links never own the other workspace or its selection. */
       readonly linkedWorkspaces?: readonly string[];
       /** Shallow display row only. Never register a second owner or selection. */
@@ -34,7 +36,7 @@ export type TreeNode = {
       readonly key: string;
       /** A locally pinned conversation can be displayed above its original parent. */
       readonly sourceParent?: string;
-      /** The original root retains its position independently of a manual jump target. */
+      /** The original initiator stays independent of the chosen navigation target. */
       readonly primary?: boolean;
       readonly children: readonly TreeNode[];
     }

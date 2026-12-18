@@ -164,8 +164,13 @@ Before merging any client change:
   Never look up another host's workspace by local ID. Mount panel lists only
   when their group opens. Page all documents in sets of 24 and highlight the focused item
   in place. Only the group header toggles disclosure. Keep panel counts separate from chat counts.
-- Outside search, `workspaceRows` merges an unpinned direct main chat without children
-  into its workspace title. Resolve the main chat for `useRunning` even when folded. Derive
+- Bind a single archive review to its original target kind and host-scoped key. An identity
+  change or unmount invalidates pending checks. A new snapshot of the same target stays valid.
+- `ranksWorkspaceChats` gives independent roots their own positions in Last activity order.
+  Count roots before promoting workers or pins. A workspace title keeps its original destination.
+  The main row owns its task subscription while visible, and the folded title takes it back.
+- Outside search and that activity order, `workspaceRows` merges an unpinned direct main chat
+  without children into its workspace title. Resolve the main chat for `useRunning` even when folded. Derive
   counts and the calendar from all entries before limiting the visible rows. Dispatch shortcuts
   share the child cap, observe the target’s keyed activity and stay outside range selection.
   Only fully closed, unoccupied destinations can move to Closed. Their shortcuts carry a

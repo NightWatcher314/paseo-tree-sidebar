@@ -146,3 +146,67 @@ test("hosts without the plugin differ from unreachable or incompatible hosts and
     await pool.stop();
   }
 });
+
+test("a reused row cannot transfer archive confirmation or pending checks to the next chat", async () => {
+  const { react, mount } = createReact();
+  const archived: string[] = [];
+  const other: ArchiveTarget = { kind: "agent", ref: { ...chat, hostId: "remote", key: "remote/c" } };
+  const data = snapshot({ agentRefs: new Map([[chat.key, chat], [other.ref.key, other.ref]]) });
+  let cleanup: (() => void) | undefined;
+  let commit = () => {};
+  const { useArchive } = loadClient("client/archive.tsx", [], {
+    react: { ...react, useLayoutEffect: (effect: () => () => void, deps: unknown[]) => {
+      react.useMemo(() => { commit = () => { cleanup?.(); cleanup = effect(); }; }, deps);
+    } },
+    modules: {
+      "./sidebar/archive-guard": { confirmImpact },
+      "@getpaseo/plugin/client": {
+        usePaseo: () => ({ agents: { ref: (ref: AgentRef) => ({ archive: async () => archived.push(ref.key) }) } }),
+        useTranslation: () => ({ t: (key: string) => key }),
+      },
+      "@getpaseo/plugin/client/ui": { useToast: () => ({ show() {}, error: assert.fail }) },
+    },
+  });
+  const guard = { inspect: async (targets: ArchiveTarget[]) => reviewTargets(data, targets, false, new Map()) };
+  const row = mount<ArchiveTarget | null>((target) => useArchive(target, guard), one);
+  const show = (target: ArchiveTarget | null) => {
+    row.update(target);
+    commit();
+    commit = () => {};
+  };
+  show(one);
+  row.tree().begin();
+  await Promise.resolve();
+  assert.equal(row.tree().checking, false);
+  const stale = row.tree();
+  show(other);
+  assert.equal(row.tree().confirming, false);
+  await row.tree().confirm();
+  await stale.confirm();
+  show(one);
+  assert.equal(row.tree().confirming, false, "returning to the same key cannot restore the old confirmation");
+  row.tree().begin();
+  show(null);
+  await Promise.resolve();
+  assert.equal(row.tree().confirming, false, "late preview after disappearance");
+  show(one);
+  row.tree().begin();
+  await Promise.resolve();
+  const pending = row.tree().confirm();
+  show(other);
+  row.tree().begin();
+  await pending;
+  assert.deepEqual(archived, [], "changing the target during the final check cancels the request");
+  show({ ...other, ref: { ...other.ref } });
+  assert.equal(row.tree().confirming, true, "a fresh snapshot for the same host and chat is still valid");
+  await row.tree().confirm();
+  assert.deepEqual(archived, [other.ref.key]);
+  assert.equal(row.tree().confirming, false);
+
+  row.tree().begin();
+  await Promise.resolve();
+  const unmounted = row.tree().confirm();
+  cleanup?.();
+  await unmounted;
+  assert.deepEqual(archived, [other.ref.key], "unmount cancels a pending final check");
+});

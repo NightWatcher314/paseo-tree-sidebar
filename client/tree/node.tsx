@@ -1,7 +1,7 @@
 // One node of the tree with the rows under it, and its copy in the pinned section.
 import { memo, useCallback, useMemo, useState } from "react";
 import { closedGroupKey, type ClosedPartition } from "../../shared/closed-sessions";
-import type { CappedSessionsResult } from "../../shared/sidebar-logic";
+import { ranksWorkspaceChats, type CappedSessionsResult } from "../../shared/sidebar-logic";
 import { type TreeNode } from "../../shared/tree";
 import { capEntries, entryTrails, isWaitingEntry, runningOpenByDefault } from "../../shared/running-items";
 import { useKeyed, EMPTY_KEYED_STORE } from "../keyed-store";
@@ -71,7 +71,10 @@ export const Node = memo(function Node({
   } : ctx, [pinDrag, ctx]);
   // Resolve the represented conversation before applying any fold or page limit.
   // Context-only search ancestors own no work in this view.
-  const agentKey = node.kind === "agent" ? node.key : node.agentKey ?? mergedMain;
+  // Transfer the subscription to the chat while its own row is mounted.
+  const listedMain = grouped && !ctx.filtering && ranksWorkspaceChats(node, ctx.settings.sortMode) && !mainVisible
+    ? node.primaryAgentKey : undefined;
+  const agentKey = node.kind === "agent" ? node.key : node.agentKey ?? mergedMain ?? listedMain;
   const runningRef = agentKey && !node.contextOnly ? ctx.agentRefs.get(agentKey) : undefined;
   const running = useRunning(runningRef ?? null, ctx);
   const counts = useMemo(() => {
@@ -120,11 +123,11 @@ export const Node = memo(function Node({
   // A sleeping heartbeat stays on the title calendar, with its detail action intact.
   const expanded = hasChildren ? open : ownOpen;
   const rows = useMemo(() => {
-    if (!expanded && !keepFocusedSubagentOpen) return [];
+    if (listedMain || (!expanded && !keepFocusedSubagentOpen)) return [];
     return mergedMain && counts.scheduledCount
       ? running.filter(entry => entry.key === focusedEntryKey || entry.type !== "background" || entry.item.kind !== "heartbeat")
       : running;
-  }, [expanded, keepFocusedSubagentOpen, mergedMain, counts.scheduledCount, running, focusedEntryKey]);
+  }, [listedMain, expanded, keepFocusedSubagentOpen, mergedMain, counts.scheduledCount, running, focusedEntryKey]);
   const runningShown = rows.length > 0;
   const panelGroup = expanded && (terminalRowCount || tabCount)
     ? `${ctx.pinnedScope ? "pin:" : ""}panels:${node.key}` : "";
@@ -144,10 +147,10 @@ export const Node = memo(function Node({
     if (!ownItemCount && !tabCount) return null;
     return {
       count: ownItemCount, tabCount, entries: running, terminals: terminalItems,
-      ...counts, open: runningShown || hasPanels,
+      ...counts, open: hasChildren ? open : runningShown || hasPanels,
       toggle: hasChildren ? () => ctx.toggleNode(node.key, true) : toggleOwn,
     };
-  }, [counts, ownItemCount, tabCount, hasPanels, running, terminalItems, runningShown, hasChildren, toggleOwn, ctx, node.key]);
+  }, [counts, ownItemCount, tabCount, hasPanels, running, terminalItems, runningShown, hasChildren, open, toggleOwn, ctx, node.key]);
   // The row and everything under it move as one.
   return (
     <DragItem target={target} inset={ctx.g.slotX(depth) - 6} ctx={rowCtx}>

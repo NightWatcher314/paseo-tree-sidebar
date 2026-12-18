@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { usePaseo, useTranslation, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
@@ -34,52 +34,64 @@ export function useArchive(target: ArchiveTarget | null, guard: ArchiveGuard): A
   const paseo = usePaseo();
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
-  const [confirming, setConfirming] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [impact, setImpact] = useState<ArchiveImpact>();
+  const [review, setReview] = useState<{
+    target: ArchiveTarget; id: number; impact?: ArchiveImpact; pending?: boolean;
+  }>();
   const ticket = useRef(0);
+  const kind = target?.kind;
+  const key = target?.ref.key;
+  // A workspace row can survive its main chat. Invalidate both checks on replacement or unmount.
+  useLayoutEffect(() => {
+    setReview(undefined);
+    return () => { ++ticket.current; };
+  }, [kind, key]);
+
+  const current = review?.target.kind === kind && review?.target.ref.key === key ? review : undefined;
   const begin = useCallback(() => {
     if (!target) return;
     const id = ++ticket.current;
-    setImpact(undefined);
-    setConfirming(true);
-    void guard.inspect([target], false).then(review => {
-      if (ticket.current === id) setImpact(review.get(target.ref.key));
+    setReview({ target, id });
+    void guard.inspect([target], false).then(result => {
+      if (ticket.current === id) setReview({ target, id, impact: result.get(target.ref.key) });
     });
   }, [target, guard]);
 
   const cancel = useCallback(() => {
     ++ticket.current;
-    setConfirming(false);
+    setReview(undefined);
   }, []);
 
   const confirm = useCallback(async () => {
-    if (!target || pending || !impact || impact.blocked) return;
-    setPending(true);
+    if (!current?.impact || current.impact.blocked || current.pending || current.id !== ticket.current) return;
+    const { target, impact } = current;
     const id = ++ticket.current;
+    setReview({ target, id, impact, pending: true });
     const key = target.ref.key;
     const navigation = target.kind === "workspace" ? guard.navigation.start([key]) : undefined;
     try {
       const next = (await guard.inspect([target], false)).get(key);
       if (ticket.current !== id) return;
       if (!confirmImpact(impact, next)) {
-        setImpact(next);
+        setReview({ target, id, impact: next });
         toast.error(t("archiveWorkspaceChanged"));
         return;
       }
       await archiveTarget(paseo, target, t("archiveFailed"));
       navigation?.succeeded(key);
       toast.show(t("archiveDone"));
-      setConfirming(false);
+      if (ticket.current === id) setReview(undefined);
     } catch (error) {
+      if (ticket.current === id) setReview({ target, id, impact });
       toast.error(error instanceof Error ? error.message : t("archiveFailed"));
     } finally {
-      setPending(false);
       navigation?.finish();
     }
-  }, [paseo, target, guard, pending, toast, t, impact]);
+  }, [paseo, current, guard, toast, t]);
 
-  return { confirming, pending, begin, cancel, confirm, impact, checking: confirming && !impact };
+  return {
+    confirming: !!current, pending: !!current?.pending, impact: current?.impact,
+    checking: !!current && !current.impact, begin, cancel, confirm,
+  };
 }
 
 /** The host archives all workspace members atomically from its own perspective.

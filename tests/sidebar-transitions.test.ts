@@ -19,7 +19,7 @@ test("a main chat with a panel keeps live work on the title through fold, update
   const { react, mount } = createReact();
   const modules = {
     "../keyed-store": { useKeyed: (store: Map<string, unknown>, key: string) => key ? store?.get(key) : undefined },
-    "../../shared/running-items": tasks,
+    "../../shared/running-items": tasks, "../../shared/sidebar-logic": logic,
   };
   const { useAgentSubagents } = loadClient("client/running-items.ts", [], { react, modules });
   const running = loadClient("client/tree/running.tsx", [], { react, modules: {
@@ -62,6 +62,28 @@ test("a main chat with a panel keeps live work on the title through fold, update
   current = new Map();
   row.update(props(false));
   assert.deepEqual(read(), [0, 0, 0]);
+
+  // In activity order the main chat can have a separate row or sit beyond the page.
+  const peers: TreeNode = {
+    kind: "workspace", key: "ws", agentKey: null, primaryAgentKey: ref.key, multipleRoots: true,
+    children: ["newer", ref.key].map(key => ({ kind: "agent", key, children: [] })),
+  };
+  const sorted = (open: boolean, page?: readonly TreeNode[]) => {
+    const rowProps = props(open);
+    return { ...rowProps, node: peers, ctx: {
+      ...rowProps.ctx, closedPartitions: new Map(), settings: { ...ctx.settings, sortMode: "last_activity" as const },
+      groupCaps: page ? new Map([["node:ws", { visible: page }]]) : new Map(),
+    } };
+  };
+  current = work("running");
+  row.update(sorted(false));
+  assert.deepEqual(read(), [1, 0, 0]);
+  row.update(sorted(true, peers.children.slice(0, 1)));
+  assert.deepEqual(read(), [1, 0, 0], "a paged-out chat keeps its task on the title");
+  row.update(sorted(true));
+  assert.deepEqual(read(), [0, 0, 0], "the visible chat takes over its own task exactly once");
+  row.update(sorted(false));
+  assert.deepEqual(read(), [1, 0, 0]);
 });
 
 test("browsing a quiet workspace preserves membership and page until real activity resumes", () => {
