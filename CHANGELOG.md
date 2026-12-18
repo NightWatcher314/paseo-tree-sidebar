@@ -7,6 +7,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-18
+
 ### Added
 
 - Open a workspace’s main chat from its title, choose another main chat or return to the previous view.
@@ -24,6 +26,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ### Fixed
 
+- Keep running and failed task counts visible on a folded workspace title when it also represents the main chat.
+- Keep quiet workspaces and finished shortcuts in their groups while you read them. Group archive skips the workspace or branch you are viewing.
 - Keep workspace shortcuts usable in a focused branch and align provider icons, activity marks and project names at different text sizes.
 - Preserve the selected main chat when resuming a session changes its timestamp.
 
@@ -611,7 +615,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.20.0
 [0.19.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.19.0
 [0.18.3]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.3
 [0.18.2]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.18.2
