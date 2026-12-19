@@ -14,6 +14,7 @@ import { ArchiveModal, type ArchiveState } from "./archive";
 import { ROW, type Palette } from "./look";
 import { PROJECT_ORDER_KEY, type Saved } from "./project-order";
 import { sidebarText } from "./sidebar-strings";
+import { FoldChevron } from "./tree/fold-chevron";
 
 export interface HideProjectState extends ArchiveState {
   /** Why the last attempt failed; shown in the dialog, which stays open. */
@@ -233,7 +234,7 @@ export function HiddenProjects({ hidden, p }: { hidden: readonly HiddenProject[]
           backgroundColor: pressed ? p.pressed : "transparent",
         })}
       >
-        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={p.muted} />
+        <FoldChevron open={open} size={14} color={p.muted} />
         <Icon name="EyeOff" size={13} color={p.muted} />
         <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 13, textAlign: "left" }}>
           {t("hiddenProjects", { n: hidden.length })}

@@ -80,7 +80,7 @@ function makeRowModule(trail: { continues: boolean[]; last: boolean } = { contin
       "../keyed-store": { useKeyed: () => undefined },
       "../sidebar/context-menu": { ContextMenuArea: "ContextMenuArea" },
       "../sidebar/ext-strings": { extText: {} },
-      "./reveal": { useReveal: () => 1 },
+      "./reveal": { useReveal: () => null },
       "./hover-card": { RowCard: "RowCard", useRowCard: () => ({ ref: null, anchor: null, open() {}, close() {} }) },
       "./context": {
         TrailContext,

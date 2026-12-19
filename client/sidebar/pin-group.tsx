@@ -15,6 +15,7 @@ import { ContextMenuArea, type ContextMenuItem } from "./context-menu";
 import { extText } from "./ext-strings";
 import { PIN_GROUPS } from "./use-sidebar-drag";
 import type { PinDialogState } from "./pin-dialog";
+import { FoldChevron } from "../tree/fold-chevron";
 
 export function usePinActivity(
   sections: readonly PinSection[],
@@ -87,7 +88,7 @@ export const PinGroupBlock = memo(function PinGroupBlock({
               flex: 1, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 7,
               minHeight: Math.max(30, g.rowMinHeight), borderRadius: 7, backgroundColor: pressed ? p.pressed : "transparent",
             })}>
-            <Icon name={group.collapsed ? "ChevronRight" : "ChevronDown"} size={13} color={p.muted} />
+            <FoldChevron open={!group.collapsed} size={13} color={p.muted} />
             <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.titleFontSize, color: p.foreground, fontWeight: "600" }}>
               {group.name}
             </Text>

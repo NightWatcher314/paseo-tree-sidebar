@@ -7,6 +7,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- Animate folding: every fold arrow turns between right and down, and rows revealed by an unfold slide down a few pixels as they fade in. Collapsing stays instant, and the system's reduced-motion setting turns both off (#41).
+
 ### Fixed
 
 - Show the same status marks, task counts and rows for a workspace or chat in the pinned section and under its project. **N more**, **Closed**, running work and **Open panels** now fold and page together in both places, and folds saved for a pinned copy carry over (#37).

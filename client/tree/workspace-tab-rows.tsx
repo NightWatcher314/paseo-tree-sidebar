@@ -8,7 +8,7 @@ import { workspaceTabRowKey } from "../row-navigation";
 import { workspaceTabText } from "../sidebar/workspace-tab-strings";
 import type { WorkspaceTabItem } from "../sidebar/workspace-tabs";
 import { TrailContext, type Ctx } from "./context";
-import { Glyph, Row, titleStyle } from "./row";
+import { FoldGlyph, Row, titleStyle } from "./row";
 import { TerminalMoreRow, TerminalRow, type WorkspaceTerminalRowItem } from "./terminal-rows";
 
 // Draw file marks on the row's 16px grid. Reuse the same SVG objects in menus.
@@ -199,7 +199,7 @@ export const WorkspacePanels = memo(function WorkspacePanels({
         <Row singleLine depth={depth} active={false} expanded={open} label={label} onPress={() => ctx.toggleGroup(group)} ctx={ctx}>
           {(hovered) => (
             <>
-              <Glyph name={open ? "ChevronDown" : "ChevronRight"} ctx={ctx} />
+              <FoldGlyph open={open} ctx={ctx} />
               <Text numberOfLines={1} style={{ ...titleStyle(ctx, hovered), color: hovered ? ctx.p.foreground : ctx.p.muted }}>
                 {label}
               </Text>

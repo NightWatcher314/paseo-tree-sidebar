@@ -17,6 +17,7 @@ import { useKeyed } from "../keyed-store";
 import { ContextMenuArea, type ContextMenuItem } from "../sidebar/context-menu";
 import { extText } from "../sidebar/ext-strings";
 import { type SelectionModifiers } from "../../shared/sidebar-selection";
+import { FoldChevron } from "./fold-chevron";
 import {
   type Trail,
   TrailContext,
@@ -423,7 +424,7 @@ export function Row({
   const dragSource = useDragSource(target, ctx);
   const dimmed = contextOnly && ctx.filtering;
   const showBorder = selected || (active && sel.borderColor !== "transparent");
-  const opacity = useReveal();
+  const reveal = useReveal();
   const details = useRowCard(card !== undefined && !ctx.compact && (cardAlways || settings.rowLayout !== "single"));
   const { hovered, onPointerEnter, onPointerLeave } = useRowHover(ctx.compact, details);
   const pinInteractive = !ctx.compact && !ctx.selectionActive;
@@ -524,7 +525,7 @@ export function Row({
   );
   return (
     <ContextMenuArea onContextMenu={onContextMenu}>
-      {opacity === 1 ? inner : <Animated.View style={{ opacity }}>{inner}</Animated.View>}
+      {reveal ? <Animated.View style={{ opacity: reveal.opacity, transform: [{ translateY: reveal.translateY }] }}>{inner}</Animated.View> : inner}
       {details.anchor && card ? <RowCard anchor={details.anchor} p={p}>{card()}</RowCard> : null}
     </ContextMenuArea>
   );
@@ -631,7 +632,7 @@ export function SessionCapsule({
         );
       })}
       {showCalendar ? <Icon name="CalendarDays" size={13} color={p.muted} /> : null}
-      <Icon name={open ? "ChevronDown" : "ChevronRight"} size={11} color={p.muted} />
+      <FoldChevron open={open} size={11} color={p.muted} />
     </>
   );
   if (!onPress) return <View style={style}>{content}</View>;
@@ -796,6 +797,14 @@ export function titleStyle(ctx: Pick<Ctx, "p" | "g" | "settings" | "inClosedGrou
 }
 
 // ── Rows ───────────────────────────────────────────────────────────────
+
+export function FoldGlyph({ open, ctx }: { open: boolean; ctx: Ctx }) {
+  return (
+    <View style={{ width: 16, height: ctx.g.titleLine, alignItems: "center", justifyContent: "center" }}>
+      <FoldChevron open={open} size={14} color={ctx.p.muted} />
+    </View>
+  );
+}
 
 export function Glyph({ name, ctx }: { name: string; ctx: Ctx }) {
   return (
