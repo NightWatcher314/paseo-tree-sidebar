@@ -33,9 +33,9 @@ import { type Ctx } from "./context";
 import { CardLine, CardTitle } from "./hover-card";
 import { Row } from "./row";
 
-/** Saved fold state of a row's running work, apart from the row's; the pinned copy keeps its own. */
-export function runningFoldKeys(nodeKey: string, pinned: boolean) {
-  const base = `${pinned ? "pin:" : ""}run:${nodeKey}`;
+/** Saved fold state of a row's running work, apart from the row's; a pinned copy shares it. */
+export function runningFoldKeys(nodeKey: string) {
+  const base = `run:${nodeKey}`;
   return { opened: `${base}:open`, closed: `${base}:closed` };
 }
 

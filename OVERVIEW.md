@@ -44,7 +44,7 @@ Automatic selection starts with the earliest top-level chat and keeps it while i
 
 ### Pins and appearance
 
-- Right-click or long-press a workspace and choose **Pin to this project** to keep it at the front of its project. **Pin workspace to sidebar** places the same tree above the divider, normally moving it out of the project. Choose both to keep both placements. Unpin or reorder them independently. Find selection, focus, pin groups and copy commands in **More actions**.
+- Right-click or long-press a workspace and choose **Pin to this project** to keep it at the front of its project. **Pin workspace to sidebar** places the same tree above the divider, normally moving it out of the project. Choose both to keep both placements. Both show the same status marks, counts, folds and pages. Unpin or reorder them independently. Find selection, focus, pin groups and copy commands in **More actions**.
 - Choose **Pin chat in this workspace** on a chat to move its branch to the top of that workspace. Nested pins name their original parent. Unpinning restores the original branch. Workspace and chat pins are independent and preserve tab order.
 - Choose **More actions** and **Pin to group…** from a workspace menu. Use **Move to group…** to switch groups, reorder or return a pin to Ungrouped. Groups fold independently and summarize workspace activity. Drag groups or workspaces to reorder them on desktop. Removing a group keeps its pins.
 - Legacy priorities on empty workspaces move into **Inactive** until a chat, document, terminal or browser returns. Pin an empty workspace explicitly to keep it visible, or remove its saved priority from **More actions**.

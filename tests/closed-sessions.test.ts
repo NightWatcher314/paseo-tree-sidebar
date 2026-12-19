@@ -97,7 +97,7 @@ test("opening the menu and toggling the group never archive; a range requests co
   const toggles: string[] = [];
   let items: readonly ContextMenuItem[] = [];
   const props = {
-    parentKey: "p", groupKey: closedGroupKey("p", true), open: false, depth: 1,
+    parentKey: "p", groupKey: closedGroupKey("p"), open: false, depth: 1,
     partition: { regular: [], closed: [agent("a"), agent("b"), agent("c")], lastActivityMs: [now - 8 * day, now - 2 * day, Infinity] },
     ctx: {
       g: {}, p: {}, pinnedScope: true,
@@ -108,7 +108,7 @@ test("opening the menu and toggling the group never archive; a range requests co
   };
   const row = ClosedGroupRow(props);
   row.props.onPress();
-  assert.deepEqual(toggles, ["pin:closed:p"]);
+  assert.deepEqual(toggles, ["closed:p"]);
   row.props.onLongPress();
   assert.equal(requests.length, 0);
   assert.equal(items.length, 4);
@@ -122,7 +122,7 @@ test("opening the menu and toggling the group never archive; a range requests co
   assert.equal(selecting.props.onContextMenu, undefined);
 });
 
-test("closed groups are lazy, capped, separate from pins, and bypassed during search", () => {
+test("closed groups are lazy, capped, shared with pins, and bypassed during search", () => {
   const { Node } = loadClient("client/tree/node.tsx", [], {
     modules: {
       "../../shared/closed-sessions": closedSessions,
@@ -140,7 +140,7 @@ test("closed groups are lazy, capped, separate from pins, and bypassed during se
   const node = agent("parent", ...list);
   const capped = capSessionNodes(list, { threshold: 5 });
   const groupOpen = new Map<string, boolean>();
-  const groupCaps = new Map([["closed:parent", capped], ["pin:closed:parent", capped]]);
+  const groupCaps = new Map([["closed:parent", capped]]);
   const batches: string[] = [];
   const ctx = {
     pinnedScope: false, groupOpen, groupCaps,
@@ -159,7 +159,7 @@ test("closed groups are lazy, capped, separate from pins, and bypassed during se
   assert.equal(findAll(folded, (el) => typeName(el) === "ChildRows").length, 0);
   groupOpen.set("closed:parent", true);
   const pinned = render(root(true), "ClosedGroup");
-  assert.equal(findAll(pinned, (el) => typeName(el) === "ChildRows").length, 0);
+  assert.equal(findAll(pinned, (el) => typeName(el) === "ChildRows").length, 1, "the pinned copy opens with it");
   const rows = render(render(root(), "ClosedGroup"), "ChildRows");
   assert.equal(findAll(rows, (el) => el.type === Node).length, 5);
   const { titleStyle } = loadClient("client/tree/row.tsx");
@@ -171,7 +171,6 @@ test("closed groups are lazy, capped, separate from pins, and bypassed during se
   assert.equal(titleStyle(closedCtx, true).opacity, 1);
   assert.equal(titleStyle(closedCtx, true).color, palette.foreground, "hover restores contrast");
   assert.equal(titleStyle(closedCtx, true, true).color, palette.foreground);
-  groupOpen.set("pin:closed:parent", true);
   const pinnedRows = render(render(root(true), "ClosedGroup"), "ChildRows");
   assert.equal(titleStyle(firstTitle(pinnedRows), false).color, palette.muted);
   const batch = findAll(rows, (el) => el.type === "Batch")[0]!;
@@ -235,7 +234,7 @@ test("range selection follows regular and closed caps, restores protected rows a
   const agentStatus = new Map(keys.map((key) => [key, closed()]));
   const options = {
     displayBlocks: blocks, fullBlocks: blocks, settings: { maxVisibleSessions: 3, showPinnedSection: true, groupClosedSessions: true },
-    batchLimits: new Map([["pin:closed:p", 6]]), activePath: logic.computeActivePath(blocks, null, "current"),
+    batchLimits: new Map(), activePath: logic.computeActivePath(blocks, null, "current"),
     grouping: {
       agentStatus, workspaceStatus: new Map(), descendantSummary: perf.computeDescendantSummaries(blocks, agentStatus),
       isOlderRoot: () => false, isChatProject: () => false, ...protections,
@@ -314,7 +313,7 @@ test("range selection follows regular and closed caps, restores protected rows a
   const folded = useSessionVisibility(options);
   const visible = ["p", "top", "withTask"];
   assert.deepEqual(folded.visibleRowKeys, visible);
-  assert.equal(folded.groupCapsStore.has("pin:closed:p"), false, "ordinary rows do not allocate a second pin page");
+  assert.equal(folded.groupCapsStore.has("pin:closed:p"), false, "a pin never allocates a second page");
   const ungrouped = useSessionVisibility({ ...options, settings: { ...options.settings, groupClosedSessions: false } });
   assert.equal(ungrouped.closedStore.size, 0);
   assert.equal(ungrouped.groupCapsStore.has("pin:closed:p"), false);
@@ -324,7 +323,7 @@ test("range selection follows regular and closed caps, restores protected rows a
     ...options, collapse: { ...options.collapse, isGroupOpen: (key: string) => key === "closed:p" },
   });
   assert.deepEqual(expanded.visibleRowKeys, [...visible, "a", "b", "c", "current"]);
-  // Selection must use the pin's own "closed" page, skip collapsed groups and never
+  // Selection must use the page shared with the pin, skip collapsed groups and never
   // select an optional project mirror twice.
   const pinned = useSessionVisibility({
     ...options,
@@ -335,9 +334,11 @@ test("range selection follows regular and closed caps, restores protected rows a
       ],
       loose: [{ node: root }],
     },
-    collapse: { ...options.collapse, isGroupOpen: (key: string) => key === "pin:closed:p" },
+    batchLimits: new Map([["closed:p", 6]]),
+    collapse: { ...options.collapse, isGroupOpen: (key: string) => key === "closed:p" },
   });
-  assert.equal(pinned.groupCapsStore.get("pin:closed:p").visible.length, 7);
+  assert.equal(pinned.groupCapsStore.has("pin:closed:p"), false);
+  assert.equal(pinned.groupCapsStore.get("closed:p").visible.length, 7);
   assert.deepEqual([...pinned.visibleRowKeys], ["1", "2", "3", ...visible, "a", "b", "c", "d", "e", "f", "current"]);
   const browse = (key: string | null) => useSessionVisibility({
     ...options,

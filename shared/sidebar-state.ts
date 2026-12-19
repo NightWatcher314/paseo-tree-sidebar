@@ -167,14 +167,18 @@ function dedupeCap(items: readonly string[], cap: number): string[] {
   return out.reverse();
 }
 
+/** Group folds once saved separately for the pinned copy of a row. Both copies now share one key. */
+const PINNED_COPY_FOLD = /^pin:(?=(?:closed|run|panels):)/;
+
 export function normalizeCollapseState(state: SidebarCollapseState): SidebarCollapseState {
-  const expanded = new Set(state.expandedNodes);
+  const expandedNodes = state.expandedNodes.map((key) => key.replace(PINNED_COPY_FOLD, ""));
+  const expanded = new Set(expandedNodes);
   // A key cannot be both expanded and collapsed; collapsed list is filtered against expanded.
   const collapsedNodes = state.collapsedNodes.filter((k) => !expanded.has(k));
   const topPins = dedupeCap(state.topPins ?? [], MAX_SAVED_NODE_OVERRIDES);
   return {
     collapsedProjects: dedupeCap(state.collapsedProjects, MAX_SAVED_NODE_OVERRIDES),
-    expandedNodes: dedupeCap(state.expandedNodes, MAX_SAVED_NODE_OVERRIDES),
+    expandedNodes: dedupeCap(expandedNodes, MAX_SAVED_NODE_OVERRIDES),
     collapsedNodes: dedupeCap(collapsedNodes, MAX_SAVED_NODE_OVERRIDES),
     levelPins: dedupeCap(state.levelPins ?? [], MAX_SAVED_NODE_OVERRIDES),
     topPins,

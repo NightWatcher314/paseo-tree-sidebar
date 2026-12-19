@@ -140,10 +140,7 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
         "./row": { DragItem: "DragItem" },
         "./batch-row": { SessionBatchRow: "SessionBatchRow" },
         "./running": {
-          runningFoldKeys: (nodeKey: string, pinned: boolean) => {
-            const base = `${pinned ? "pin:" : ""}run:${nodeKey}`;
-            return { opened: `${base}:open`, closed: `${base}:closed` };
-          },
+          runningFoldKeys: (nodeKey: string) => ({ opened: `run:${nodeKey}:open`, closed: `run:${nodeKey}:closed` }),
           useRunning: () => [],
           RunningRow: "RunningRow",
           RunningMoreRow: "RunningMoreRow",
@@ -231,7 +228,8 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
     assert.equal(findElements(mLeaf.tree(), el => el.type === "WorkspacePanels")[0].props.focusedTerminalId, "t1");
     assert.equal(findElements(mLeaf.tree(), el => el.type === "WorkspaceRow")[0].props.panelFocused, true);
     mLeaf.update({ ...leaf, ctx: { ...ctxRows, pinnedScope: true } });
-    assert.equal(findElements(mLeaf.tree(), el => el.type === "WorkspacePanels")[0].props.open, false);
+    assert.equal(findElements(mLeaf.tree(), el => el.type === "WorkspacePanels")[0].props.open, true,
+      "a pinned copy shares the panel fold");
     mLeaf.update(leaf);
 
     // Toggling folds the terminal rows using the shared run:<key>:closed fold key.

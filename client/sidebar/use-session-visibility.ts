@@ -105,27 +105,29 @@ export function useSessionVisibility({
       map.set(`proj:${project}`, cap(`proj:${project}`, activeRoots));
       if (inactive.length) map.set(`inactive:${project}`, cap(`inactive:${project}`, inactive));
     }
-    // Each surface owns its pagination. Only visible pin roots need a second set of pages.
-    const walkChildren = (nodes: readonly TreeNode[], pinned: boolean) => {
+    // A node has one page per list wherever it is drawn. Visible pin roots reuse the entries of
+    // their project copy and only add the ones their project does not display.
+    const walkChildren = (nodes: readonly TreeNode[]) => {
       for (const node of nodes) {
         if (!node.children.length) continue;
+        const key = `node:${node.key}`;
+        if (map.has(key)) continue;
         const partition = closed.get(node.key);
-        const key = `${pinned ? "pin:" : ""}node:${node.key}`;
         map.set(key, cap(key, partition?.regular ?? node.children));
         if (partition?.closed.length) {
-          const group = closedGroupKey(node.key, pinned);
+          const group = closedGroupKey(node.key);
           map.set(group, cap(group, partition.closed));
         }
-        walkChildren(node.children, pinned);
+        walkChildren(node.children);
       }
     };
-    for (const block of displayBlocks) walkChildren(block.roots, false);
+    for (const block of displayBlocks) walkChildren(block.roots);
     if (visiblePins) {
       for (const { group } of visiblePins.sections) {
         const rows = map.get(`pins:${group.id}`)?.visible;
-        if (rows) walkChildren(rows, true);
+        if (rows) walkChildren(rows);
       }
-      walkChildren(visiblePins.loose.map((item) => item.node), true);
+      walkChildren(visiblePins.loose.map((item) => item.node));
     }
     return map;
   }, [displayBlocks, visiblePins, projectPartitionsMap, workspaceStatus, chosen, closed, filtering,
@@ -171,7 +173,7 @@ export function useSessionVisibility({
   }, []);
 
   const visibleRowKeys = useMemo(() => {
-    // Use the same caps as Node, including the independent "closed" pages under a pin.
+    // Use the same caps as Node. A pin lists every root and shares the pages below them.
     const page = (pinned: boolean) => (key: string, nodes: readonly TreeNode[]) => {
       if (key.startsWith("proj:")) {
         if (pinned) return nodes;
@@ -180,8 +182,8 @@ export function useSessionVisibility({
         const inactive = groupCapsMap.get(`inactive:${project}`);
         return inactive && collapse.isGroupOpen(`idle:${project}`) ? [...rows, ...inactive.visible] : rows;
       }
-      const rows = groupCapsMap.get(pinned ? `pin:${key}` : key)?.visible ?? nodes;
-      const group = closedGroupKey(key.slice(5), pinned);
+      const rows = groupCapsMap.get(key)?.visible ?? nodes;
+      const group = closedGroupKey(key.slice(5));
       const extra = groupCapsMap.get(group);
       return extra && collapse.isGroupOpen(group) ? [...rows, ...extra.visible] : rows;
     };
