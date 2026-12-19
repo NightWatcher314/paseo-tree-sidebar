@@ -135,6 +135,8 @@ export interface Ctx {
   activeWorkspaceProject: KeyedStore<boolean>;
   /** Project key → root node key on the active path (for collapsed projects and older-root exemption). */
   activeProjectRoot: KeyedStore<string>;
+  /** Project key → root node keys currently holding running, waiting, or needs-input work. */
+  runningProjectRoots: KeyedStore<readonly string[]>;
   /** Parent node key → direct child node key on the active path (for collapsed branches). */
   activeNodeChild: KeyedStore<string>;
   /** True for the currently focused running-item tab key (`subagentTabKey` or `backgroundWorkTabKey`), so only that row re-renders. */

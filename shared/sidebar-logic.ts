@@ -87,18 +87,24 @@ export function computeActivePath(
 
 /**
  * When a project is open, all its roots show.
- * When collapsed, only root subtrees on the active path show (if keepActiveVisible is enabled).
+ * When collapsed, keeps roots on the active path (if keepActiveVisible) and/or running roots
+ * (if runningRootKeys is provided).
  */
 export function visibleRootsForProject(
   project: ProjectTree,
   isOpen: boolean,
   activePath: ActivePath,
   keepActiveVisible: boolean,
+  runningRootKeys?: ReadonlySet<string>,
 ): readonly TreeNode[] {
   if (isOpen) return project.roots;
-  if (!keepActiveVisible || !activePath.ancestorProjects.has(project.projectKey)) return [];
+  const showActive = keepActiveVisible && activePath.ancestorProjects.has(project.projectKey);
+  const showRunning = Boolean(runningRootKeys && runningRootKeys.size > 0);
+  if (!showActive && !showRunning) return [];
   return project.roots.filter(
-    (root) => root.key === activePath.activeNodeKey || activePath.ancestorNodes.has(root.key),
+    (root) =>
+      (showActive && (root.key === activePath.activeNodeKey || activePath.ancestorNodes.has(root.key))) ||
+      Boolean(runningRootKeys?.has(root.key)),
   );
 }
 
