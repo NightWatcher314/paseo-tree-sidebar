@@ -140,6 +140,7 @@ import { useSessionVisibility } from "./sidebar/use-session-visibility";
 import { useTreeData, visibleAgent, visibleWorkspace } from "./sidebar/use-tree-data";
 import { useSessionStatus } from "./sidebar/use-session-status";
 import { SessionTimeBridge } from "./sidebar/session-time-bridge";
+import { OverlayScrollbar } from "./sidebar/overlay-scrollbar";
 import type { SessionTime } from "../shared/session-time";
 import { Node } from "./tree/node";
 import { ProjectBlock } from "./tree/project";
@@ -994,6 +995,7 @@ export function NestedSidebar(
         }}
       />
     ) : null}
+    <View style={{ flex: 1 }}>
     <View ref={frameRef} style={{ flex: 1 }} {...(compact ? undefined : listResponder)}>
     <ScrollView
       ref={scrollRef}
@@ -1108,6 +1110,8 @@ export function NestedSidebar(
       )}
       {focused || filtering || order.hidden.length === 0 ? null : <HiddenProjects hidden={order.hidden} p={p} />}
     </ScrollView>
+    </View>
+    {Platform.OS === "web" ? <OverlayScrollbar scrollRef={scrollRef} p={p} /> : null}
     </View>
     {selectionActive ? (
       <BatchActionBar
