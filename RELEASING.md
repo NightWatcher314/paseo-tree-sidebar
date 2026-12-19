@@ -30,5 +30,3 @@ installed Paseo CLI; restart the daemon (`paseo restart`) and update again.
 4. Registry: Git listings do not update themselves. While a review PR is open, reply on it with
    the new tag and commit; after the listing is published, submit the update with the
    "Submit a plugin" form at `github.com/getpaseo/plugins` (title "Update Tree Sidebar to v<version>").
-
-The release process of the upstream project this began from (Mr-DooSun/atrium) does not apply here.

@@ -7,6 +7,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Changed
+
+- The overview no longer carries the note on switching from Atrium.
+
 ## [0.21.0] - 2026-12-20
 
 ### Changed
