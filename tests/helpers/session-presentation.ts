@@ -21,6 +21,7 @@ export const rowPresentation = loadClient("client/tree/row.tsx", [], {
     "../marks": marks,
     "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
     "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+    "./fold-chevron": { FoldChevron: "FoldChevron" },
   },
 });
 

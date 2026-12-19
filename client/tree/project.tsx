@@ -20,7 +20,7 @@ import {
   IDLE_CONTINUES,
   EMPTY_MID_TRAIL,
 } from "./context";
-import { DragItem, Row, titleStyle, Glyph, HoverButton, useDragSource, useRowHover } from "./row";
+import { DragItem, Row, titleStyle, FoldGlyph, Glyph, HoverButton, useDragSource, useRowHover } from "./row";
 import { SessionBatchRow } from "./batch-row";
 import { Node } from "./node";
 import { headingIconSize, SectionHeading } from "./section-heading";
@@ -199,7 +199,7 @@ export function FoldGroupRow({
     >
       {(hovered) => (
         <>
-          <Glyph name={open ? "ChevronDown" : "ChevronRight"} ctx={ctx} />
+          <FoldGlyph open={open} ctx={ctx} />
           <Text numberOfLines={1} style={{ ...titleStyle(ctx, hovered), color: hovered ? p.foreground : p.muted }}>
             {label}
           </Text>

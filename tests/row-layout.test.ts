@@ -21,6 +21,10 @@ const { PreviewRowView } = loadClient<Any>("client/sidebar/live-preview.tsx", ["
   },
 });
 
+/** Icon names as drawn; the fold arrow is one turning ChevronRight. */
+const iconNames = (tree: unknown) => findAll(tree, (el) => el.type === "Icon" || el.type === "FoldChevron")
+  .map((el) => el.type === "FoldChevron" ? (el.props.open ? "ChevronDown" : "ChevronRight") : el.props.name);
+
 const p = { muted: "m", foreground: "f", accent: "a", success: "s", danger: "d", hover: "h", guide: "g", worktrees: ["w"] };
 
 function render(settings: Partial<SidebarSettings>, row: Record<string, unknown>) {
@@ -194,7 +198,7 @@ test("alerts sit beside progress, schedules get a calendar and idle workspaces k
   assert.equal(calendars(render({}, 1)).length, 1);
   assert.equal(calendars(render({ waitingCount: 1 }, 1)).length, 0);
   const idle = render({});
-  assert.equal(findAll(idle, (el) => el.props.name === "ChevronRight").length, 1);
+  assert.deepEqual(iconNames(idle), ["ChevronRight"]);
   assert.equal(findAll(idle, (el) => el.type === "StatusGlyph" || el.props.style?.width === 6).length, 0);
 });
 
@@ -210,7 +214,7 @@ test("a scheduled workspace with a request and a failure uses one surface and ke
   assert.deepEqual(marks.map(el => [el.props.mark.bucket, textOf(CountedMark(el.props))]), [
     ["needs_input", "1"], ["failed", "1"],
   ]);
-  assert.deepEqual(findAll(button, el => el.type === "Icon").map(el => el.props.name), ["ChevronRight"]);
+  assert.deepEqual(iconNames(button), ["ChevronRight"]);
   assert.equal(button.props.accessibilityLabel, "expandChildren · chatActivityCount · chatActivityCount · scheduledCount");
   assert.equal(findAll(button, el => el.type === "Pressable").length, 1);
   assert.equal(findAll(button, el => el.props.style?.backgroundColor).length, 0);
@@ -230,7 +234,7 @@ test("progress coexists with both alerts and suppresses secondary states, includ
   assert.deepEqual(findAll(busy, el => el.type === "CountedMark").map(el => el.props.mark.bucket), ["needs_input", "failed"]);
   assert.equal(findAll(busy, el => el.type === "StatusRing").length, 1);
   assert.equal(findAll(busy, el => el.type === "StatusGlyph").length, 0);
-  assert.deepEqual(findAll(busy, el => el.type === "Icon").map(el => el.props.name), ["ChevronDown"]);
+  assert.deepEqual(iconNames(busy), ["ChevronDown"]);
   assert.equal(textOf(busy), "3");
   const waiting = render({ waitingCount: 1 });
   assert.equal(findAll(waiting, el => el.props.bucket === "waiting").length, 1);
@@ -262,8 +266,8 @@ test("workspace capsules expose one fold target, including idle, running, waitin
         assert.equal(mark.props.mark.bucket, state.needsCount ? "needs_input" : "attention");
         assert.equal(mark.props.mark.count, 2);
       }
-      const arrows = findAll(button, (el) => el.type === "Icon" && el.props.name.startsWith("Chevron"));
-      assert.deepEqual(arrows.map((el) => el.props.name), [open ? "ChevronDown" : "ChevronRight"]);
+      const arrows = iconNames(button).filter((name) => name.startsWith("Chevron"));
+      assert.deepEqual(arrows, [open ? "ChevronDown" : "ChevronRight"]);
       let stops = 0;
       button.props.onPress({ stopPropagation: () => { stops++; } });
       assert.equal(stops, 1);

@@ -822,9 +822,9 @@ describe("8. P0 + P1 client rendering optimizations", () => {
     assert.deepEqual(plain(second.unreadInProject("p1")), ["a2"]);
   });
 
-  test("Row skips Animated.View when opacity is 1 and DragItem reads only its own dragItems key", () => {
+  test("Row skips Animated.View unless revealed and DragItem reads only its own dragItems key", () => {
     const subscribedKeys: string[] = [];
-    let revealOpacity: unknown = 1;
+    let reveal: unknown = null;
     const baseReact = createReact();
     const { Row, DragItem } = loadClient<Any>("client/tree/row.tsx", [], {
       react: { ...baseReact.react, useContext: () => null },
@@ -841,7 +841,7 @@ describe("8. P0 + P1 client rendering optimizations", () => {
             return store.get(key);
           },
         },
-        "./reveal": { useReveal: () => revealOpacity },
+        "./reveal": { useReveal: () => reveal },
         "./hover-card": { RowCard: "RowCard", useRowCard: () => ({ open: false, hovered: false, hover: {} }) },
         "../sidebar/context-menu": { ContextMenuArea: "ContextMenuArea" },
         "./context": {
@@ -871,11 +871,11 @@ describe("8. P0 + P1 client rendering optimizations", () => {
     };
 
     const restingRow = Row({ depth: 0, active: false, label: "A", onPress() {}, ctx: baseCtx, children: () => null });
-    assert.equal(findAll(restingRow, (el) => el.type === "AnimatedView").length, 0, "opacity=1 skips Animated.View");
+    assert.equal(findAll(restingRow, (el) => el.type === "AnimatedView").length, 0, "no reveal skips Animated.View");
 
-    revealOpacity = { __animatedValue: 0.4 };
+    reveal = { opacity: { __animatedValue: 0.4 }, translateY: { __animatedValue: -2 } };
     const fadingRow = Row({ depth: 0, active: false, label: "A", onPress() {}, ctx: baseCtx, children: () => null });
-    assert.equal(findAll(fadingRow, (el) => el.type === "AnimatedView").length, 1, "animated opacity mounts Animated.View");
+    assert.equal(findAll(fadingRow, (el) => el.type === "AnimatedView").length, 1, "a reveal mounts Animated.View");
 
     const dragged = DragItem({ target: { group: "grp", key: "rowA" }, inset: 12, ctx: baseCtx, children: "body" });
     assert.deepEqual(plain(dragged.props.style.transform), [{ translateY: 24 }]);
@@ -1524,7 +1524,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
             return store.get(key);
           },
         },
-        "./reveal": { useReveal: () => 1 },
+        "./reveal": { useReveal: () => null },
         "./hover-card": { RowCard: "RowCard", useRowCard: () => ({ ref: { current: null }, open() {}, close() {}, anchor: null }) },
         "../sidebar/context-menu": { ContextMenuArea: "ContextMenuArea" },
         "./context": {

@@ -5,7 +5,7 @@ import { closedArchiveKeys, type ClosedPartition } from "../../shared/closed-ses
 import type { ContextMenuItem } from "../sidebar/context-menu";
 import { extText } from "../sidebar/ext-strings";
 import { DAY_MS, type Ctx } from "./context";
-import { Glyph, Row, titleStyle } from "./row";
+import { FoldGlyph, Row, titleStyle } from "./row";
 
 export function ClosedGroupRow({
   parentKey,
@@ -65,7 +65,7 @@ export function ClosedGroupRow({
     >
       {(hovered) => (
         <>
-          <Glyph name={open ? "ChevronDown" : "ChevronRight"} ctx={ctx} />
+          <FoldGlyph open={open} ctx={ctx} />
           <Text numberOfLines={1} style={{ ...titleStyle(ctx, hovered), color: hovered ? p.foreground : p.muted }}>
             {label}
           </Text>

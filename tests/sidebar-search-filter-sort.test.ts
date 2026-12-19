@@ -864,7 +864,7 @@ describe("Row ancestor dimming while filtering", () => {
           useTranslation: () => ({ t: (k: string) => k }),
         },
         "@getpaseo/plugin/client/ui": { Icon: "Icon" },
-        "./reveal": { useReveal: () => 1 },
+        "./reveal": { useReveal: () => null },
         "./hover-card": { RowCard: "RowCard", useRowCard: () => ({ ref: () => {}, anchor: null, open() {}, close() {} }) },
         "../look": {
           selectionColors: () => ({ barColor: null, borderColor: "transparent", backgroundColor: "#111" }),

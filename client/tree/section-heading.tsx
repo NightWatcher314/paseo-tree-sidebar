@@ -8,6 +8,7 @@ import type { Activity } from "../../shared/workspace-activity";
 import type { Palette } from "../look";
 import { HostMark, WorkspaceActivityMark } from "../marks";
 import { HOST_FONT_FAMILY } from "../web";
+import { FoldChevron } from "./fold-chevron";
 
 const HOST_ICON_BUMP = 2;
 export const headingIconSize = (g: SidebarGeometry) => Math.max(14, Math.min(20, g.titleFontSize + 2));
@@ -25,7 +26,7 @@ export function SectionHeading({
   host?: boolean;
 }) {
   const chevron = open === undefined ? null : (
-    <Icon name={open ? "ChevronDown" : "ChevronRight"} size={14} color={p.muted} />
+    <FoldChevron open={open} size={14} color={p.muted} />
   );
   return (
     <>
