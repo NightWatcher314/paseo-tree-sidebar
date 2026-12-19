@@ -7,6 +7,8 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-20
+
 ### Changed
 
 - Animate folding: every fold arrow turns between right and down, and rows revealed by an unfold slide down a few pixels as they fade in. Collapsing stays instant, and the system's reduced-motion setting turns both off (#41).
@@ -631,7 +633,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.20.1...HEAD
+[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.21.0
 [0.20.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.20.1
 [0.20.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.20.0
 [0.19.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.19.0
