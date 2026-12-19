@@ -1,5 +1,5 @@
 // One node of the tree with the rows under it, and its copy in the pinned section.
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { closedGroupKey, type ClosedPartition } from "../../shared/closed-sessions";
 import { ranksWorkspaceChats, type CappedSessionsResult } from "../../shared/sidebar-logic";
 import { type TreeNode } from "../../shared/tree";
@@ -55,7 +55,8 @@ export const Node = memo(function Node({
     : node.kind === "agent" && hasChildren && ctx.settings.keepActiveVisibleWhenCollapsed && activeChildKey !== null
       ? node.children.filter((child) => child.key === activeChildKey)
       : NO_NODES;
-  const childBatchKey = `${ctx.pinnedScope ? "pin:" : ""}node:${node.key}`;
+  // Fold, page and group keys follow the node. A pinned copy reads the same entries.
+  const childBatchKey = `node:${node.key}`;
   const cappedChildren = useKeyed(ctx.groupCaps, open && hasChildren ? childBatchKey : "") ?? null;
   const visibleChildren = cappedChildren?.visible ?? rawVisibleChildren;
   const hasVisibleChildren = visibleChildren.length > 0;
@@ -88,7 +89,6 @@ export const Node = memo(function Node({
     }
     return { active, failedCount, scheduledCount };
   }, [running]);
-  const [showAllRunning, setShowAllRunning] = useState(false);
   const workspaceKey = node.kind === "workspace" && ctx.settings.terminalDisplay === "rows" ? node.key : "";
   const workspaceTerminals = useKeyed(ctx.workspaceTerminals, workspaceKey);
   const terminalItems = useMemo(
@@ -108,7 +108,7 @@ export const Node = memo(function Node({
   // A row with nested sessions folds its running work and workspace terminals with them.
   // A row without folds them on its own: open by default while something works or a terminal is
   // open, folded when it only waits (a heartbeat).
-  const runningKeys = runningFoldKeys(node.key, ctx.pinnedScope);
+  const runningKeys = runningFoldKeys(node.key);
   const ownDefaultOpen = runningOpenByDefault(running) || terminalRowCount > 0 || tabCount > 0;
   const ownWatchKey = (ownItemCount > 0 || tabCount > 0) && !hasChildren ? (ownDefaultOpen ? runningKeys.closed : runningKeys.opened) : "";
   const ownGroupFlag = useKeyed(ctx.groupOpen, ownWatchKey) === true;
@@ -129,12 +129,13 @@ export const Node = memo(function Node({
       : running;
   }, [listedMain, expanded, keepFocusedSubagentOpen, mergedMain, counts.scheduledCount, running, focusedEntryKey]);
   const runningShown = rows.length > 0;
-  const panelGroup = expanded && (terminalRowCount || tabCount)
-    ? `${ctx.pinnedScope ? "pin:" : ""}panels:${node.key}` : "";
+  const panelGroup = expanded && (terminalRowCount || tabCount) ? `panels:${node.key}` : "";
   const panelsOpen = useKeyed(ctx.groupOpen, panelGroup) === true;
   const focusedTerminalId = useKeyed(ctx.focusedTerminal, panelsOpen && terminalRowCount ? workspaceKey : "");
   const activeWorkspace = useKeyed(ctx.activeRow, panelsOpen && tabs?.focusedTabId ? node.key : "");
   const focusedTabId = activeWorkspace ? tabs?.focusedTabId ?? undefined : undefined;
+  const runningAll = rows.length > ctx.settings.maxRunningRows ? `run-all:${node.key}` : "";
+  const showAllRunning = useKeyed(ctx.listPages, runningAll) === 1;
   const capped = showAllRunning
     ? { visible: rows, hidden: 0 }
     : capEntries(rows, ctx.settings.maxRunningRows, focusedEntryKey);
@@ -176,7 +177,7 @@ export const Node = memo(function Node({
         : null}
       {runningShown && capped.hidden > 0 ? (
         <TrailContext.Provider value={{ continues: childContinues, last: !hasRowsAfterRunning }}>
-          <RunningMoreRow hidden={capped.hidden} depth={depth + 1} onPress={() => setShowAllRunning(true)} ctx={ctx} />
+          <RunningMoreRow hidden={capped.hidden} depth={depth + 1} onPress={() => ctx.setListPage(runningAll, 1)} ctx={ctx} />
         </TrailContext.Provider>
       ) : null}
       {hasVisibleChildren ? (
@@ -210,7 +211,7 @@ interface ChildListProps {
   ctx: Ctx;
 }
 
-/** Both lists use the same batching and connector geometry, with independent limits. */
+/** Regular and Closed children use the same batching and connector geometry, each with its own limit. */
 const ChildRows = memo(function ChildRows({
   nodes, capped, batchKey, group, depth, continues, last, ctx,
 }: ChildListProps & {
@@ -264,7 +265,7 @@ const ChildRows = memo(function ChildRows({
 const ClosedGroup = memo(function ClosedGroup({
   parentKey, partition, depth, continues, ctx,
 }: ChildListProps & { parentKey: string; partition: ClosedPartition }) {
-  const groupKey = closedGroupKey(parentKey, ctx.pinnedScope);
+  const groupKey = closedGroupKey(parentKey);
   const open = useKeyed(ctx.groupOpen, groupKey) === true;
   const capped = useKeyed(ctx.groupCaps, open ? groupKey : "");
   const childContinues = useMemo(() => [...continues, false], [continues]);

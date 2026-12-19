@@ -228,7 +228,9 @@ test("panel navigation keeps the group, count, order and active page stable", ()
   const tabs = projectWorkspaceTabs(layout(...Array.from({ length: 27 }, (_, i) =>
     tab("paseo/file", String(i), "docs/" + i + ".md"))))!.items;
   const opened: string[] = [], toggled: string[] = [];
-  const ctx = { activeRow: new Map(), p: {}, openWorkspaceTab: (_ws: WorkspaceRef, id: string) => opened.push(id),
+  const pages = new Map<string, number>();
+  const ctx = { activeRow: new Map(), p: {}, listPages: pages,
+    setListPage: (key: string, value: number) => { pages.set(key, value); }, openWorkspaceTab: (_ws: WorkspaceRef, id: string) => opened.push(id),
     workspaceRefs: new Map([[ref.key, ref]]), settings: { maxRunningRows: 5 },
     toggleGroup: (key: string) => toggled.push(key) };
   const terminal = { ref: { key: "term", id: "shell" } };
@@ -248,6 +250,7 @@ test("panel navigation keeps the group, count, order and active page stable", ()
   const files = () => children(list.tree(), "WorkspaceTabRow").map(el => el.props);
   assert.equal(files()[1]!.focused, true);
   children(list.tree(), "Row")[0]!.props.onPress();
+  list.update(panel);
   assert.deepEqual(files().map(row => row.item.id), ["24", "25", "26"]);
   WorkspaceTabRow(files()[1]!).props.onPress();
   list.update({ ...panel, focusedTabId: "25" });

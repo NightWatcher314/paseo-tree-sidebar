@@ -13,8 +13,9 @@ export interface ClosedPartition {
   readonly viewedChildKey?: string;
 }
 
-export function closedGroupKey(parentKey: string, pinned: boolean): string {
-  return `${pinned ? "pin:" : ""}closed:${parentKey}`;
+/** One fold and one page per parent, wherever its rows are drawn. */
+export function closedGroupKey(parentKey: string): string {
+  return `closed:${parentKey}`;
 }
 
 export function sameClosedPartition(a: ClosedPartition, b: ClosedPartition): boolean {

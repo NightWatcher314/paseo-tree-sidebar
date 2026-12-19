@@ -2,6 +2,10 @@
 
 [Current behavior](OVERVIEW.md) · [中文说明](OVERVIEW.zh-CN.md) · [Design principles](docs/principles.md)
 
+## Design rules
+
+Before changing what a row shows, how it is counted or where it is placed, read [docs/principles.md](docs/principles.md). A change that conflicts with a principle needs the owner's confirmation first.
+
 ## Architecture & Performance Rules
 
 Before modifying `client/` state, hooks, or tree rendering, read [docs/architecture-performance.md](docs/architecture-performance.md).

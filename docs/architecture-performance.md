@@ -27,7 +27,7 @@ Client state is strictly partitioned by update frequency and blast radius:
 | :--- | :--- | :--- | :--- |
 | **1. Stabilized Host Boundaries** | `settings`, `g` (geometry), `p` (palette) | Value-comparison refs (`sameSidebarSettings` in `useSidebarSettingsValues`, `useStablePalette` in `client/look.ts`); `g` depends on density, font scale, base font size and whether host headings are visible | Recomputes only when an actual value changes |
 | **2. Cold Structural `Ctx`** | Tree topology (`blocks`, `*Refs`, `agentWorkspace`, `workspaceProject`), layout flags (`compact`, `selectionActive`, `canDragSessions`), stable store handles & callbacks | `useMemo` in `client/nested-sidebar.tsx` | Full tree when a structural prop changes |
-| **3. Per-Key Reactive Stores** | Active row/path, descendant summaries, urgency, pending permissions, background work, worktrees, terminals, lanes, branches below, batch caps, project partitions, project index, collapse/open state (`projectOpen`, `nodeOpen`, `groupOpen`), pins (`levelPinned`, `topPinned`), selection, drag offsets | Per-key bucketed `KeyedStore` (`client/keyed-store.ts`): `useKeyedStore`, `useDerivedKeyedStore`, `createKeyedStore`, `mapKeyedStoreKey` | **O(changed keys)** — only the 1–2 rows subscribed to changed keys re-render; `Ctx` stays identical |
+| **3. Per-Key Reactive Stores** | Active row/path, descendant summaries, urgency, pending permissions, background work, worktrees, terminals, lanes, branches below, batch caps, list pages (`listPages`), project partitions, project index, collapse/open state (`projectOpen`, `nodeOpen`, `groupOpen`), pins (`levelPinned`, `topPinned`), selection, drag offsets | Per-key bucketed `KeyedStore` (`client/keyed-store.ts`): `useKeyedStore`, `useDerivedKeyedStore`, `createKeyedStore`, `mapKeyedStoreKey` | **O(changed keys)** — only the 1–2 rows subscribed to changed keys re-render; `Ctx` stays identical |
 | **4. Headless Bridges & Ref Callbacks** | 60s worktree polling (`WorktreeBridge`), 30s retitle polling (`RetitleBridge`), terminal stream (`TerminalIndexWatcher`), provider sub-agents (`useProviderSubagents`), event handlers (`toggle*`, `moveProject`, `drag*`, `markRead`) | Null-rendering sibling components writing directly to `MutableKeyedStore` / ref stores; stable callbacks from `useRowActions` | **0 renders of `NestedSidebar`** for background polling, terminal churn, and sub-agent events |
 
 `useRowContext` compares the actual fields passed to rows by identity. Keep each input stable
@@ -120,7 +120,8 @@ Before merging any client change:
 - Grouping creation times lets last-input sorting reuse the primary chat order query.
   Other modes use a direct reference sort. An unrelated branch change preserves project aliases.
   A postorder pass scores each node once and retains nodes whose child order is unchanged.
-  Only pin roots actually displayed receive their independent nested pages.
+  Nested pages are keyed by node. A displayed pin root reuses its project copy's entries and
+  adds only those its project does not display.
 - Focus projects a branch from the sorted forest before hiding pinned roots or applying search.
   Each frame keeps local fold overrides and the previous filter, page limits and scroll offset.
   Pin changes still persist. The full forest owns manual order cleanup, even while focused.
@@ -163,7 +164,7 @@ Before merging any client change:
   tree membership. All other title, dirty and focus updates go to that workspace's keyed store.
   Never look up another host's workspace by local ID. Mount panel lists only
   when their group opens. Page all documents in sets of 24 and highlight the focused item
-  in place. Only the group header toggles disclosure. Keep panel counts separate from chat counts.
+  in place. The page and terminal batch live in `listPages` under the workspace key. Only the group header toggles disclosure. Keep panel counts separate from chat counts.
 - Bind a single archive review to its original target kind and host-scoped key. An identity
   change or unmount invalidates pending checks. A new snapshot of the same target stays valid.
 - `ranksWorkspaceChats` gives independent roots their own positions in Last activity order.
@@ -208,8 +209,16 @@ See [sidebar benchmarks](sidebar-benchmark.md) for the built-in comparison and l
   undo, skip it in inactive archives, and allow an explicit project pin to keep an empty workspace.
   Apply workspace priorities before capping. An explicit project pin keeps its slot in top-only mode.
   The project copy owns child drag registration. Neither placement changes native tabs.
-  The main tree and pinned section use the same node fold keys. Their closed groups and pages
-  remain independent. Range selection follows the visible pages, counting mirrored rows once.
+  The pinned section renders the same `Node` with `pinnedCtx`, which changes position only:
+  geometry, connectors, drag targets, the project name and the unpin control. Node folds,
+  child pages (`node:<key>`), Closed groups (`closed:<key>`), running-work folds
+  (`run:<key>:open|closed`) and panel groups (`panels:<key>`) are keyed by node, so both copies
+  read one entry. `listPages` holds the session-only positions that are not saved: all running
+  work shown, the panel page and the terminal batch. Never add a surface prefix to these keys.
+  `normalizeCollapseState` renames saved `pin:closed:`, `pin:run:` and `pin:panels:` folds to
+  the shared keys. Checkout lanes join neighbouring rows of a project, so the pinned section
+  omits them and each pinned row draws its own bar and full badge. Range selection follows the
+  visible pages, counting mirrored rows once.
 - `sidebar.state.change` applies gestures to the latest daemon state. The client serializes
   its pending gestures and reapplies them after each acknowledgement. The older whole-state
   RPC preserves group definitions when the payload omits them.

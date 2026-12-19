@@ -210,7 +210,7 @@ export interface Ctx {
   isChatProject(projectKey: string): boolean;
   /** Pre-partitioned `activeRoots` and `inactive` rows per `projectKey`, so `ProjectBlock` never re-filters. */
   projectPartitions: KeyedStore<ProjectPartition>;
-  /** Precomputed per-group `maxVisibleSessions` cap results, keyed by `proj:<key>`, `inactive:<key>`, `node:<key>`, or `pin:node:<key>`. */
+  /** Precomputed per-group `maxVisibleSessions` cap results, keyed by `proj:<key>`, `inactive:<key>`, `pins:<group>`, `node:<key>` or `closed:<key>`. */
   groupCaps: KeyedStore<CappedSessionsResult>;
   /** Reveals one more batch of hidden rows in `groupKey` (session-only memory state). */
   expandGroupBatch(groupKey: string, nodes: readonly TreeNode[], visibleKeys: ReadonlySet<string>): void;
@@ -218,6 +218,11 @@ export interface Ctx {
   expandGroupAll(groupKey: string, count: number): void;
   /** Collapses `groupKey` back to `settings.maxVisibleSessions`. */
   collapseGroupBatch(groupKey: string): void;
+  /** Session-only list positions kept per node so every copy of a row shows the same rows:
+   *  `run-all:<node>` (1 once all running work is listed), `panel-page:<workspace>` and
+   *  `panel-batches:<workspace>`. */
+  listPages: KeyedStore<number>;
+  setListPage(key: string, value: number): void;
   openContextMenu(
     title: string,
     x: number,
@@ -255,8 +260,9 @@ export interface Ctx {
   rootGroup(projectKey: string): string;
   /** True while at least one row is selected or explicit multi-select mode is active. */
   selectionActive: boolean;
-  /** True for the copy of a pinned row (and its nested rows) drawn in the pinned section: it folds
-   *  on its own, can move inside a custom pin group, and names its project. */
+  /** True for the copy of a pinned row (and its nested rows) drawn in the pinned section. It can
+   *  move inside a custom pin group and names its project. Position is all that differs: folds,
+   *  pages, groups, marks and counts are read by node key and match the copy under the project. */
   pinnedScope: boolean;
   /** Selected row keys (`true` when selected); toggling one row re-renders only that row. */
   selectedRows: KeyedStore<boolean>;

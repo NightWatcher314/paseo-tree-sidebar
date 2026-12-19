@@ -801,6 +801,12 @@ export function NestedSidebar(
   const levelPinnedStore = useDerivedKeyedStore(levelPinOrder, (map, key) => map.has(key));
   const topPinnedStore = useDerivedKeyedStore(topPinSet, (set, key) => set.has(key));
 
+  // Kept outside React state: paging one list re-renders only the copies of that row.
+  const listPages = useMemo(() => {
+    const store = createKeyedStore<number>();
+    return { store, set: (key: string, value: number) => { if (key) store.setMap(new Map(store.current()).set(key, value)); } };
+  }, []);
+
   const actions = useRowActions({
     hostLabel, projectsGroup: projectsGroupOf, isChatProject, rootGroup, toggleProject,
     toggleNode: collapse.toggleNode, toggleGroup: collapse.toggleGroup, setPins: collapse.setPins,
@@ -871,6 +877,8 @@ export function NestedSidebar(
     expandGroupBatch,
     expandGroupAll,
     collapseGroupBatch,
+    listPages: listPages.store,
+    setListPage: listPages.set,
     openContextMenu,
     canDragProjects,
     canDragSessions,
@@ -894,7 +902,8 @@ export function NestedSidebar(
     markUnread,
   });
 
-  // Placement changes, but workspace and chat fold state stay with their ref keys.
+  // Only placement changes. Folds, pages and groups stay with the node keys shared by both copies.
+  // Checkout lanes join neighbouring rows of a project, so a pin root draws its own bar and badge.
   // Top pins align with the outermost headings. Named groups add their own inset.
   const pinnedCtx: Ctx = useMemo(
     () => ({

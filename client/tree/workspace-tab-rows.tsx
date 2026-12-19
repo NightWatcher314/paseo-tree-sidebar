@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useTranslation, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -136,12 +136,17 @@ function tabPage(items: readonly WorkspaceTabItem[], requested: number) {
 }
 
 /** Focus changes the highlighted row, never the list order or page. */
-function PanelRows({ workspace, terminals, tabs, focusedTabId, focusedTerminalId, depth, continues, ctx }: PanelList & {
+function PanelRows({ workspaceKey, workspace, terminals, tabs, focusedTabId, focusedTerminalId, depth, continues, ctx }: PanelList & {
+  workspaceKey: string;
   workspace?: WorkspaceRef;
 }) {
   const { t } = useTranslation(workspaceTabText);
-  const [requestedPage, setPage] = useState(1);
-  const [batches, setBatches] = useState(1);
+  // The page and terminal batch follow the workspace, so a pinned copy shows the same rows.
+  const pageKey = `panel-page:${workspaceKey}`;
+  const batchKey = `panel-batches:${workspaceKey}`;
+  const requestedPage = useKeyed(ctx.listPages, pageKey) ?? 1;
+  const batches = useKeyed(ctx.listPages, batchKey) ?? 1;
+  const setPage = (destination: number) => ctx.setListPage(pageKey, destination);
   const { visible, page, pages } = tabPage(tabs, requestedPage);
   const limit = ctx.settings.maxRunningRows * batches;
   const hidden = limit > 0 && terminals.length > limit + 1 ? terminals.length - limit : 0;
@@ -168,7 +173,7 @@ function PanelRows({ workspace, terminals, tabs, focusedTabId, focusedTerminalId
       ))}
       {hidden > 0 ? (
         <TrailContext.Provider value={{ continues, last: !tabs.length }}>
-          <TerminalMoreRow hidden={hidden} depth={depth} onPress={() => setBatches(n => n + 1)} ctx={ctx} />
+          <TerminalMoreRow hidden={hidden} depth={depth} onPress={() => ctx.setListPage(batchKey, batches + 1)} ctx={ctx} />
         </TrailContext.Provider>
       ) : null}
       {workspace && visible.map((item, i) => (
@@ -203,7 +208,7 @@ export const WorkspacePanels = memo(function WorkspacePanels({
         </Row>
       </TrailContext.Provider>
       {open ? (
-        <PanelRows {...list} workspace={workspace} ctx={ctx} depth={depth + 1} continues={[...continues, !last]} />
+        <PanelRows {...list} workspaceKey={workspaceKey} workspace={workspace} ctx={ctx} depth={depth + 1} continues={[...continues, !last]} />
       ) : null}
     </>
   );
