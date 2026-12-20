@@ -49,6 +49,21 @@ export interface ProjectTree {
   readonly idle?: readonly TreeNode[];
 }
 
+/** Workspaces a root dispatched into, following chained dispatches once each. */
+export function linkedTargets(root: TreeNode, resolve: (key: string) => TreeNode | undefined): TreeNode[] {
+  const seen = new Set([root.key]);
+  const out: TreeNode[] = [];
+  const pending = root.kind === "workspace" ? [...(root.linkedWorkspaces ?? [])] : [];
+  while (pending.length) {
+    const target = resolve(pending.shift()!);
+    if (!target || seen.has(target.key)) continue;
+    seen.add(target.key);
+    out.push(target);
+    if (target.kind === "workspace") pending.push(...(target.linkedWorkspaces ?? []));
+  }
+  return out;
+}
+
 /** Index workspace and chat rows once for menus, workspace links and pins. */
 export function indexNodes(blocks: readonly ProjectTree[]): ReadonlyMap<string, TreeNode> {
   const map = new Map<string, TreeNode>();

@@ -19,6 +19,7 @@ import { type DragItemState, type NodeDescendantSummary } from "../../shared/sid
 import { type Palette } from "../look";
 import type { ScheduledTask } from "../../shared/heartbeat-index";
 import type { Activity } from "../../shared/workspace-activity";
+import type { LinkedActivity } from "../../shared/session-status";
 import type { Bucket } from "../look";
 import { type ProviderSubagents } from "../running-items";
 import { type KeyedStore } from "../keyed-store";
@@ -177,6 +178,8 @@ export interface Ctx {
   /** Aggregated descendant running/active/urgency summaries computed once at top level; rows read
    *  their own key (`useKeyed`) so a status change re-renders only the rows it touches. */
   descendantSummary: KeyedStore<NodeDescendantSummary>;
+  /** Running, needs-input and failed sessions in the workspaces a root dispatched into. */
+  linkedActivity: KeyedStore<LinkedActivity>;
   /** Only matching descendants, for the fold button during search. */
   searchSummary: KeyedStore<NodeDescendantSummary>;
   /** Alert and progress counts in workspaces, by project. */

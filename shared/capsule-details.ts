@@ -1,5 +1,5 @@
 import type { ScheduledTask } from "./heartbeat-index";
-import type { TreeNode } from "./tree";
+import { linkedTargets, type TreeNode } from "./tree";
 import type { SidebarBucket } from "./session-status";
 import { isWaitingEntry, type RunningEntry } from "./running-items";
 
@@ -12,13 +12,15 @@ export interface ScheduledDetail extends ScheduledTask {
   readonly entry?: Extract<RunningEntry, { type: "background" }>;
 }
 
-/** The same population as capsuleCounts: every descendant, plus this agent's own work. */
+/** The same population as capsuleCounts: every descendant, this agent's own work, and urgent
+ * sessions in the workspaces it dispatched into. */
 export function groupCapsuleItems(
   parent: TreeNode,
   bucket: (agentKey: string) => SidebarBucket | undefined,
   closed: (agentKey: string) => boolean | undefined,
   entries: readonly RunningEntry[],
   timers: readonly ScheduledTask[] = [],
+  resolve: (key: string) => TreeNode | undefined = () => undefined,
 ) {
   const groups: Record<DetailBucket, DetailItem[]> = {
     needs_input: [], failed: [], running: [], waiting: [], attention: [],
@@ -40,6 +42,16 @@ export function groupCapsuleItems(
     node.children.forEach(visit);
   }
   parent.children.forEach(visit);
+  // Dispatched workspaces belong to their own project. List only what needs a look.
+  function visitLinked(node: TreeNode) {
+    const agentKey = node.contextOnly ? null : node.kind === "agent" ? node.key : node.agentKey;
+    const status = agentKey ? bucket(agentKey) : undefined;
+    if (agentKey && (status === "running" || status === "needs_input" || status === "failed")) {
+      groups[status].push({ kind: "session", key: node.key, node, agentKey });
+    }
+    node.children.forEach(visitLinked);
+  }
+  linkedTargets(parent, resolve).forEach(visitLinked);
   // Folded chats have directory data only. An expanded chat can also supply the live task.
   const parentKey = parent.kind === "agent" ? parent.key : parent.agentKey ?? parent.primaryAgentKey;
   const scheduled: ScheduledDetail[] = [];

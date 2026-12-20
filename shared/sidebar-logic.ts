@@ -3,7 +3,7 @@
 import type { TreeNode, ProjectTree } from "./tree";
 import type { Activity } from "./workspace-activity";
 import type { SidebarSortMode } from "./sidebar-settings";
-import { displayBucket, type AgentStatusEntry, type FilterStatusBucket, type NodeDescendantSummary, type SidebarBucket } from "./session-status";
+import { displayBucket, type AgentStatusEntry, type FilterStatusBucket, type LinkedActivity, type NodeDescendantSummary, type SidebarBucket } from "./session-status";
 export { FILTER_STATUS_BUCKETS, type FilterStatusBucket } from "./session-status";
 
 export interface NodeMeta {
@@ -523,6 +523,8 @@ export interface WorkspaceGrouping {
   agentStatus: ReadonlyMap<string, AgentStatusEntry>;
   descendantSummary: ReadonlyMap<string, NodeDescendantSummary>;
   workspaceStatus: ReadonlyMap<string, Activity>;
+  /** A root stays active while a workspace it dispatched into needs a look. */
+  linkedActivity?: ReadonlyMap<string, LinkedActivity>;
   isOlderRoot(key: string): boolean;
   isLevelPinned(key: string): boolean;
   isChatProject(key: string): boolean;
@@ -531,13 +533,14 @@ export interface WorkspaceGrouping {
 
 /** The list, inactive preview and order editor must agree even while a search hides the group. */
 export function partitionWorkspaceRoots(block: ProjectTree, options: WorkspaceGrouping) {
-  const { agentStatus, descendantSummary, workspaceStatus, isOlderRoot, isLevelPinned, isTopPinned } = options;
+  const { agentStatus, descendantSummary, workspaceStatus, linkedActivity, isOlderRoot, isLevelPinned, isTopPinned } = options;
   const inactive: TreeNode[] = [];
   const activeRoots: TreeNode[] = [];
   for (const node of block.roots) {
     const key = node.key;
     const quiet = isOlderRoot(key)
-      && !isLevelPinned(key) && !isTopPinned(key) && !isNodeUrgentForCap(node, agentStatus, descendantSummary, workspaceStatus)
+      && !isLevelPinned(key) && !isTopPinned(key) && !linkedActivity?.has(key)
+      && !isNodeUrgentForCap(node, agentStatus, descendantSummary, workspaceStatus)
       && !isNodeUnreadForCap(node, agentStatus, descendantSummary);
     (quiet ? inactive : activeRoots).push(node);
   }

@@ -549,6 +549,13 @@ export function RowCapsule({
   ctx: Ctx;
 }) {
   const nested = summary?.totalCount ?? 0;
+  const linked = useKeyed(ctx.linkedActivity, ctx.filtering ? "" : node.key);
+  const counted = summary && linked ? {
+    ...summary,
+    runningCount: summary.runningCount + linked.runningCount,
+    needsCount: summary.needsCount + linked.needsCount,
+    failedCount: summary.failedCount + linked.failedCount,
+  } : summary;
   const entries = useKeyed(ctx.schedules, nested || running?.count ? node.key : "");
   const scheduled = Math.max(entries?.length ?? 0, running?.scheduledCount ?? 0);
   if (!nested && !running?.count && !running?.tabCount) return null;
@@ -559,7 +566,7 @@ export function RowCapsule({
       scheduled={scheduled}
       hideCalendar={open && mainVisible && node.kind === "workspace" && entries?.length === 1 &&
         entries[0]!.agentKey === node.primaryAgentKey}
-      summary={summary}
+      summary={counted}
       running={running}
       open={nested ? open : (running?.open ?? false)}
       p={ctx.p}

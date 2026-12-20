@@ -1,7 +1,7 @@
 // The session mark, filter, and descendant counters all use the same display bucket.
 // Lifecycle flags remain independent so an agent paused for input still blocks archival.
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
-import type { ProjectTree, TreeNode } from "./tree";
+import { linkedTargets, type ProjectTree, type TreeNode } from "./tree";
 
 export const FILTER_STATUS_BUCKETS = ["running", "waiting", "needs_input", "attention", "failed"] as const;
 export type FilterStatusBucket = (typeof FILTER_STATUS_BUCKETS)[number];
@@ -202,6 +202,44 @@ export function computeDescendantSummaries(
   }
 
   return summaries;
+}
+
+/** What needs a look in the workspaces a root dispatched into. */
+export interface LinkedActivity {
+  readonly runningCount: number;
+  readonly needsCount: number;
+  readonly failedCount: number;
+}
+
+/**
+ * Activity from dispatch targets, kept apart from the descendant summary: status filters and
+ * project marks count each workspace in its own project only. Totals, waiting and unread stay
+ * out for the same reason. Only roots with such activity get an entry.
+ */
+export function computeLinkedActivity(
+  blocks: readonly ProjectTree[],
+  agentStatus: ReadonlyMap<string, AgentStatusEntry>,
+  summaries: ReadonlyMap<string, NodeDescendantSummary>,
+): ReadonlyMap<string, LinkedActivity> {
+  const roots = new Map(blocks.flatMap((block) => block.roots.map((root) => [root.key, root] as const)));
+  const result = new Map<string, LinkedActivity>();
+  for (const root of roots.values()) {
+    let runningCount = 0, needsCount = 0, failedCount = 0;
+    for (const target of linkedTargets(root, (key) => roots.get(key))) {
+      const below = summaries.get(target.key);
+      const own = target.kind === "workspace" && target.agentKey ? agentStatus.get(target.agentKey) : undefined;
+      const bucket = own && displayBucket(own);
+      runningCount += (below?.runningCount ?? 0) + Number(bucket === "running");
+      needsCount += (below?.needsCount ?? 0) + Number(bucket === "needs_input");
+      failedCount += (below?.failedCount ?? 0) + Number(bucket === "failed");
+    }
+    if (runningCount || needsCount || failedCount) result.set(root.key, { runningCount, needsCount, failedCount });
+  }
+  return result;
+}
+
+export function sameLinkedActivity(a: LinkedActivity, b: LinkedActivity): boolean {
+  return a.runningCount === b.runningCount && a.needsCount === b.needsCount && a.failedCount === b.failedCount;
 }
 
 export function sameDescendantSummary(a: NodeDescendantSummary, b: NodeDescendantSummary): boolean {

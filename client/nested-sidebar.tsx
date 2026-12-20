@@ -245,6 +245,7 @@ export function NestedSidebar(
   const {
     agentStatus, activeTurns, subagentCandidates, descendantSummary, unreadAgents, summaryStore, workspaceStatus, native, agentBuckets,
     backgroundWorkAgentsStore, backgroundWorkMap, agentClosed, agentDetails, archiveBranches, archiveStore,
+    linkedActivity, linkedStore,
   } = useSessionStatus(tree, agentParent, onlineHostsSet);
 
   // Only workspace membership affects the tree. Other terminal updates go directly to rows.
@@ -526,8 +527,8 @@ export function NestedSidebar(
   [olderRoots, openTabWorkspaceKeys, occupied]);
 
   const grouping = useMemo(() => ({
-    agentStatus, descendantSummary, workspaceStatus, isOlderRoot, isLevelPinned, isTopPinned, isChatProject,
-  }), [agentStatus, descendantSummary, workspaceStatus, isOlderRoot, isLevelPinned, isTopPinned, isChatProject]);
+    agentStatus, descendantSummary, workspaceStatus, linkedActivity, isOlderRoot, isLevelPinned, isTopPinned, isChatProject,
+  }), [agentStatus, descendantSummary, workspaceStatus, linkedActivity, isOlderRoot, isLevelPinned, isTopPinned, isChatProject]);
 
   const visibleGrouping = useMemo(() => filtering
     ? { ...grouping, descendantSummary: matches, workspaceStatus: visibleWorkspaceStatus }
@@ -848,6 +849,7 @@ export function NestedSidebar(
     workspaceProject,
     workspaceTerminals: terminalsStore,
     descendantSummary: summaryStore,
+    linkedActivity: linkedStore,
     searchSummary,
     projectActivity: projectActivityStore,
     workspaceActivity,
