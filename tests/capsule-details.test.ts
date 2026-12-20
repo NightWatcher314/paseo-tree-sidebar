@@ -5,6 +5,7 @@ import * as capsule from "../shared/capsule-details.ts";
 import * as status from "../shared/session-status.ts";
 import * as runningItems from "../shared/running-items.ts";
 import { createReact, findAll, loadClient, textOf, typeName } from "./helpers/client-sandbox.ts";
+import * as tree from "../shared/tree.ts";
 import type { TreeNode } from "../shared/tree.ts";
 
 const agent = (key: string, ...children: TreeNode[]): TreeNode => ({ key, kind: "agent", children });
@@ -52,7 +53,7 @@ test("a merged main chat keeps one actionable heartbeat on its workspace calenda
 
 const useTranslation = () => ({ t: (key: string, data?: { n: number }) => data ? key + data.n : key });
 const modules = {
-  "../../shared/capsule-details": capsule, "../../shared/session-status": status,
+  "../../shared/capsule-details": capsule, "../../shared/session-status": status, "../../shared/tree": tree,
   "../keyed-store": { useKeyed: (store: Map<string, unknown>, key: string) => store.get(key) },
   "@getpaseo/plugin/client": { useTranslation },
 };

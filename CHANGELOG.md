@@ -11,6 +11,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 - The overview no longer carries the note on switching from Atrium.
 
+### Fixed
+
+- Show running, input-waiting and failed chats from workspaces dispatched into another project in the dispatching workspace's capsule and details, and keep that workspace out of **Inactive** while they last. Totals, filters and unread stay with the target's project (#45).
+
 ## [0.21.0] - 2026-12-20
 
 ### Changed

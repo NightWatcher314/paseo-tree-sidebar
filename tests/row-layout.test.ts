@@ -293,7 +293,7 @@ test("only a duplicate main chat calendar disappears, keeping workspace details 
   const node = { kind: "workspace", key: "w", primaryAgentKey: main.agentKey };
   const render = (open: boolean, mainVisible: boolean, tasks = [main]) => {
     const ctx = { p, g: computeGeometry(DEFAULT_SIDEBAR_SETTINGS), guard: (fn: unknown) => fn,
-      schedules: new Map([[node.key, tasks]]), toggleNode() { toggle++; } };
+      schedules: new Map([[node.key, tasks]]), linkedActivity: new Map(), toggleNode() { toggle++; } };
     const capsule = RowCapsule({ node, open, mainVisible, summary: { totalCount: 2 }, ctx });
     return capsule.type(capsule.props);
   };

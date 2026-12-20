@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { groupCapsuleItems } from "../shared/capsule-details.ts";
 import { unreadAgentsIn } from "../shared/mark-read.ts";
-import { computeDescendantSummaries, type AgentStatusEntry, type SidebarBucket } from "../shared/session-status.ts";
-import { EMPTY_SIDEBAR_FILTER, filterProjectBlocks } from "../shared/sidebar-logic.ts";
+import { computeDescendantSummaries, computeLinkedActivity, type AgentStatusEntry, type SidebarBucket } from "../shared/session-status.ts";
+import { EMPTY_SIDEBAR_FILTER, filterProjectBlocks, partitionWorkspaceRoots } from "../shared/sidebar-logic.ts";
 import type { ProjectTree, TreeNode } from "../shared/tree.ts";
 import { countWorkspaces, projectActivity, sameActivity, workspaceBuckets } from "../shared/workspace-activity.ts";
 import { buildWorkspaceTree, placeConversationPins } from "../shared/workspace-tree.ts";
@@ -112,4 +112,36 @@ test("a loading workspace can match the host's native state before its chat arri
   });
   assert.deepEqual([result.workspaceCount, result.chatCount], [1, 0]);
   assert.deepEqual(result.blocks[0]!.roots.map((row) => row.key), ["ws"]);
+});
+
+test("a dispatch target's urgent work reaches the caller's capsule, details and inactive grouping only", () => {
+  const tree = buildWorkspaceTree({
+    workspaces: ["caller", "target", "next"], agents: ["a", "b", "b2", "c"],
+    workspaceProject: new Map([["caller", "project1"], ["target", "project2"], ["next", "project2"]]),
+    agentWorkspace: new Map([["a", "caller"], ["b", "target"], ["b2", "target"], ["c", "next"]]),
+    workspaceParentAgent: new Map([["target", "a"], ["next", "b"], ["caller", "c"]]),
+    agentParent: new Map([["b", "a"], ["b2", "b"], ["c", "b"]]),
+  });
+  const statuses = new Map([
+    ["a", entry("waiting")], ["b", entry("running")], ["b2", entry("waiting")], ["c", entry("failed")],
+  ]);
+  const sums = computeDescendantSummaries(tree, statuses);
+  const linked = computeLinkedActivity(tree, statuses, sums);
+  // The cycle back to the caller counts each workspace once.
+  assert.deepEqual(linked.get("caller"), { runningCount: 1, needsCount: 0, failedCount: 1 });
+  assert.equal(sums.get("caller")?.runningCount, 0);
+  const caller = tree.flatMap((block) => block.roots).find((node) => node.key === "caller")!;
+  const index = new Map(tree.flatMap((block) => block.roots).map((node) => [node.key, node]));
+  const { groups, idle } = groupCapsuleItems(caller, (key) => statuses.get(key)?.bucket, () => false, [], [],
+    (key) => index.get(key));
+  assert.deepEqual([groups.running.map((row) => row.key), groups.failed.map((row) => row.key), groups.waiting.map((row) => row.key)],
+    [["b"], ["c"], ["a"]]);
+  assert.equal(idle, 0);
+  const grouping = {
+    agentStatus: new Map([["a", entry("done")]]), descendantSummary: new Map(), workspaceStatus: new Map(),
+    isOlderRoot: () => true, isLevelPinned: () => false, isTopPinned: () => false, isChatProject: () => false,
+  };
+  const block = tree.find((item) => item.projectKey === "project1")!;
+  assert.equal(partitionWorkspaceRoots(block, grouping).inactive.length, 1);
+  assert.equal(partitionWorkspaceRoots(block, { ...grouping, linkedActivity: linked }).inactive.length, 0);
 });
