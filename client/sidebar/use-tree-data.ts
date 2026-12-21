@@ -69,7 +69,7 @@ export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<strin
   const creationGroups = grouped(created) ? created : NO_CREATION_GROUPS;
   const workspacesStructure = useWorkspaces({
     where: inTree,
-    groupBy: (w) => `${w.project.key}${STRUCT_SEP}${w.parentAgent?.key ?? ROOT}${STRUCT_SEP}${w.directory}`,
+    groupBy: (w) => `${w.project?.key ?? ""}${STRUCT_SEP}${w.parentAgent?.key ?? ROOT}${STRUCT_SEP}${w.directory}`,
   });
   const agentsStructure = useAgents({
     where: visibleAgent,

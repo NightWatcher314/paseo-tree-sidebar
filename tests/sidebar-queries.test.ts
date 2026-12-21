@@ -136,3 +136,48 @@ test("one status pass separates active turns from per-host subagent lookups", ()
   assert.deepEqual([...result.subagentCandidates.get("local")], ["a"]);
   assert.deepEqual([...result.subagentCandidates.get("remote")], ["a"]);
 });
+
+test("workspaces without a project do not crash useTreeData and stay out of project ownership", () => {
+  const { react, mount } = createReact();
+  const ref = (key: string) => ({ key, hostId: "local", id: key });
+  const orphan = ref("orphan");
+  const owned = ref("owned");
+  const rows = [
+    { ref: orphan, project: null, parentAgent: null, directory: "/tmp/orphan", background: false, archivingAt: null },
+    { ref: owned, project: ref("proj"), parentAgent: null, directory: "/repo", background: false, archivingAt: null },
+  ] as unknown as PluginWorkspaceSnapshot[];
+  const { useTreeData } = loadClient("client/sidebar/use-tree-data.ts", [], {
+    react,
+    modules: {
+      "@getpaseo/plugin/client": {
+        useAgents: () => [],
+        useWorkspaces: ({ where, orderBy, groupBy }: {
+          where: (w: PluginWorkspaceSnapshot) => boolean;
+          orderBy?: unknown;
+          groupBy?: (w: PluginWorkspaceSnapshot) => string;
+        }) => {
+          const matched = rows.filter(where);
+          if (orderBy) return matched.map((w) => w.ref);
+          const groups = new Map<string, ReturnType<typeof ref>[]>();
+          for (const w of matched) {
+            const key = groupBy!(w);
+            const items = groups.get(key);
+            if (items) items.push(w.ref);
+            else groups.set(key, [w.ref]);
+          }
+          return [...groups.entries()].map(([key, items]) => ({ key, items }));
+        },
+        useProjects: () => [],
+      },
+      "../../shared/sidebar-perf": perf,
+      "../../shared/tree": trees,
+      "../../shared/workspace-tree": workspaces,
+      "../tree/context": { ROOT: "-" },
+    },
+  });
+  const data = mount(() => useTreeData("local", new Map(), false), null).tree();
+  assert.equal(data.workspaceProject.has("orphan"), false);
+  assert.equal(data.workspaceProject.get("owned"), "proj");
+  assert.deepEqual(data.tree.map((p: { projectKey: string }) => p.projectKey), ["proj"]);
+  assert.deepEqual(data.tree[0].idle.map((n: { key: string }) => n.key), ["owned"]);
+});
