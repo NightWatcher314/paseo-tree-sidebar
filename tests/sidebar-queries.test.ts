@@ -137,20 +137,41 @@ test("one status pass separates active turns from per-host subagent lookups", ()
   assert.deepEqual([...result.subagentCandidates.get("remote")], ["a"]);
 });
 
-test("workspaces without a project do not crash useTreeData and stay out of project ownership", () => {
+test("workspaces without a project group into per-host synthetic no-project blocks", () => {
   const { react, mount } = createReact();
-  const ref = (key: string) => ({ key, hostId: "local", id: key });
-  const orphan = ref("orphan");
-  const owned = ref("owned");
+  const ref = (key: string, hostId = "local") => ({ key, hostId, id: key });
+  const localOrphan = ref("orphan-local", "local");
+  const remoteOrphan = ref("orphan-remote", "remote");
+  const owned = ref("owned", "local");
+  const chat = ref("chat-orphan", "local");
   const rows = [
-    { ref: orphan, project: null, parentAgent: null, directory: "/tmp/orphan", background: false, archivingAt: null },
-    { ref: owned, project: ref("proj"), parentAgent: null, directory: "/repo", background: false, archivingAt: null },
+    { ref: localOrphan, project: null, parentAgent: null, directory: "/tmp/orphan-local", background: false, archivingAt: null },
+    { ref: remoteOrphan, project: null, parentAgent: null, directory: "/tmp/orphan-remote", background: false, archivingAt: null },
+    { ref: owned, project: ref("proj", "local"), parentAgent: null, directory: "/repo", background: false, archivingAt: null },
   ] as unknown as PluginWorkspaceSnapshot[];
+  const agentRows = [
+    { ref: chat, workspace: localOrphan, parentAgent: null, provider: "codex", cwd: "/tmp/orphan-local", background: false, createdAt: "2026-12-21T00:00:00Z" },
+  ];
   const { useTreeData } = loadClient("client/sidebar/use-tree-data.ts", [], {
     react,
     modules: {
       "@getpaseo/plugin/client": {
-        useAgents: () => [],
+        useAgents: ({ where, orderBy, groupBy }: {
+          where: (a: (typeof agentRows)[number]) => boolean;
+          orderBy?: unknown;
+          groupBy?: (a: (typeof agentRows)[number]) => string;
+        }) => {
+          const matched = agentRows.filter(where);
+          if (orderBy) return matched.map((a) => a.ref);
+          const groups = new Map<string, ReturnType<typeof ref>[]>();
+          for (const a of matched) {
+            const key = groupBy!(a);
+            const items = groups.get(key);
+            if (items) items.push(a.ref);
+            else groups.set(key, [a.ref]);
+          }
+          return [...groups.entries()].map(([key, items]) => ({ key, items }));
+        },
         useWorkspaces: ({ where, orderBy, groupBy }: {
           where: (w: PluginWorkspaceSnapshot) => boolean;
           orderBy?: unknown;
@@ -176,8 +197,14 @@ test("workspaces without a project do not crash useTreeData and stay out of proj
     },
   });
   const data = mount(() => useTreeData("local", new Map(), false), null).tree();
-  assert.equal(data.workspaceProject.has("orphan"), false);
+  assert.equal(data.workspaceProject.get("orphan-local"), trees.noProjectKey("local"));
+  assert.equal(data.workspaceProject.get("orphan-remote"), trees.noProjectKey("remote"));
   assert.equal(data.workspaceProject.get("owned"), "proj");
-  assert.deepEqual(data.tree.map((p: { projectKey: string }) => p.projectKey), ["proj"]);
-  assert.deepEqual(data.tree[0].idle.map((n: { key: string }) => n.key), ["owned"]);
+  assert.deepEqual(
+    data.tree.map((p: { projectKey: string }) => p.projectKey),
+    [trees.noProjectKey("local"), trees.noProjectKey("remote"), "proj"],
+  );
+  assert.deepEqual(data.tree[0].roots.map((n: { key: string; agentKey: string | null }) => [n.key, n.agentKey]), [["orphan-local", "chat-orphan"]]);
+  assert.deepEqual(data.tree[1].idle.map((n: { key: string }) => n.key), ["orphan-remote"]);
+  assert.deepEqual(data.tree[2].idle.map((n: { key: string }) => n.key), ["owned"]);
 });

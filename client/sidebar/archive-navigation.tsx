@@ -3,6 +3,7 @@ import { Pressable, Text } from "react-native";
 import { useRpc, useTranslation, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { undoWorkspaceArchive } from "../../shared/archive-undo";
+import { isNoProjectKey } from "../../shared/tree";
 import { createKeyedStore, useKeyed, type KeyedStore } from "../keyed-store";
 import type { Palette } from "../look";
 import { sidebarText } from "../sidebar-strings";
@@ -130,13 +131,21 @@ function createArchiveNavigation() {
           const { view, workspaceRefs, workspaceProject, projects } = current;
           if (view.active.workspace?.key !== origin.key) return;
           let last: WorkspaceRef | undefined;
+          let lastOnHost: WorkspaceRef | undefined;
           for (const key of visits) {
             const ref = workspaceRefs.get(key);
-            if (projectKey && ref?.hostId === origin.hostId && workspaceProject.get(key) === projectKey) last = ref;
+            if (!ref || ref.hostId !== origin.hostId) continue;
+            lastOnHost = ref;
+            if (projectKey && workspaceProject.get(key) === projectKey) last = ref;
           }
           // No target tab: the host reveals the workspace with its existing focus intact.
-          const destination = last ?? projects.find((p) => p.key === projectKey && p.hostId === origin.hostId);
-          if (!destination) return current.navigationFailed();
+          const destination = last
+            ?? projects.find((p) => p.key === projectKey && p.hostId === origin.hostId)
+            ?? (projectKey && isNoProjectKey(projectKey) ? lastOnHost : undefined);
+          if (!destination) {
+            if (projectKey && isNoProjectKey(projectKey)) return;
+            return current.navigationFailed();
+          }
           returnRoute = { origin, destination: last?.key };
           open(destination);
         },

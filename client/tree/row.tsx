@@ -6,7 +6,7 @@ import { RowCard, useRowCard } from "./hover-card";
 import { DismissRowCard, useCapsulePopover, type CapsuleSource } from "./capsule-popover";
 import { useProject, useTranslation, type ProjectRef } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { type TreeNode } from "../../shared/tree";
+import { isNoProjectKey, type TreeNode } from "../../shared/tree";
 import { HOVER_ACTIONS, type HoverAction, type SidebarGeometry } from "../../shared/sidebar-settings";
 import { type NodeDescendantSummary } from "../../shared/sidebar-perf";
 import { CountedMark, StatusGlyph, StatusRing } from "../marks";
@@ -16,6 +16,7 @@ import { leadingActivity } from "../../shared/workspace-activity";
 import { useKeyed } from "../keyed-store";
 import { ContextMenuArea, type ContextMenuItem } from "../sidebar/context-menu";
 import { extText } from "../sidebar/ext-strings";
+import { sidebarText } from "../sidebar-strings";
 import { type SelectionModifiers } from "../../shared/sidebar-selection";
 import { FoldChevron } from "./fold-chevron";
 import {
@@ -36,11 +37,12 @@ export function ProjectName({ reference }: { reference: ProjectRef }) {
 
 /** Names the project a session runs in when it is not its parent's. */
 export function ForeignProjectChip({ projectKey, ctx }: { projectKey: string; ctx: Ctx }) {
+  const { t } = useTranslation(sidebarText);
   const reference = ctx.projectRefs.get(projectKey);
-  if (!reference) return null;
+  if (!reference && !isNoProjectKey(projectKey)) return null;
   return (
     <Text numberOfLines={1} style={{ fontSize: ctx.g.subFontSize ?? 11, color: ctx.p.muted, flexShrink: 1 }}>
-      <ProjectName reference={reference} />
+      {reference ? <ProjectName reference={reference} /> : t("noProject")}
     </Text>
   );
 }

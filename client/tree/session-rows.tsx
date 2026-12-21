@@ -4,7 +4,7 @@ import { Text, View } from "react-native";
 import { useAgent, usePaseo, useTranslation, useWorkspace, type AgentRef, type TerminalRef } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { worktreeKey, type WorktreeInfo } from "../../shared/project-rpc";
-import { type Lane, type TreeNode } from "../../shared/tree";
+import { isNoProjectKey, type Lane, type TreeNode } from "../../shared/tree";
 import { projectPinKey, workspacePinKey } from "../../shared/pin-groups";
 import { shownBranches } from "../../shared/sidebar-perf";
 import { worktreeBadge, worktreeColor, type Palette, type WorktreeBadgeSpec } from "../look";
@@ -824,8 +824,11 @@ export function CardBranch({ worktree, badge, fallback, p }: { worktree: GitWork
 
 /** The card's project line, for rows that name a project: pinned rows and sessions in another project. */
 export function CardProject({ projectKey, ctx }: { projectKey: string | null | undefined; ctx: Ctx }) {
+  const { t } = useTranslation(sidebarText);
   const reference = projectKey ? ctx.projectRefs.get(projectKey) : undefined;
-  return reference ? <CardLine icon="Box" p={ctx.p}><ProjectName reference={reference} /></CardLine> : null;
+  if (reference) return <CardLine icon="Box" p={ctx.p}><ProjectName reference={reference} /></CardLine>;
+  if (projectKey && isNoProjectKey(projectKey)) return <CardLine icon="Box" p={ctx.p}>{t("noProject")}</CardLine>;
+  return null;
 }
 
 /** The card's terminal and script counts. */

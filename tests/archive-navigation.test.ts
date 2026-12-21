@@ -4,6 +4,7 @@ import type { ProjectRef, WorkspaceRef } from "@getpaseo/plugin/client";
 import type { Palette } from "../client/look.ts";
 import { sidebarText } from "../client/sidebar-strings.ts";
 import { createKeyedStore, type KeyedStore } from "../client/keyed-store.ts";
+import * as trees from "../shared/tree.ts";
 import { createReact, loadClient, textOf, type El } from "./helpers/client-sandbox.ts";
 
 type Module = typeof import("../client/sidebar/archive-navigation.tsx");
@@ -51,6 +52,7 @@ function setup(undo: (ref: string) => Promise<boolean> = async () => true) {
         useKeyed: (store: KeyedStore<WorkspaceRef>, key: string) => store.get(key),
       },
       "../sidebar-strings": { sidebarText },
+      "../../shared/tree": trees,
       "@getpaseo/plugin/client": {
         useRpc: () => async ({ hostId, workspaceId }: { hostId: string; workspaceId: string }) => {
           const key = hostId + ":" + workspaceId;
@@ -279,4 +281,41 @@ test("unconfirmed batch offers archive history instead of jumping to an arbitrar
   assert.equal(recovery(), null);
   assert.match(errors[0], /Archived workspaces.*2 may still/);
   assert.deepEqual(opened, []);
+});
+
+test("archiving an active project-less workspace prefers another project-less visit, falls back to same-host visit, and never errors when empty", () => {
+  const { visit, nav, opened, errors, snapshot } = setup();
+  const orphanA = workspace("orphan-a");
+  const orphanB = workspace("orphan-b");
+  const noProj = "no-project:local";
+  const refs = new Map([...snapshot.workspaceRefs, [orphanA.key, orphanA], [orphanB.key, orphanB]]);
+  const owners = new Map([...snapshot.workspaceProject, [orphanA.key, noProj], [orphanB.key, noProj]]);
+
+  visit(a, { workspaceRefs: refs, workspaceProject: owners });
+  visit(orphanA, { workspaceRefs: refs, workspaceProject: owners });
+  visit(orphanB, { workspaceRefs: refs, workspaceProject: owners });
+  const run1 = nav.start([orphanB.key]);
+  run1.succeeded(orphanB.key);
+  run1.finish();
+  assert.deepEqual(opened, [orphanA]);
+  assert.deepEqual(errors, []);
+
+  visit(orphanA, { workspaceRefs: refs, workspaceProject: owners });
+  const run2 = nav.start([orphanA.key]);
+  run2.succeeded(orphanA.key);
+  run2.finish();
+  assert.deepEqual(opened, [orphanA, a]);
+  assert.deepEqual(errors, []);
+
+  // When no other workspace on the host was visited, archiving the only project-less workspace stays quiet.
+  const isolated = setup();
+  const solo = workspace("solo");
+  const soloRefs = new Map([[solo.key, solo]]);
+  const soloOwners = new Map([[solo.key, noProj]]);
+  isolated.visit(solo, { workspaceRefs: soloRefs, workspaceProject: soloOwners });
+  const run3 = isolated.nav.start([solo.key]);
+  run3.succeeded(solo.key);
+  run3.finish();
+  assert.deepEqual(isolated.opened, []);
+  assert.deepEqual(isolated.errors, []);
 });
