@@ -3,7 +3,7 @@ import { applyOrder, type NodeOrders } from "../../shared/project-order";
 import type { buildPinLayout } from "../../shared/pin-layout";
 import type { ProjectTree, TreeNode } from "../../shared/tree";
 import { closedGroupKey, dispatchEnded, workspaceRows, partitionClosedSessions, protectViewedHistory, sameClosedPartition, type ClosedPartition } from "../../shared/closed-sessions";
-import { capSessionNodes, isNodeUnreadForCap, partitionWorkspaceRoots, isNodeUrgentForCap, type WorkspaceGrouping, nextSessionBatchLimit, type ActivePath, type CappedSessionsResult } from "../../shared/sidebar-logic";
+import { capSessionNodes, computeRunningProjectRoots, isNodeUnreadForCap, partitionWorkspaceRoots, isNodeUrgentForCap, sameStringSet, type WorkspaceGrouping, nextSessionBatchLimit, type ActivePath, type CappedSessionsResult } from "../../shared/sidebar-logic";
 import { sameCappedSessions, sameProjectPartition, type NodeDescendantSummary } from "../../shared/sidebar-perf";
 import type { SidebarSettings } from "../../shared/sidebar-settings";
 import { flattenVisibleRowKeys } from "../../shared/sidebar-selection";
@@ -13,6 +13,7 @@ import { markToggle } from "../tree/reveal";
 import type { SidebarCollapseController } from "./use-sidebar-prefs";
 
 const FILTER_BATCH_CAP = 25;
+const EMPTY_RUNNING_ROOTS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
 
 interface VisibilityOptions {
   grouping: WorkspaceGrouping;
@@ -172,6 +173,12 @@ export function useSessionVisibility({
     });
   }, []);
 
+  const runningRootsByProject = useMemo(() => {
+    if (!settings.keepRunningVisibleWhenCollapsed) return EMPTY_RUNNING_ROOTS;
+    return computeRunningProjectRoots(displayBlocks, agentStatus, descendantSummary, workspaceStatus);
+  }, [settings.keepRunningVisibleWhenCollapsed, displayBlocks, agentStatus, descendantSummary, workspaceStatus]);
+  const runningProjectRootsStore = useKeyedStore(runningRootsByProject, sameStringSet);
+
   const visibleRowKeys = useMemo(() => {
     // Use the same caps as Node. A pin lists every root and shares the pages below them.
     const page = (pinned: boolean) => (key: string, nodes: readonly TreeNode[]) => {
@@ -190,6 +197,7 @@ export function useSessionVisibility({
     const rows = flattenVisibleRowKeys(
       displayBlocks, isProjectOpen, collapse.isNodeOpen,
       activePath, settings.keepActiveVisibleWhenCollapsed, page(false),
+      settings.keepRunningVisibleWhenCollapsed ? runningRootsByProject : undefined,
     );
     if (!visiblePins) return rows;
     const roots = [
@@ -203,7 +211,7 @@ export function useSessionVisibility({
     );
     return [...new Set([...pinned, ...rows])];
   }, [displayBlocks, visiblePins, isProjectOpen, collapse.isNodeOpen, collapse.isGroupOpen,
-    activePath, settings.keepActiveVisibleWhenCollapsed, groupCapsMap]);
-  return { projectPartitionsStore, groupCapsStore, closedStore, visibleRowKeys,
+    activePath, settings.keepActiveVisibleWhenCollapsed, settings.keepRunningVisibleWhenCollapsed, runningRootsByProject, groupCapsMap]);
+  return { projectPartitionsStore, groupCapsStore, closedStore, runningProjectRootsStore, visibleRowKeys,
     expandGroupBatch, expandGroupAll, collapseGroupBatch };
 }

@@ -662,7 +662,7 @@ export function NestedSidebar(
   const pinActivityStore = usePinActivity(pinLayout.sections, workspaceStatus);
   const visiblePins = !filtering && !focused && settings.showPinnedSection && topPinSet.size
     ? pinLayout : undefined;
-  const { projectPartitionsStore, groupCapsStore, closedStore, visibleRowKeys,
+  const { projectPartitionsStore, groupCapsStore, closedStore, runningProjectRootsStore, visibleRowKeys,
     expandGroupBatch, expandGroupAll, collapseGroupBatch } = useSessionVisibility({
     nodeByKey: fullIndex, openTabWorkspaceKeys, occupied,
     displayBlocks, fullBlocks: completeBlocks, visiblePins, filtering, focused, settings, batchLimits, setBatchLimits,
@@ -831,6 +831,7 @@ export function NestedSidebar(
     activeRow: activeRowStore,
     activeWorkspaceProject: activeWorkspaceProjectStore,
     activeProjectRoot: activeProjectRootStore,
+    runningProjectRoots: runningProjectRootsStore,
     activeNodeChild: activeNodeChildStore,
     activeSubagent: activeSubagentStore,
     focusedSubagentEntry: focusedSubagentEntryStore,
