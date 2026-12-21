@@ -85,20 +85,80 @@ export function computeActivePath(
   return { activeNodeKey, ancestorProjects, ancestorNodes };
 }
 
+/** True when a row's own agent, workspace status, or descendants are actively running or need input. */
+export function isNodeRunningOrNeedsInput(
+  node: TreeNode,
+  agentStatus: ReadonlyMap<string, AgentStatusEntry>,
+  descendantSummary: ReadonlyMap<string, NodeDescendantSummary>,
+  workspaceActivity?: Activity,
+): boolean {
+  if (node.contextOnly) return false;
+  if (workspaceActivity?.some((mark) => mark.bucket === "running" || mark.bucket === "needs_input")) {
+    return true;
+  }
+  const ownAgentKey = node.kind === "agent" ? node.key : (node.agentKey ?? node.primaryAgentKey ?? null);
+  if (ownAgentKey) {
+    const status = agentStatus.get(ownAgentKey);
+    if (status) {
+      const bucket = displayBucket(status);
+      if (status.activeTurn || status.pendingPermission || bucket === "running" || bucket === "needs_input") {
+        return true;
+      }
+    }
+  }
+  const summary = descendantSummary.get(node.key);
+  return Boolean(
+    summary && (summary.hasActiveDescendants || summary.runningCount > 0 || summary.needsCount > 0 || summary.hasPendingPermission),
+  );
+}
+
+/** Root keys per project holding running or needs-input work (wait-only rows stay foldable). */
+export function computeRunningProjectRoots(
+  blocks: readonly ProjectTree[],
+  agentStatus: ReadonlyMap<string, AgentStatusEntry>,
+  descendantSummary: ReadonlyMap<string, NodeDescendantSummary>,
+  workspaceStatus?: ReadonlyMap<string, Activity>,
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const map = new Map<string, ReadonlySet<string>>();
+  for (const block of blocks) {
+    let keys: Set<string> | undefined;
+    for (const root of block.roots) {
+      if (isNodeRunningOrNeedsInput(root, agentStatus, descendantSummary, workspaceStatus?.get(root.key))) {
+        (keys ??= new Set()).add(root.key);
+      }
+    }
+    if (keys) map.set(block.projectKey, keys);
+  }
+  return map;
+}
+
+export function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const key of a) if (!b.has(key)) return false;
+  return true;
+}
+
 /**
  * When a project is open, all its roots show.
- * When collapsed, only root subtrees on the active path show (if keepActiveVisible is enabled).
+ * When collapsed, keeps roots on the active path (if keepActiveVisible) and/or running roots
+ * (if runningRootKeys is provided).
  */
 export function visibleRootsForProject(
   project: ProjectTree,
   isOpen: boolean,
   activePath: ActivePath,
   keepActiveVisible: boolean,
+  runningRootKeys?: ReadonlySet<string>,
 ): readonly TreeNode[] {
   if (isOpen) return project.roots;
-  if (!keepActiveVisible || !activePath.ancestorProjects.has(project.projectKey)) return [];
+  const showActive = keepActiveVisible && activePath.ancestorProjects.has(project.projectKey);
+  const showRunning = Boolean(runningRootKeys?.size);
+  if (!showActive && !showRunning) return [];
   return project.roots.filter(
-    (root) => root.key === activePath.activeNodeKey || activePath.ancestorNodes.has(root.key),
+    (root) =>
+      (showActive && (root.key === activePath.activeNodeKey || activePath.ancestorNodes.has(root.key))) ||
+      Boolean(runningRootKeys?.has(root.key)),
   );
 }
 

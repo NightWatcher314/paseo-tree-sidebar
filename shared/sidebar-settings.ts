@@ -110,6 +110,7 @@ export const sidebarSettingsSchema = z.object({
   searchBarSurface: z.enum(["normal", "glass"]).default("normal").catch("normal"),
   boldActiveTitle: z.boolean().default(true).catch(true),
   keepActiveVisibleWhenCollapsed: z.boolean().default(true).catch(true),
+  keepRunningVisibleWhenCollapsed: z.boolean().default(false).catch(false),
   defaultCollapseSubagents: z.boolean().default(true).catch(true),
   projectSortMode: z.enum(["manual", "last_prompt", "last_activity"]).default("manual").catch("manual"),
   sortMode: z.enum(["last_prompt", "last_activity", "manual"]).default("last_prompt").catch("last_prompt"),

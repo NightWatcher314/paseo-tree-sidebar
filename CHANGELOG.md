@@ -7,6 +7,10 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+### Added
+
+- Add **Keep running sessions visible when collapsed** (off by default) to keep rows with running turns or input/permission requests visible inside folded projects, tucking them back away once work finishes. Wait-only rows (such as scheduled heartbeats) stay folded (#36).
+
 ## [0.21.1] - 2026-12-21
 
 ### Changed
