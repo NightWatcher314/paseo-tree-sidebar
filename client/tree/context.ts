@@ -196,9 +196,12 @@ export interface Ctx {
   retitleAvailable(hostId: string): boolean;
   /** Per-project open state, keyed by `projectKey`. */
   projectOpen: KeyedStore<boolean>;
+  /** Per-project pinned state, keyed by `projectKey`. */
+  projectPinned: KeyedStore<boolean>;
   /** Per-node open state (for nodes with children), keyed by `node.key`. */
   nodeOpen: KeyedStore<boolean>;
   toggleProject(projectKey: string): void;
+  toggleProjectPin(projectKey: string): void;
   toggleNode(nodeKey: string, hasChildren: boolean): void;
   /** Groups closed by default (a project's inactive group, running work, pinned nodes); keyed by group key. */
   groupOpen: KeyedStore<boolean>;

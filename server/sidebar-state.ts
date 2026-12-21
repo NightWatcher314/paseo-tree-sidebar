@@ -71,6 +71,7 @@ export function createSidebarStateStore(
       const current = await read();
       return writeNow({
         ...next,
+        pinnedProjects: next.pinnedProjects ?? current.pinnedProjects,
         pinGroups: next.pinGroups ?? current.pinGroups,
         mainChats: next.mainChats ?? current.mainChats,
         agentPinsMigrated: next.agentPinsMigrated || current.agentPinsMigrated,

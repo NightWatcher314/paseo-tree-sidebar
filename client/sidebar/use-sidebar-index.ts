@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useAgents, useProjects, useWorkspaces } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginProjectSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import type { ProjectTree, TreeNode } from "../../shared/tree";
-import type { SidebarSortMode } from "../../shared/sidebar-settings";
+import type { ProjectSortMode, SidebarSortMode } from "../../shared/sidebar-settings";
 import {
   parseTimestampMs,
   type NodeMeta,
@@ -32,10 +32,10 @@ export function useSidebarIndex({
   visibleAgent: (a: PluginAgentSnapshot) => boolean;
   creationGroups: readonly { key: string; items: readonly { key: string }[] }[];
   sortMode: SidebarSortMode;
-  projectSortMode?: SidebarSortMode;
+  projectSortMode?: ProjectSortMode;
   agentStatus?: ReadonlyMap<string, { readonly historySortMs?: number }>;
 }): ReadonlyMap<string, NodeMeta> {
-  const needTimestamps = sortMode !== "manual" || projectSortMode !== "manual";
+  const needTimestamps = sortMode !== "manual" || projectSortMode === "last_prompt" || projectSortMode === "last_activity";
   const needActivity = sortMode === "last_activity" || projectSortMode === "last_activity";
 
   // Manual mode never subscribes to timestamps (where returns false -> constant []).

@@ -7,6 +7,8 @@ export const MAX_SAVED_NODE_OVERRIDES = 500;
 export const SidebarCollapseStateSchema = z.object({
   /** Stable project order keys (host + root) that the user explicitly collapsed. */
   collapsedProjects: z.array(z.string()).default([]),
+  /** Stable project order keys (host + root) pinned to the top of the project list, oldest pin first. */
+  pinnedProjects: z.array(z.string()).optional().catch(undefined),
   /** Tree node keys (workspace/agent ref keys) explicitly opened by the user. */
   expandedNodes: z.array(z.string()).default([]),
   /** Tree node keys explicitly collapsed by the user. */
@@ -50,6 +52,7 @@ export const setSidebarState = defineRpc({
 // replacing groups or pins edited on a different client.
 const sidebarActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("toggle-project"), key: z.string() }),
+  z.object({ type: z.literal("toggle-project-pin"), key: z.string() }),
   z.object({ type: z.literal("set-projects"), keys: z.array(z.string()), collapsed: z.boolean() }),
   z.object({ type: z.literal("toggle-node"), key: z.string(), hasChildren: z.boolean(), defaultClosed: z.boolean() }),
   z.object({ type: z.literal("set-node"), key: z.string(), open: z.boolean(), defaultClosed: z.boolean() }),
@@ -74,6 +77,7 @@ export const changeSidebarState = defineRpc({
 export function applySidebarAction(state: SidebarCollapseState, change: SidebarAction): SidebarCollapseState {
   switch (change.type) {
     case "toggle-project": return toggleProjectCollapsed(state, change.key);
+    case "toggle-project-pin": return toggleProjectPin(state, change.key);
     case "set-projects": return setProjectsCollapsed(state, change.keys, change.collapsed);
     case "toggle-node": return toggleNodeOpenState(state, change.key, change.hasChildren, change.defaultClosed);
     case "set-node": return setNodeOpenState(state, change.key, change.open, change.defaultClosed);
@@ -176,8 +180,10 @@ export function normalizeCollapseState(state: SidebarCollapseState): SidebarColl
   // A key cannot be both expanded and collapsed; collapsed list is filtered against expanded.
   const collapsedNodes = state.collapsedNodes.filter((k) => !expanded.has(k));
   const topPins = dedupeCap(state.topPins ?? [], MAX_SAVED_NODE_OVERRIDES);
+  const pinnedProjects = dedupeCap(state.pinnedProjects ?? [], MAX_SAVED_NODE_OVERRIDES);
   return {
     collapsedProjects: dedupeCap(state.collapsedProjects, MAX_SAVED_NODE_OVERRIDES),
+    ...(pinnedProjects.length ? { pinnedProjects } : {}),
     expandedNodes: dedupeCap(expandedNodes, MAX_SAVED_NODE_OVERRIDES),
     collapsedNodes: dedupeCap(collapsedNodes, MAX_SAVED_NODE_OVERRIDES),
     levelPins: dedupeCap(state.levelPins ?? [], MAX_SAVED_NODE_OVERRIDES),
@@ -212,6 +218,22 @@ export function mergeMigratedPins(state: SidebarCollapseState, migrated: readonl
 
 export function isProjectExplicitlyOpen(projectStableKey: string, state: SidebarCollapseState): boolean {
   return !state.collapsedProjects.includes(projectStableKey);
+}
+
+export function isProjectPinned(projectStableKey: string, state: SidebarCollapseState): boolean {
+  return (state.pinnedProjects ?? []).includes(projectStableKey);
+}
+
+/** Pins a project to the top of the project list, or unpins it; new pins append after existing ones. */
+export function toggleProjectPin(
+  state: SidebarCollapseState,
+  projectStableKey: string,
+): SidebarCollapseState {
+  const pins = state.pinnedProjects ?? [];
+  const pinnedProjects = pins.includes(projectStableKey)
+    ? pins.filter((k) => k !== projectStableKey)
+    : [...pins, projectStableKey];
+  return normalizeCollapseState({ ...state, pinnedProjects });
 }
 
 export function isNodeExplicitlyOpen(

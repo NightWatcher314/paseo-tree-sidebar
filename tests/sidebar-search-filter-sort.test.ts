@@ -44,6 +44,7 @@ describe("projectSortMode setting and projectBlockScore / sortProjectBlocksByMod
     assert.equal(DEFAULT_SIDEBAR_SETTINGS.searchBarSurface, "normal");
     assert.equal(sidebarSettingsSchema.parse({ projectSortMode: "last_prompt" }).projectSortMode, "last_prompt");
     assert.equal(sidebarSettingsSchema.parse({ projectSortMode: "last_activity" }).projectSortMode, "last_activity");
+    assert.equal(sidebarSettingsSchema.parse({ projectSortMode: "frecency" }).projectSortMode, "frecency");
     assert.equal(sidebarSettingsSchema.parse({ projectSortMode: "manual" }).projectSortMode, "manual");
     assert.equal(sidebarSettingsSchema.parse({ searchBarShape: "pill" }).searchBarShape, "pill");
     assert.equal(sidebarSettingsSchema.parse({ searchBarSurface: "glass" }).searchBarSurface, "glass");
@@ -360,6 +361,12 @@ describe("useSidebarIndex and useSidebarSearchIndex lazy subscription invariants
     );
     assert.equal(idle.tree().size, 0);
 
+    const frecency = mount(
+      (p: Any) => mod.useSidebarIndex(p),
+      { inTree: () => true, visibleAgent: () => true, sortMode: "manual", projectSortMode: "frecency" },
+    );
+    assert.equal(frecency.tree().size, 0);
+
     const active = mount(
       (p: Any) => mod.useSidebarIndex(p),
       { inTree: () => true, visibleAgent: () => true, sortMode: "manual", projectSortMode: "last_activity" },
@@ -564,13 +571,18 @@ describe("SidebarHeader UI and compact invariants", () => {
     sortBtn.props.onPress();
     assert.equal(findAll(view.rendered.tree(), n => n.props.testID === "sidebar-filter-grid").length, 0);
     const radios = findAll(view.rendered.tree(), (n) => n.props?.accessibilityRole === "radio");
-    assert.equal(radios.length, 6);
+    assert.equal(radios.length, 7);
     assert.deepEqual(radios.map(r => r.props.accessibilityLabel), [
-      "last_prompt", "last_activity", "manual", "last_prompt", "last_activity", "manual",
+      "last_prompt", "last_activity", "manual", "last_prompt", "last_activity", "frecency", "manual",
     ]);
     radios[4].props.onPress();
+    radios[5].props.onPress();
     radios[1].props.onPress();
-    assert.deepEqual(view.events, [["patch", { projectSortMode: "last_activity" }], ["patch", { sortMode: "last_activity" }]]);
+    assert.deepEqual(view.events, [
+      ["patch", { projectSortMode: "last_activity" }],
+      ["patch", { projectSortMode: "frecency" }],
+      ["patch", { sortMode: "last_activity" }],
+    ]);
     assert.equal(view.props.viewPage, "view", "selecting a mode leaves both sort controls available");
   });
 

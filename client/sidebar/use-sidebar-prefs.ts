@@ -15,6 +15,7 @@ import {
   getSidebarState,
   isNodeExplicitlyOpen,
   isProjectExplicitlyOpen,
+  isProjectPinned as isProjectPinnedIn,
   type SidebarAction,
   type SidebarCollapseState,
   isGroupOpen as isGroupOpenIn,
@@ -241,8 +242,10 @@ export function useSidebarSettingsValues(): {
 export interface SidebarCollapseController {
   readonly state: SidebarCollapseState;
   isProjectOpen(projectStableKey: string): boolean;
+  isProjectPinned(projectStableKey: string): boolean;
   isNodeOpen(nodeKey: string, hasChildren: boolean): boolean;
   toggleProject(projectStableKey: string): void;
+  toggleProjectPin(projectStableKey: string): void;
   setProjectsCollapsed(projectStableKeys: readonly string[], collapsed: boolean): void;
   toggleNode(nodeKey: string, hasChildren: boolean): void;
   setNodeOpen(nodeKey: string, open: boolean): void;
@@ -350,6 +353,11 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean, agentWorks
     [current],
   );
 
+  const isProjectPinned = useCallback(
+    (projectStableKey: string) => isProjectPinnedIn(projectStableKey, current),
+    [current],
+  );
+
   const isNodeOpen = useCallback(
     (nodeKey: string, hasChildren: boolean) =>
       isNodeExplicitlyOpen(nodeKey, hasChildren, current, defaultCollapseSubagents),
@@ -360,6 +368,13 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean, agentWorks
     (projectStableKey: string) => {
       markToggle();
       commit({ type: "toggle-project", key: projectStableKey });
+    },
+    [commit],
+  );
+
+  const toggleProjectPin = useCallback(
+    (projectStableKey: string) => {
+      commit({ type: "toggle-project-pin", key: projectStableKey });
     },
     [commit],
   );
@@ -412,7 +427,7 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean, agentWorks
   }, [commit]);
 
   return useMemo(
-    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups }),
-    [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups],
+    () => ({ state: current, isProjectOpen, isProjectPinned, isNodeOpen, toggleProject, toggleProjectPin, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups }),
+    [current, isProjectOpen, isProjectPinned, isNodeOpen, toggleProject, toggleProjectPin, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups],
   );
 }

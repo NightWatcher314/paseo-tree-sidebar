@@ -10,6 +10,7 @@ export type SelectionStyle = "accent-bar" | "accent-fill" | "neutral";
 export type SearchBarShape = "pill" | "rounded";
 export type SearchBarSurface = "normal" | "glass";
 export type SidebarSortMode = "last_prompt" | "last_activity" | "manual";
+export type ProjectSortMode = SidebarSortMode | "frecency";
 export type TerminalDisplayMode = "chip" | "rows";
 /** Where quiet top-level sessions fold into an "Older" group: General only, every project, or nowhere. */
 export type OlderSessionsScope = "general" | "all" | "off";
@@ -112,7 +113,7 @@ export const sidebarSettingsSchema = z.object({
   keepActiveVisibleWhenCollapsed: z.boolean().default(true).catch(true),
   keepRunningVisibleWhenCollapsed: z.boolean().default(false).catch(false),
   defaultCollapseSubagents: z.boolean().default(true).catch(true),
-  projectSortMode: z.enum(["manual", "last_prompt", "last_activity"]).default("manual").catch("manual"),
+  projectSortMode: z.enum(["manual", "last_prompt", "last_activity", "frecency"]).default("manual").catch("manual"),
   sortMode: z.enum(["last_prompt", "last_activity", "manual"]).default("last_prompt").catch("last_prompt"),
   showHostHeaders: z.boolean().default(false).catch(false),
   /** Saved by server ID so renaming a host does not change its icon. */

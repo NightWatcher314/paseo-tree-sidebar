@@ -107,7 +107,14 @@ import {
   isGroupOpen as isGroupOpenIn,
   isNodeExplicitlyOpen,
   isProjectExplicitlyOpen,
+  isProjectPinned as isProjectPinnedIn,
 } from "../shared/sidebar-state";
+import { sortProjectsByActivityAndPins } from "../shared/project-activity";
+import {
+  EMPTY_PROJECT_ACTIVITY_STATE,
+  ProjectActivityBridge,
+  type ProjectActivityState,
+} from "./project-activity";
 import { useOwnHost } from "./own-host";
 import { useSidebarNavigation } from "./sidebar/use-sidebar-navigation";
 import { useSidebarSelection } from "./sidebar/use-sidebar-selection";
@@ -167,6 +174,7 @@ export function NestedSidebar(
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [viewPage, setViewPage] = useState<ViewPage | null>(null);
+  const [projectActivityHistory, setProjectActivityHistory] = useState<ProjectActivityState>(EMPTY_PROJECT_ACTIVITY_STATE);
   const headerFocusRef = useRef<(() => void) | null>(null);
   const filtering = isSidebarFilterActive(filter);
   const handleChangeFilter = useCallback((next: SidebarFilter) => runTransition(() => setFilter(next)), []);
@@ -429,16 +437,23 @@ export function NestedSidebar(
       applyOrder(shown, savedOrder, (b) => rootOf(b.projectKey), "last"),
       (b) => rootOf(b.projectKey), chatOrderKeys, savedOrder,
     ).map(sortBlock);
-    const ordered =
-      settings.projectSortMode === "manual"
+    const byMode =
+      settings.projectSortMode === "manual" || settings.projectSortMode === "frecency"
         ? manualOrdered
         : sortProjectBlocksByMode(manualOrdered, settings.projectSortMode, nodeMeta, movedPins);
+    const ordered = sortProjectsByActivityAndPins(byMode, {
+      keyOf: (b) => rootOf(b.projectKey),
+      pinnedProjects: collapse.state.pinnedProjects ?? [],
+      events: projectActivityHistory.events,
+      mode: settings.projectSortMode,
+      now: projectActivityHistory.now,
+    });
     const next = hostSections
       ? sectionByHost(ordered, (b) => hostOf(b.projectKey), hosts.map((h) => h.serverId))
       : ordered;
     previousForest.current = reuseProjectList(previousForest.current, next);
     return previousForest.current;
-  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, sortBlock, movedPins, hostSections, hosts, hostOf, settings.projectSortMode, nodeMeta, chatOrderKeys, settings.showGeneral, isChatProject]);
+  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, sortBlock, movedPins, hostSections, hosts, hostOf, settings.projectSortMode, nodeMeta, chatOrderKeys, settings.showGeneral, isChatProject, collapse.state.pinnedProjects, projectActivityHistory]);
 
   // Search and focus must be able to follow a visible pin even when its original
   // project is hidden. Do not expose the other rows of that project.
@@ -568,6 +583,10 @@ export function NestedSidebar(
   );
   const toggleProject = useCallback(
     (projectKey: string) => collapse.toggleProject(rootOf(projectKey)),
+    [collapse, rootOf],
+  );
+  const toggleProjectPin = useCallback(
+    (projectKey: string) => collapse.toggleProjectPin(rootOf(projectKey)),
     [collapse, rootOf],
   );
   const projectScope = filteredTree.blocks;
@@ -792,6 +811,9 @@ export function NestedSidebar(
   const projectOpenStore = useDerivedKeyedStore(projectOpenSource, (src, projectKey) =>
     isProjectExplicitlyOpen(src.rootOf(projectKey), src.state),
   );
+  const projectPinnedStore = useDerivedKeyedStore(projectOpenSource, (src, projectKey) =>
+    isProjectPinnedIn(src.rootOf(projectKey), src.state),
+  );
   const nodeOpenSource = useMemo(
     () => ({ state: collapse.state, defaultCollapseSubagents: !filtering && settings.defaultCollapseSubagents }),
     [collapse.state, settings.defaultCollapseSubagents, filtering],
@@ -810,7 +832,7 @@ export function NestedSidebar(
   }, []);
 
   const actions = useRowActions({
-    hostLabel, projectsGroup: projectsGroupOf, isChatProject, rootGroup, toggleProject,
+    hostLabel, projectsGroup: projectsGroupOf, isChatProject, rootGroup, toggleProject, toggleProjectPin,
     toggleNode: collapse.toggleNode, toggleGroup: collapse.toggleGroup, setPins: collapse.setPins,
     moveProject, dragMove, dragEnd,
   });
@@ -865,6 +887,7 @@ export function NestedSidebar(
     retitleAvailable,
     subagents,
     projectOpen: projectOpenStore,
+    projectPinned: projectPinnedStore,
     nodeOpen: nodeOpenStore,
     groupOpen: groupOpenStore,
     levelPinned: levelPinnedStore,
@@ -971,6 +994,7 @@ export function NestedSidebar(
     <SidebarVisible.Provider value={visible}>
     <View style={{ flex: 1 }}>
     {settings.showSessionTime ? <SessionTimeBridge owners={agentWorkspace} status={agentStatus} store={times} /> : null}
+    {settings.projectSortMode === "frecency" ? <ProjectActivityBridge onChange={setProjectActivityHistory} /> : null}
     {visible && <HeartbeatBridge enabled={settings.showRunningItems} work={backgroundWorkMap} refs={agentRefs}
       online={onlineHostsSet} blocks={activityBlocks} store={schedules} />}
     <LiveWorkspaceBridge enabled={visible} ownHost={ownHost} refs={workspaceRefs} openPanels={openTabWorkspaceKeys}

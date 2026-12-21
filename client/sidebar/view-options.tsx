@@ -1,7 +1,7 @@
 import { Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { SIDEBAR_LIMITS, SIDEBAR_STEPPER_PRESETS, effectiveOlderScope, type SidebarSettings, type SidebarSortMode } from "../../shared/sidebar-settings";
+import { SIDEBAR_LIMITS, SIDEBAR_STEPPER_PRESETS, effectiveOlderScope, type ProjectSortMode, type SidebarSettings, type SidebarSortMode } from "../../shared/sidebar-settings";
 import { isDark, withAlpha, type Palette } from "../look";
 import type { PatchSettingOptions } from "./use-sidebar-prefs";
 import { extText } from "./ext-strings";
@@ -54,8 +54,14 @@ export interface ViewOptionsProps {
 }
 
 const row = { flexDirection: "row", alignItems: "center" } as const;
-const order = ["last_prompt", "last_activity", "manual"] as const;
-const sortHints = { last_prompt: "inputHint", last_activity: "activityHint", manual: "manualHint" } as const;
+const rowOrder = ["last_prompt", "last_activity", "manual"] as const;
+const projectOrder = ["last_prompt", "last_activity", "frecency", "manual"] as const;
+const sortHints = {
+  last_prompt: "inputHint",
+  last_activity: "activityHint",
+  frecency: "frecencyHint",
+  manual: "manualHint",
+} as const;
 const pinHints = { top: "topHint", both: "bothHint", local: "localHint" } as const;
 const dayPresets = [1, 3, 7, 14] as const;
 type PressState = { pressed: boolean; hovered?: boolean };
@@ -236,7 +242,6 @@ export function ViewOptions(props: ViewOptionsProps) {
 
   function sortGroup(kind: "row" | "project") {
     const projects = kind === "project";
-    const selected = projects ? settings.projectSortMode : settings.sortMode;
     return (
       <View style={{ marginTop: projects ? (short ? 4 : 7) : 0 }}>
         <View style={subline}>
@@ -250,8 +255,25 @@ export function ViewOptions(props: ViewOptionsProps) {
             <Icon name="ChevronRight" size={12} color={p.muted} />
           </Pressable> : null}
         </View>
-        {segments<SidebarSortMode>(`sidebar-sort-${kind}`, t(projects ? "projectSort" : "rowSort"), order,
-          selected, (v) => t(v), (v) => onPatch(projects ? { projectSortMode: v } : { sortMode: v }), (v) => t(sortHints[v]))}
+        {projects
+          ? segments<ProjectSortMode>(
+              `sidebar-sort-${kind}`,
+              t("projectSort"),
+              projectOrder,
+              settings.projectSortMode,
+              (v) => t(v),
+              (v) => onPatch({ projectSortMode: v }),
+              (v) => t(sortHints[v]),
+            )
+          : segments<SidebarSortMode>(
+              `sidebar-sort-${kind}`,
+              t("rowSort"),
+              rowOrder,
+              settings.sortMode,
+              (v) => t(v),
+              (v) => onPatch({ sortMode: v }),
+              (v) => t(sortHints[v]),
+            )}
       </View>
     );
   }

@@ -271,6 +271,7 @@ export const ProjectRow = memo(function ProjectRow({
   const activity = useKeyed(ctx.projectActivity, !open ? reference.key : "");
   // Folded over the workspace that is open right now: the header is the only place left to show it.
   const activeInProject = useKeyed(ctx.activeWorkspaceProject, reference.key) === true;
+  const pinned = useKeyed(ctx.projectPinned, reference.key) === true;
   const holdsActive = !open && activeInProject;
   const { p, g } = ctx;
   if (!displayName || !project) return null;
@@ -289,6 +290,12 @@ export const ProjectRow = memo(function ProjectRow({
       label: open ? te("collapse") : te("expand"),
       icon: open ? "ChevronUp" : "ChevronDown",
       onPress: () => ctx.toggleProject(reference.key),
+    },
+    {
+      id: "toggle-project-pin",
+      label: pinned ? t("unpinProject") : t("pinProject"),
+      icon: pinned ? "PinOff" : "Pin",
+      onPress: () => ctx.toggleProjectPin(reference.key),
     },
     ...markReadItem(ctx.unreadInProject(reference.key), ctx, t),
     {
@@ -349,6 +356,18 @@ export const ProjectRow = memo(function ProjectRow({
   ];
 
   const actionTop = Math.max(2, Math.round((g.rowMinHeight - 24) / 2));
+  const showHoverActions = hovered && !hide.confirming;
+  const showPinButton = pinned || showHoverActions;
+  const pinRight = showHoverActions
+    ? 62
+    : activity
+      ? 66 + 28 * (activity.length - 1)
+      : 34;
+  const headerPaddingRight = showHoverActions
+    ? 92
+    : activity
+      ? (pinned ? 96 : 86) + 28 * (activity.length - 1)
+      : 64;
 
   return (
     <>
@@ -380,7 +399,7 @@ export const ProjectRow = memo(function ProjectRow({
           minHeight: g.rowMinHeight,
           paddingVertical: g.rowPaddingY,
           paddingLeft: g.x0 - 8,
-          paddingRight: activity ? 86 + 28 * (activity.length - 1) : 64,
+          paddingRight: headerPaddingRight,
           borderRadius: 7,
           flexDirection: "row",
           alignItems: "center",
@@ -417,13 +436,13 @@ export const ProjectRow = memo(function ProjectRow({
       >
         <Icon name="Plus" size={14} color={p.muted} />
       </Pressable>
-      {activity && !(hovered && !hide.confirming) ? (
+      {activity && !showHoverActions ? (
         // Same slot as the hide button, which takes it over on hover, as rows do with archive.
         <View pointerEvents="none" style={{ position: "absolute", right: 38, top: 0, bottom: 0, justifyContent: "center" }}>
           <WorkspaceActivityMark activity={activity} p={p} />
         </View>
       ) : null}
-      {hovered && !hide.confirming ? (
+      {showHoverActions ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("hide")}
@@ -442,6 +461,28 @@ export const ProjectRow = memo(function ProjectRow({
           })}
         >
           <Icon name="EyeOff" size={14} color={p.muted} />
+        </Pressable>
+      ) : null}
+      {showPinButton ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={pinned ? t("unpinProject") : t("pinProject")}
+          accessibilityState={{ selected: pinned }}
+          hitSlop={6}
+          onPress={ctx.guard(() => ctx.toggleProjectPin(reference.key))}
+          style={({ pressed }) => ({
+            position: "absolute",
+            right: pinRight,
+            top: actionTop,
+            width: 24,
+            height: 24,
+            borderRadius: 6,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: pressed ? p.pressed : "transparent",
+          })}
+        >
+          <Icon name={pinned && showHoverActions ? "PinOff" : "Pin"} size={13} color={pinned ? p.accent : p.muted} />
         </Pressable>
       ) : null}
     </View>

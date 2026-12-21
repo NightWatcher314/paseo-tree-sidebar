@@ -6,6 +6,7 @@ import { registerLiveWorkspaces } from "./server/live-workspaces";
 import { registerChat } from "./server/chat";
 import { registerAgent } from "./server/agent";
 import { registerProject } from "./server/project";
+import { registerProjectActivity } from "./server/project-activity";
 import { registerProjectOrder } from "./server/project-order";
 import { registerRetitle } from "./server/retitle";
 import { registerTitleFollow } from "./server/title-follow";
@@ -19,12 +20,14 @@ export default function contribute(server: PluginServerContext) {
   registerLiveWorkspaces(server, daemon);
   registerAgent(server, daemon);
   registerProject(server, daemon);
+  const stopProjectActivity = registerProjectActivity(server);
   registerProjectOrder(server);
   registerRetitle(server);
   const stopTitleFollow = registerTitleFollow(server, daemon);
   registerSidebarState(server);
   return () => {
     stopTitleFollow();
+    stopProjectActivity();
     void daemon.stop();
   };
 }

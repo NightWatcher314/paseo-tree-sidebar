@@ -52,15 +52,23 @@ function panel(
 
 test("sort controls use the same order and change only one level, without navigating away", () => {
   const { radios, press, events } = panel();
-  const choices = ["最近输入", "最近活动", "手动"];
-  assert.deepEqual(radios.map(textOf), [...choices, ...choices]);
-  assert.deepEqual(radios.map((el) => el.props.accessibilityState.checked), [true, false, false, false, false, true]);
+  const rowChoices = ["最近输入", "最近活动", "手动"];
+  const projectChoices = ["最近输入", "最近活动", "近期热度", "手动"];
+  assert.deepEqual(radios.map(textOf), [...rowChoices, ...projectChoices]);
+  assert.deepEqual(radios.map((el) => el.props.accessibilityState.checked), [true, false, false, false, false, false, true]);
   press("sidebar-sort-row-last_prompt");
   press("sidebar-sort-row-last_activity");
   press("sidebar-sort-project-last_prompt");
+  press("sidebar-sort-project-frecency");
   press("sidebar-sort-reorder-rows");
   press("sidebar-sort-reorder-projects");
-  assert.deepEqual(events, [{ patch: { sortMode: "last_activity" } }, { patch: { projectSortMode: "last_prompt" } }, "row", "project"]);
+  assert.deepEqual(events, [
+    { patch: { sortMode: "last_activity" } },
+    { patch: { projectSortMode: "last_prompt" } },
+    { patch: { projectSortMode: "frecency" } },
+    "row",
+    "project",
+  ]);
 });
 
 test("web inputs expose checked state and arrows change the active sort level", () => {
@@ -111,7 +119,7 @@ test("focused views omit project actions and single-host views omit grouping", (
 
 test("embedded settings omit project actions and ordering without hiding the sort controls", () => {
   const { find, radios } = panel({ onOrder: undefined, onOpenSettings: undefined, onToggleAllProjects: undefined });
-  assert.equal(radios.length, 6);
+  assert.equal(radios.length, 7);
   for (const action of ["sort-reorder-rows", "sort-reorder-projects", "sort-toggle-all-projects", "view-settings"]) {
     assert.equal(find("sidebar-" + action), undefined);
   }
