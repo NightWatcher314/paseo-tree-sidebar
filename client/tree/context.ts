@@ -237,12 +237,12 @@ export interface Ctx {
   inClosedGroup?: boolean;
   /** True while the sidebar search/filter bar is narrowing the visible tree. */
   filtering?: boolean;
-  /** True while project headers show up/down buttons instead of their rows. */
-  startReorder(): void;
-  /** Moves a project one place up (-1) or down (+1) within its band. */
-  moveProject(key: string, delta: -1 | 1): void;
+  /** Moves an item one place up (-1) or down (+1) among the items its band shows. */
+  moveItem(group: string, key: string, delta: -1 | 1): void;
   /** Whether a drag group can be reordered now, by dragging or by Move up / Move down. Read on demand. */
   canMoveItem(group: string): boolean;
+  /** Where an item sits among the items its band shows. Computed when a menu is built. */
+  itemPlace(target: DragTarget): ProjectIndexEntry | null;
   /** Each project's place among the projects it can move between (its host's section), keyed by `projectKey`. */
   projectIndex: KeyedStore<ProjectIndexEntry>;
   /** `dy`: how far the pointer moved since the press; `pageY`: where it is now on the page. */

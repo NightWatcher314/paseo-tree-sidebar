@@ -67,7 +67,7 @@ export const Node = memo(function Node({
   const trail = useMemo<Trail>(() => ({ continues: trailContinues, last: trailLast }), [trailContinues, trailLast]);
   const childContinues = useMemo(() => [...trailContinues, !trailLast], [trailContinues, trailLast]);
   // Pinned rows, the primary chat and the others are separate bands of one sibling list.
-  const levelPinned = useKeyed(ctx.levelPinned, pinDrag || ctx.compact ? "" : node.key) === true;
+  const levelPinned = useKeyed(ctx.levelPinned, pinDrag ? "" : node.key) === true;
   const band = levelPinned ? "pinned" : node.kind === "agent" && node.primary ? "locked" : "normal";
   const target = useMemo(() => pinDrag?.target ?? { group: rowBandGroup(group, band), key: node.key },
     [pinDrag, group, band, node.key]);
@@ -164,9 +164,9 @@ export const Node = memo(function Node({
         <DragTargetContext.Provider value={target}>
           {node.kind === "workspace" ? (
             <WorkspaceRow node={node} depth={depth} open={open} mainVisible={mainVisible} mergedMain={mergedMain}
-              panelFocused={!!focusedTabId || !!focusedTerminalId} lane={lane} runningBadge={runningBadge} ctx={rowCtx} />
+              panelFocused={!!focusedTabId || !!focusedTerminalId} lane={lane} runningBadge={runningBadge} dragTarget={target} ctx={rowCtx} />
           ) : (
-            <AgentRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} ctx={rowCtx} />
+            <AgentRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} dragTarget={target} ctx={rowCtx} />
           )}
         </DragTargetContext.Provider>
       </TrailContext.Provider>

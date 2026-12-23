@@ -19,7 +19,7 @@ import { useKeyed } from "../keyed-store";
 import { type ContextMenuItem } from "../sidebar/context-menu";
 import { extText } from "../sidebar/ext-strings";
 import { workspaceCustomTitle, workspaceRowLabel } from "../workspace-naming";
-import { type BranchBelow, type Ctx, type RunningBadge } from "./context";
+import { type BranchBelow, type Ctx, type DragTarget, type RunningBadge } from "./context";
 import {
   ForeignProjectChip,
   ProjectName,
@@ -32,6 +32,18 @@ import {
   titleStyle,
   Glyph,
 } from "./row";
+
+/** Move up / Move down within the row's band, when that band can be reordered and shows another row. */
+function moveItems(target: DragTarget, ctx: Ctx, t: (key: "moveUp" | "moveDown") => string): ContextMenuItem[] {
+  if (!ctx.canMoveItem(target.group)) return [];
+  const place = ctx.itemPlace(target);
+  if (!place || place.last < 1) return [];
+  const { group, key } = target;
+  return [
+    { id: "move-up", label: t("moveUp"), icon: "ArrowUp", disabled: place.index === 0, onPress: () => ctx.moveItem(group, key, -1) },
+    { id: "move-down", label: t("moveDown"), icon: "ArrowDown", disabled: place.index >= place.last, onPress: () => ctx.moveItem(group, key, 1) },
+  ];
+}
 
 /** Counts of a workspace's open terminals and scripts; each opens the first of its kind. */
 export function TerminalChips({ workspaceKey, height, ctx }: { workspaceKey: string; height?: number; ctx: Ctx }) {
@@ -68,6 +80,8 @@ interface WorkspaceRowProps {
   /** Null with no badge. When it joins the row above, the badge shrinks to its icon on the title line. */
   lane: Lane | null;
   runningBadge: RunningBadge | null;
+  /** The row's place in its band, for Move up / Move down. */
+  dragTarget: DragTarget;
   ctx: Ctx;
 }
 
@@ -102,6 +116,7 @@ function WorkspaceRowBody({
   open,
   lane,
   runningBadge,
+  dragTarget,
   ctx,
   panelFocused,
   mainVisible,
@@ -345,6 +360,7 @@ function WorkspaceRowBody({
         onPress: triggerAiRetitle,
       });
     }
+    items.push(...moveItems(dragTarget, ctx, t));
     items.push(
       {
         id: "copy-path",
@@ -494,13 +510,14 @@ function WorkspaceRowBody({
 
 /** A conversation never owns workspace actions, even when focused or pinned. */
 export const AgentRow = memo(function AgentRow({
-  node, depth, open, lane, runningBadge, ctx,
+  node, depth, open, lane, runningBadge, dragTarget, ctx,
 }: {
   node: Extract<TreeNode, { kind: "agent" }>;
   depth: number;
   open: boolean;
   lane: Lane | null;
   runningBadge: RunningBadge | null;
+  dragTarget: DragTarget;
   ctx: Ctx;
 }) {
   const agentWsKey = ctx.agentWorkspace.get(node.key);
@@ -633,6 +650,7 @@ export const AgentRow = memo(function AgentRow({
       disabledReason: rename.available ? undefined : t("renameOtherHost"),
       onPress: rename.begin,
     });
+    items.push(...moveItems(dragTarget, ctx, t));
     items.push(
       {
         id: "copy-path",

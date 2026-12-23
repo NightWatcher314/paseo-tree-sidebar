@@ -5,6 +5,7 @@ import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
 import * as look from "../client/look.ts";
 import { viewOptionsText } from "../client/sidebar/view-options-strings.ts";
 import type { ViewOptionsProps } from "../client/sidebar/view-options.tsx";
+import * as orderedList from "../shared/ordered-list.ts";
 import * as settings from "../shared/sidebar-settings.ts";
 import { findAll, loadClient, plain, textOf, type El } from "./helpers/client-sandbox.ts";
 
@@ -19,6 +20,7 @@ function panel(
   values: Partial<settings.SidebarSettings> = {},
   locale = "zh-CN",
   size = { width: 390, height: 844 },
+  levels: typeof orderedList.LEVEL_SORT_MODES = orderedList.LEVEL_SORT_MODES,
 ) {
   const runtime = new PluginTranslationRuntime({ getLocale: () => locale, subscribe: () => () => {} });
   const { ViewOptions } = loadClient<typeof import("../client/sidebar/view-options.tsx")>("client/sidebar/view-options.tsx", [], {
@@ -29,6 +31,7 @@ function panel(
       "./view-options-strings": { viewOptionsText },
       "./ext-strings": { extText },
       "../../shared/sidebar-settings": settings,
+      "../../shared/ordered-list": { ...orderedList, LEVEL_SORT_MODES: levels },
       "../look": look,
     },
   });
@@ -37,7 +40,7 @@ function panel(
     p: palette, compact: true, settings: { ...settings.DEFAULT_SIDEBAR_SETTINGS, ...values },
     page: "view", focusedSubtree: false, multiHost: true, filtering: false, hasProjects: true, allProjectsCollapsed: false,
     onPatch: (patch, options) => events.push(plain({ patch, options })),
-    onPage: (page) => events.push(page), onOrder: (kind) => events.push(kind),
+    onPage: (page) => events.push(page), onOrder: () => events.push("order"),
     onToggleAllProjects: () => events.push("fold"), onOpenSettings: () => events.push("settings"), ...overrides,
   });
   const children = findAll(tree, (el) => typeof el.type === "function").map((el) =>
@@ -58,9 +61,37 @@ test("sort controls use the same order and change only one level, without naviga
   press("sidebar-sort-row-last_prompt");
   press("sidebar-sort-row-last_activity");
   press("sidebar-sort-project-last_prompt");
-  press("sidebar-sort-reorder-rows");
-  press("sidebar-sort-reorder-projects");
-  assert.deepEqual(events, [{ patch: { sortMode: "last_activity" } }, { patch: { projectSortMode: "last_prompt" } }, "row", "project"]);
+  press("sidebar-sort-reorder");
+  assert.deepEqual(events, [{ patch: { sortMode: "last_activity" } }, { patch: { projectSortMode: "last_prompt" } }, "order"]);
+});
+
+test("one Reorder entry opens the order editor; the sort headings carry no shortcuts of their own", () => {
+  const { find, tree } = panel({}, {}, "en");
+  const entry = find("sidebar-sort-reorder");
+  assert.equal(textOf(entry), "Reorder…");
+  assert.equal(entry.props.accessibilityRole, "button");
+  assert.deepEqual(findAll(entry, (el) => el.type === "Icon").map((el) => el.props.name), ["ArrowUpDown", "ChevronRight"]);
+  for (const id of ["sidebar-sort-reorder-rows", "sidebar-sort-reorder-projects"]) assert.equal(find(id), undefined);
+  assert.equal(findAll(tree, (el) => el.props.testID?.startsWith?.("sidebar-sort-reorder")).length, 1);
+});
+
+test("three sort strategies share one bar; more wrap into a two-column grid with the same radio semantics", () => {
+  const bar = panel({}, {}, "en");
+  const [rowGroup] = findAll(bar.tree, (el) => el.props.accessibilityRole === "radiogroup");
+  assert.equal(rowGroup.props.style.flexWrap, "nowrap");
+  assert.equal(bar.radios[0].props.style({ pressed: false }).flex, 1);
+  assert.ok(findAll(rowGroup, (el) => el.type === "Text").every((el) => el.props.numberOfLines === 1), "labels never wrap");
+
+  const modes = ["last_prompt", "last_activity", "manual", "last_prompt"] as unknown as typeof orderedList.ROW_SORT_MODES;
+  const grid = panel({}, { sortMode: "manual" }, "en", undefined, { ...orderedList.LEVEL_SORT_MODES, row: modes });
+  const [rows, projects] = findAll(grid.tree, (el) => el.props.accessibilityRole === "radiogroup");
+  assert.equal(rows.props.style.flexWrap, "wrap");
+  assert.equal(projects.props.style.flexWrap, "nowrap", "each level adapts on its own");
+  const cells = findAll(rows, (el) => el.props.accessibilityRole === "radio");
+  assert.equal(cells.length, 4);
+  assert.deepEqual(plain(cells.map((el) => [el.props.style({ pressed: false }).flexBasis, el.props.accessibilityState.checked])),
+    [["48%", false], ["48%", false], ["48%", true], ["48%", false]]);
+  assert.equal(typeof rows.props.onKeyDown, "function", "arrow keys still move between choices");
 });
 
 test("web inputs expose checked state and arrows change the active sort level", () => {
@@ -100,8 +131,8 @@ test("focused views omit project actions and single-host views omit grouping", (
   const { find, radios } = panel({ focusedSubtree: true });
   assert.equal(radios.length, 3);
   assert.ok(find("sidebar-view-time"));
-  assert.equal(find("sidebar-sort-reorder-rows"), undefined, "a focused branch cannot reorder other projects");
-  for (const id of ["view-group", "view-pins", "view-idle", "sort-toggle-all-projects", "sort-reorder-projects"]) {
+  assert.equal(find("sidebar-sort-reorder"), undefined, "a focused branch cannot reorder other projects");
+  for (const id of ["view-group", "view-pins", "view-idle", "sort-toggle-all-projects"]) {
     assert.equal(find("sidebar-" + id), undefined);
   }
   const single = panel({ multiHost: false, onOpenSettings: undefined });
@@ -112,7 +143,7 @@ test("focused views omit project actions and single-host views omit grouping", (
 test("embedded settings omit project actions and ordering without hiding the sort controls", () => {
   const { find, radios } = panel({ onOrder: undefined, onOpenSettings: undefined, onToggleAllProjects: undefined });
   assert.equal(radios.length, 6);
-  for (const action of ["sort-reorder-rows", "sort-reorder-projects", "sort-toggle-all-projects", "view-settings"]) {
+  for (const action of ["sort-reorder", "sort-toggle-all-projects", "view-settings"]) {
     assert.equal(find("sidebar-" + action), undefined);
   }
 });

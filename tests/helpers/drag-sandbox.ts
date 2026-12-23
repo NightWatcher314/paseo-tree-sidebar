@@ -67,8 +67,9 @@ export function channelInput(overrides: Partial<SidebarChannelInput> = {}) {
     hosts: [], pinnedHosts: [], savedHosts: [], saveHosts: record("saveHosts"), moveHostPin: record("moveHostPin"),
     blocks: [], hostOf: () => null, rootOf: (key) => key, baseOrder: [], hiddenRoots: new Set(), pinnedProjectRoots: new Set(),
     saveProjectOrder: record("saveProjectOrder"), moveProjectPin: record("moveProjectPin"),
-    rowSiblings: () => [], saveRowOrder: record("saveRowOrder"), isChatPin: () => false, moveLevelPin: record("moveLevelPin"),
-    pinGroups: undefined, editPinGroups: record("editPinGroups"), loosePins: [], moveTopPin: record("moveTopPin"),
+    rowSiblings: () => [], visibleRows: () => [], rowBand: () => "normal", saveRowOrder: record("saveRowOrder"),
+    isChatPin: () => false, moveLevelPin: record("moveLevelPin"),
+    pinGroups: undefined, pinMembers: () => [], editPinGroups: record("editPinGroups"), loosePins: [], moveTopPin: record("moveTopPin"),
     ...overrides,
   };
   return { input, writes };

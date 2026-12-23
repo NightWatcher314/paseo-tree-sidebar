@@ -1,7 +1,7 @@
 // Every reorderable sibling list in the sidebar, as a drag group and the channel that saves it.
 // Drags and the Move up / Move down menu items go through the same channel, so both share one
 // set of permissions and the same slot rules. Pure: no React, so tests import it directly.
-import type { Band } from "../../shared/ordered-list";
+import type { Band, BandIndex } from "../../shared/ordered-list";
 import type { PinGroup, PinGroupAction } from "../../shared/pin-groups";
 import { mergeVisibleOrder, placeAt } from "../../shared/project-order";
 import { displayedOrder, reorderSection, sectionSaved } from "../sidebar-visibility";
@@ -69,6 +69,10 @@ export interface SidebarChannelInput {
 
   /** Every sibling of a row group in its manual order, before pins are lifted. */
   rowSiblings(parentGroup: string): readonly string[];
+  /** The rows a parent group shows now, in display order, for menu moves. */
+  visibleRows(parentGroup: string): readonly string[];
+  /** A row's band among its siblings. */
+  rowBand(key: string): Band;
   saveRowOrder(parentGroup: string, order: readonly string[]): void;
   /** Chat pins are stored oldest first and shown newest first, like top pins. */
   isChatPin(key: string): boolean;
@@ -76,6 +80,8 @@ export interface SidebarChannelInput {
   moveLevelPin(key: string, neighbor: string, after: boolean): void;
 
   readonly pinGroups?: readonly PinGroup[];
+  /** The members a pin group shows, in order. Offline members stay out. */
+  pinMembers(groupId: string): readonly string[];
   editPinGroups(action: PinGroupAction): void;
   /** Loose top pins as displayed, newest first. */
   readonly loosePins: readonly string[];
@@ -87,6 +93,8 @@ export interface SidebarChannels {
   canMove(group: string): boolean;
   /** Moves `key` one place up (-1) or down (+1) among the keys its band shows. */
   moveItem(group: string, key: string, delta: -1 | 1): void;
+  /** Where `key` sits among the keys its band shows. Computed on demand, for menus. */
+  placeOf(group: string, key: string): BandIndex | null;
 }
 
 /** A drop next to the crossed sibling. The end of a visible batch goes before its first hidden member. */
@@ -200,20 +208,22 @@ export function createSidebarChannels(input: SidebarChannelInput): SidebarChanne
     return null;
   };
 
-  /** What a band shows, for menu moves. Rows are moved by dragging only. */
+  /** What a band shows, for menu moves. */
   const bandKeys = (group: string): readonly string[] => {
     if (group === PINNED_GROUP) return input.loosePins;
     if (group === PIN_GROUPS) return input.pinGroups?.map((g) => g.id) ?? [];
-    if (group.startsWith(PIN_MEMBERS)) return input.pinGroups?.find((g) => g.id === group.slice(PIN_MEMBERS.length))?.keys ?? [];
+    if (group.startsWith(PIN_MEMBERS)) return input.pinMembers(group.slice(PIN_MEMBERS.length));
     const parsed = parseBandGroup(group);
     if (!parsed || parsed.band === "locked") return [];
-    const pinned = parsed.band === "pinned";
-    if (parsed.scope === HOSTS) return input.hosts.filter((host) => pinnedHosts.has(host) === pinned);
-    if (parsed.scope.startsWith(PROJECTS)) {
+    const { scope, band } = parsed;
+    const pinned = band === "pinned";
+    if (scope === HOSTS) return input.hosts.filter((host) => pinnedHosts.has(host) === pinned);
+    if (scope.startsWith(PROJECTS)) {
       return input.blocks
         .filter((b) => projectBandGroup(input.hostOf(b.projectKey), projectPinned(b.projectKey)) === group)
         .map((b) => b.projectKey);
     }
+    if (scope.startsWith(ROWS)) return input.visibleRows(scope.slice(ROWS.length)).filter((key) => input.rowBand(key) === band);
     return [];
   };
 
@@ -229,6 +239,11 @@ export function createSidebarChannels(input: SidebarChannelInput): SidebarChanne
       const neighbor = visibleKeys[toIndex];
       if (fromIndex < 0 || neighbor === undefined) return;
       channel.onDrop({ key, neighbor, after: delta > 0, visibleKeys, fromIndex, toIndex });
+    },
+    placeOf(group, key) {
+      const keys = bandKeys(group);
+      const index = keys.indexOf(key);
+      return index < 0 ? null : { index, last: keys.length - 1 };
     },
   };
 }

@@ -3,19 +3,19 @@ import { Modal, Platform, Pressable, ScrollView, Text, View, useWindowDimensions
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { saveNodeOrders, setProjectOrder, mergeNodeOrders } from "../../shared/project-order";
+import { saveNodeOrders, setHostOrder, setProjectOrder, mergeNodeOrders } from "../../shared/project-order";
 import type { SidebarSettings } from "../../shared/sidebar-settings";
 import { isDark, type Palette } from "../look";
 import { PROJECT_ORDER_KEY, type Saved } from "../project-order";
 import { sidebarText } from "../sidebar-strings";
 import { extText } from "./ext-strings";
-import { OrderEditor, type OrderChanges, type OrderEditorData } from "./order-editor";
+import { OrderEditor, type OrderEditorData, type UnifiedOrderChanges } from "./order-editor";
 import { orderText } from "./order-strings";
 import { ViewOptions, type ViewOptionsProps } from "./view-options";
 import { viewOptionsText } from "./view-options-strings";
 import type { PatchSettingOptions } from "./use-sidebar-prefs";
 
-export type ViewPage = ViewOptionsProps["page"] | OrderChanges["type"];
+export type ViewPage = ViewOptionsProps["page"] | "order";
 export type PatchView = (patch: Partial<SidebarSettings>, options?: PatchSettingOptions) => Promise<boolean>;
 
 interface Trigger { current: View | null }
@@ -122,7 +122,7 @@ export function HeaderSurface({
     previous.current = focus;
     const restore = focus === "view" && from && from !== "view" && from !== "filters";
     const control = restore ? node.querySelector(`[data-testid="sidebar-${
-      from === "row" ? "sort-reorder-rows" : from === "project" ? "sort-reorder-projects" : "view-" + from
+      from === "order" ? "sort-reorder" : "view-" + from
     }"]`) : null;
     const start = focus === "filters" ? "[data-testid^=sidebar-filter-status-]" : "[aria-checked=true]";
     (control ?? node.querySelector(start) ?? node.querySelector("button, [role=button]"))?.focus({ preventScroll: true });
@@ -156,43 +156,56 @@ interface ViewPanelProps extends Pick<ViewOptionsProps, "p" | "compact" | "setti
   savingOrder: { current: boolean };
 }
 
-/** Stay in the editor until the daemon has persisted the draft. Apply the new mode last. */
-function CommitEditor({ data, type, options, back, busy }: {
-  data: OrderEditorData; type: OrderChanges["type"]; options: ViewPanelProps; back(): void; busy(value: boolean): void;
+/**
+ * Stay in the editor until the daemon has persisted the draft. Pins apply in every sort mode, so
+ * only a Normal project or row order switches its mode to Manual, last and in one patch.
+ */
+function CommitEditor({ data, options, back, busy }: {
+  data: OrderEditorData; options: ViewPanelProps; back(): void; busy(value: boolean): void;
 }) {
   const { t } = useTranslation(orderText);
+  const saveHosts = useRpc(setHostOrder);
   const saveProjects = useRpc(setProjectOrder);
   const saveRows = useRpc(saveNodeOrders);
   const client = useQueryClient();
-  const field = type === "row" ? "sortMode" : "projectSortMode";
-  const manual = options.settings[field] === "manual";
-  const submit = async (change: OrderChanges) => {
+  const { settings } = options;
+  const manual = { project: settings.projectSortMode === "manual", row: settings.sortMode === "manual" };
+  const submit = async (changes: UnifiedOrderChanges) => {
     busy(true);
     try {
-      if (change.type === "project") {
-        if (change.pinnedProjects) data.setProjectPins?.(change.pinnedProjects);
-        if (change.order) {
-          const { order } = await saveProjects({ order: [...change.order] });
-          client.setQueryData<Saved>(PROJECT_ORDER_KEY, (current) => current ? { ...current, order } : undefined);
-        }
-      } else if (Object.keys(change.nodes).length) {
-        const nodes = Object.fromEntries(Object.entries(change.nodes).map(([key, list]) => [key, [...list]]));
+      if (changes.pinGroups) data.setPinGroups(changes.pinGroups);
+      if (changes.topPins) data.setTopPinOrder(changes.topPins);
+      if (changes.pinnedHosts) data.setHostPins(changes.pinnedHosts);
+      if (changes.pinnedProjects) data.setProjectPins(changes.pinnedProjects);
+      if (changes.levelPins) data.setLevelPins(changes.levelPins);
+      if (changes.hostOrder) {
+        const { hosts } = await saveHosts({ hosts: [...changes.hostOrder] });
+        client.setQueryData<Saved>(PROJECT_ORDER_KEY, (current) => current ? { ...current, hosts } : undefined);
+      }
+      if (changes.projectOrder) {
+        const { order } = await saveProjects({ order: [...changes.projectOrder] });
+        client.setQueryData<Saved>(PROJECT_ORDER_KEY, (current) => current ? { ...current, order } : undefined);
+      }
+      const nodes = changes.nodes && Object.keys(changes.nodes).length
+        ? Object.fromEntries(Object.entries(changes.nodes).map(([key, list]) => [key, [...list]])) : null;
+      if (nodes) {
         await saveRows({ nodes });
         client.setQueryData<Saved>(PROJECT_ORDER_KEY, (current) =>
           current ? { ...current, nodes: mergeNodeOrders(current.nodes, nodes) } : undefined);
       }
       // The order is durable now. If switching modes fails, offer Manual in the
       // parent panel instead of offering to cancel or resubmit an already-saved draft.
-      // Pins apply in every sort mode, so reordering only them keeps the current mode.
-      const ordered = change.type === "row" || change.order !== undefined;
-      if (!manual && ordered) void options.onPatch({ [field]: "manual" }, { failureMessage: t("modeFailed") });
+      const patch: Partial<SidebarSettings> = {};
+      if (changes.projectOrder && !manual.project) patch.projectSortMode = "manual";
+      if (nodes && !manual.row) patch.sortMode = "manual";
+      if (Object.keys(patch).length) void options.onPatch(patch, { failureMessage: t("modeFailed") });
       back();
       return true;
     } finally {
       busy(false);
     }
   };
-  return <OrderEditor type={type} compact={options.compact} p={options.p} data={data}
+  return <OrderEditor compact={options.compact} p={options.p} data={data}
     manual={manual} filtering={options.filtering} onCancel={back} onCommit={submit} />;
 }
 
@@ -208,9 +221,9 @@ export function ViewPanel(props: ViewPanelProps) {
   };
   const close = useCallback(() => { if (!busy) navigate(null); }, [navigate, busy]);
   const back = useCallback(() => navigate("view"), [navigate]);
-  const moving = page === "row" || page === "project";
+  const moving = page === "order";
   const backButton = page === "view" ? undefined : () => { if (!busy) back(); };
-  const title = t(page === "row" ? "reorderRows" : page === "project" ? "reorderProjects" : page);
+  const title = t(moving ? "reorder" : page);
   const size = compact ? 38 : 32;
   return (
     <HeaderSurface anchor={anchor} compact={compact} p={p} focus={page} onClose={close} onBack={backButton}>
@@ -228,9 +241,9 @@ export function ViewPanel(props: ViewPanelProps) {
           <Icon name="X" size={16} color={p.muted} />
         </Pressable>
       </View>
-      {moving ? orderData && <CommitEditor data={orderData} type={page} options={props} busy={lockEditor} back={back} /> :
+      {moving ? orderData && <CommitEditor data={orderData} options={props} busy={lockEditor} back={back} /> :
         <ScrollView key={page} style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          <ViewOptions {...props} page={page} onPage={navigate} onOrder={navigate}
+          <ViewOptions {...props} page={page} onPage={navigate} onOrder={() => navigate("order")}
             onOpenSettings={page === "settings" ? onOpenSettings && (() => { close(); onOpenSettings(); }) : () => navigate("settings")}
             onToggleAllProjects={() => { props.onToggleAllProjects(); if (compact) close(); }} />
         </ScrollView>}

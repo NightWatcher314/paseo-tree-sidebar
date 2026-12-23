@@ -5,12 +5,13 @@ import { DEFAULT_SIDEBAR_SETTINGS } from "../shared/sidebar-settings.ts";
 import * as order from "../shared/project-order.ts";
 import { loadClient, plain } from "./helpers/client-sandbox.ts";
 
-function editor(type: "row" | "project", result: () => Promise<unknown>) {
+function editor(result: () => Promise<unknown>, settings: Partial<typeof DEFAULT_SIDEBAR_SETTINGS> = { projectSortMode: "last_activity" }) {
   const calls: unknown[] = [];
   let cache: Saved = {
     order: ["offline", "a", "b"], hiddenProjects: [{ hostId: "h", projectId: "hidden" }],
-    nodes: { offline: ["x"], changed: ["a", "b"] },
+    nodes: { offline: ["x"], changed: ["a", "b"] }, hosts: ["h1", "h2"],
   };
+  const record = (name: string) => (value: unknown) => calls.push([name, plain(value)]);
   const { CommitEditor } = loadClient("client/sidebar/header-panel.tsx", ["CommitEditor"], {
     modules: {
       "@getpaseo/plugin/client": {
@@ -26,23 +27,31 @@ function editor(type: "row" | "project", result: () => Promise<unknown>) {
       }) },
     },
   });
+  const data = {
+    setPinGroups: record("setPinGroups"), setTopPinOrder: record("setTopPinOrder"), setHostPins: record("setHostPins"),
+    setProjectPins: record("setProjectPins"), setLevelPins: record("setLevelPins"),
+  };
   const view = CommitEditor({
-    type, data: {}, busy: (state: boolean) => calls.push(state), back: () => calls.push("back"),
+    data, busy: (state: boolean) => calls.push(state), back: () => calls.push("back"),
     options: {
-      settings: { ...DEFAULT_SIDEBAR_SETTINGS, projectSortMode: "last_activity" },
+      settings: { ...DEFAULT_SIDEBAR_SETTINGS, ...settings },
       onPatch: async (fields: unknown, options: unknown) => {
         calls.push(plain([fields, options]));
         return false;
       },
     },
   });
+  assert.deepEqual(plain(view.props.manual), {
+    project: (settings.projectSortMode ?? DEFAULT_SIDEBAR_SETTINGS.projectSortMode) === "manual",
+    row: (settings.sortMode ?? DEFAULT_SIDEBAR_SETTINGS.sortMode) === "manual",
+  });
   return { submit: view.props.onCommit, calls, data: () => plain(cache) };
 }
 
 test("a saved draft is final even if the mode switch fails and is retried separately", async () => {
-  const edit = editor("row", async () => ({ ok: true }));
+  const edit = editor(async () => ({ ok: true }));
   const nodes = { changed: ["b", "a"], second: ["2", "1"] };
-  assert.equal(await edit.submit({ type: "row", nodes }), true);
+  assert.equal(await edit.submit({ nodes }), true);
   assert.deepEqual(edit.calls, [
     true, [order.saveNodeOrders.name, { nodes }],
     [{ sortMode: "manual" }, { failureMessage: "modeFailed" }], "back", false,
@@ -52,21 +61,49 @@ test("a saved draft is final even if the mode switch fails and is retried separa
 });
 
 test("a project save updates order only after acknowledgement, then switches only its own mode", async () => {
-  const changes = { order: ["offline", "b", "a"] };
-  const edit = editor("project", async () => changes);
-  const pending = edit.submit({ type: "project", ...changes });
+  const projectOrder = ["offline", "b", "a"];
+  const edit = editor(async () => ({ order: projectOrder }));
+  const pending = edit.submit({ projectOrder });
   assert.deepEqual(edit.data().order, ["offline", "a", "b"]);
-  assert.deepEqual(edit.calls, [true, [order.setProjectOrder.name, changes]]);
+  assert.deepEqual(edit.calls, [true, [order.setProjectOrder.name, { order: projectOrder }]]);
   await pending;
-  assert.deepEqual(edit.data().order, changes.order);
+  assert.deepEqual(edit.data().order, projectOrder);
   assert.deepEqual(edit.data().hiddenProjects, [{ hostId: "h", projectId: "hidden" }]);
   assert.deepEqual(edit.calls.slice(2), [[{ projectSortMode: "manual" }, { failureMessage: "modeFailed" }], "back", false]);
 });
 
+test("Normal project and row orders switch both modes in one patch; Manual modes are left alone", async () => {
+  const both = editor(async () => ({ ok: true, order: ["b", "a"] }), { projectSortMode: "last_activity", sortMode: "last_prompt" });
+  await both.submit({ projectOrder: ["b", "a"], nodes: { changed: ["b", "a"] } });
+  assert.deepEqual(both.calls.filter((call) => Array.isArray(call) && typeof call[0] === "object"), [
+    [{ projectSortMode: "manual", sortMode: "manual" }, { failureMessage: "modeFailed" }],
+  ]);
+  const manual = editor(async () => ({ ok: true, order: ["b", "a"] }), { projectSortMode: "manual", sortMode: "manual" });
+  await manual.submit({ projectOrder: ["b", "a"], nodes: { changed: ["b", "a"] } });
+  assert.deepEqual(manual.calls.at(-2), "back");
+  assert.equal(manual.calls.some((call) => Array.isArray(call) && typeof call[0] === "object"), false);
+});
+
+test("pins, top pins and hosts save without changing either sort mode", async () => {
+  const edit = editor(async () => ({ hosts: ["h2", "h1"] }), { projectSortMode: "last_activity", sortMode: "last_prompt" });
+  const group = { id: "g", name: "G", collapsed: false, keys: ["ws:b", "ws:a"] };
+  assert.equal(await edit.submit({
+    pinGroups: [group], topPins: ["ws:y", "ws:x"], pinnedHosts: ["p2", "p1"], hostOrder: ["h2", "h1"],
+    pinnedProjects: ["b", "a"], levelPins: ["w2", "w1"], nodes: {},
+  }), true);
+  assert.deepEqual(edit.calls, [
+    true, ["setPinGroups", [group]], ["setTopPinOrder", ["ws:y", "ws:x"]], ["setHostPins", ["p2", "p1"]],
+    ["setProjectPins", ["b", "a"]], ["setLevelPins", ["w2", "w1"]],
+    [order.setHostOrder.name, { hosts: ["h2", "h1"] }], "back", false,
+  ]);
+  assert.deepEqual(edit.data().hosts, ["h2", "h1"]);
+  assert.deepEqual(edit.data().order, ["offline", "a", "b"]);
+});
+
 test("an unsuccessful order write keeps the editor open and the previous sort and cache intact", async () => {
-  const edit = editor("project", async () => { throw new Error("offline"); });
+  const edit = editor(async () => { throw new Error("offline"); });
   const before = edit.data();
-  await assert.rejects(edit.submit({ type: "project", order: [] }), /offline/);
+  await assert.rejects(edit.submit({ projectOrder: [] }), /offline/);
   assert.deepEqual(edit.data(), before);
   assert.deepEqual(edit.calls, [true, [order.setProjectOrder.name, { order: [] }], false]);
 });

@@ -279,6 +279,7 @@ export const ProjectRow = memo(function ProjectRow({
   if (!displayName || !project) return null;
   // Distinguish same-named projects in menus and dialogs.
   const name = host ? `${displayName} · ${host}` : displayName;
+  const projectsGroup = ctx.projectsGroup(reference.key, pinned);
 
   const buildMenuItems = (): ContextMenuItem[] => [
     {
@@ -310,7 +311,7 @@ export const ProjectRow = memo(function ProjectRow({
       },
     },
     // Pinned projects reorder among themselves in every sort mode.
-    ...(ctx.canMoveItem(ctx.projectsGroup(reference.key, pinned))
+    ...(ctx.canMoveItem(projectsGroup)
       ? [
           {
             id: "move-up",
@@ -318,19 +319,16 @@ export const ProjectRow = memo(function ProjectRow({
             icon: "ArrowUp",
             separatorBefore: true,
             disabled: index === 0,
-            onPress: () => ctx.moveProject(reference.key, -1),
+            onPress: () => ctx.moveItem(projectsGroup, reference.key, -1),
           },
           {
             id: "move-down",
             label: t("moveDown"),
             icon: "ArrowDown",
             disabled: index >= last,
-            onPress: () => ctx.moveProject(reference.key, 1),
+            onPress: () => ctx.moveItem(projectsGroup, reference.key, 1),
           },
         ]
-      : []),
-    ...(ctx.canDragProjects !== false
-      ? [{ id: "reorder", label: t("reorder"), icon: "ArrowUpDown", onPress: ctx.startReorder }]
       : []),
     {
       id: "hide",

@@ -21,7 +21,7 @@ import {
   isGroupOpen as isGroupOpenIn,
 } from "../../shared/sidebar-state";
 import type { SidebarFilter } from "../../shared/sidebar-logic";
-import type { PinGroupAction } from "../../shared/pin-groups";
+import type { PinGroup, PinGroupAction } from "../../shared/pin-groups";
 import { extText } from "./ext-strings";
 import { markToggle } from "../tree/reveal";
 
@@ -264,8 +264,10 @@ export interface SidebarCollapseController {
   toggleHostPin(hostId: string): void;
   moveHostPin(hostId: string, neighbor: string, after: boolean): void;
   setHostPins(hostIds: readonly string[]): void;
+  /** Order editor commits. Level pins and top pins are listed oldest first. */
   setLevelPins(keys: readonly string[]): void;
   setTopPinOrder(keys: readonly string[]): void;
+  setPinGroups(groups: readonly PinGroup[]): void;
 }
 
 /** A new search starts expanded. Only explicit pin actions go back to the saved controller. */
@@ -444,11 +446,15 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean, agentWorks
   const setHostPins = useCallback((hostIds: readonly string[]) => commit({ type: "set-host-pins", hostIds: [...hostIds] }), [commit]);
   const setLevelPins = useCallback((keys: readonly string[]) => commit({ type: "set-level-pins", keys: [...keys] }), [commit]);
   const setTopPinOrder = useCallback((keys: readonly string[]) => commit({ type: "set-top-pin-order", keys: [...keys] }), [commit]);
+  const setPinGroups = useCallback(
+    (groups: readonly PinGroup[]) => commit({ type: "set-pin-groups", groups: groups.map((group) => ({ ...group, keys: [...group.keys] })) }),
+    [commit],
+  );
 
   return useMemo(
     () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
-      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder }),
+      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder, setPinGroups }),
     [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
-      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder],
+      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder, setPinGroups],
   );
 }

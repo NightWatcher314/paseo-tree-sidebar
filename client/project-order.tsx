@@ -1,13 +1,10 @@
-// Hand-set order of projects and sessions: the saved order from the daemon and the
-// long-press menu of compact layouts, where a long press used to remove the project directly.
+// Hand-set order of hosts, projects and sessions, as saved by the daemon.
 import { useCallback, useMemo } from "react";
-import { Pressable, Text } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
-import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { useToast } from "@getpaseo/plugin/client/ui";
 import { getProjectOrder, pruneNodeOrders, setHostOrder, setNodeOrder, setProjectOrder, type NodeOrders } from "../shared/project-order";
 import type { HiddenProject } from "../shared/project-rpc";
-import type { Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
 
 export const PROJECT_ORDER_KEY = ["projectOrder", 2] as const;
@@ -137,60 +134,4 @@ export function useProjectOrder(): ProjectOrder {
 function withGroup(nodes: NodeOrders, group: string, order: readonly string[] | undefined): NodeOrders {
   const { [group]: _dropped, ...rest } = nodes;
   return order === undefined ? rest : { ...rest, [group]: order };
-}
-
-/** Compact layouts have no hover: a long press on a project header offers these two. */
-export function ProjectMenu({
-  name,
-  open,
-  onClose,
-  onReorder,
-  onHide,
-  p,
-}: {
-  name: string;
-  open: boolean;
-  onClose(): void;
-  onReorder(): void;
-  onHide(): void;
-  p: Palette;
-}) {
-  const { t } = useTranslation(sidebarText);
-  const item = (icon: string, label: string, onPress: () => void, danger = false) => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={() => {
-        onClose();
-        onPress();
-      }}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        paddingHorizontal: 10,
-        paddingVertical: 10,
-        borderRadius: 8,
-        backgroundColor: pressed ? p.pressed : "transparent",
-      })}
-    >
-      <Icon name={icon} size={16} color={danger ? p.danger : p.foreground} />
-      <Text style={{ color: danger ? p.danger : p.foreground, fontSize: 14 }}>{label}</Text>
-    </Pressable>
-  );
-  return (
-    <Modal
-      title={name}
-      icon={<Icon name="Folder" size={16} color={p.foreground} />}
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-    >
-      <Modal.Content>
-        {item("ArrowUpDown", t("reorder"), onReorder)}
-        {item("EyeOff", t("hide"), onHide)}
-      </Modal.Content>
-    </Modal>
-  );
 }

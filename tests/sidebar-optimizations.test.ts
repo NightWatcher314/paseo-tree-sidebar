@@ -352,6 +352,7 @@ describe("3 & 5. chat archive scope, needs_input hover mark, pin order, and work
       p: palette,
       g: computeGeometry(settings),
       settings,
+      canMoveItem: () => false,
       agentRefs: new Map([[agentKey, { key: agentKey, id: "sub1", hostId: "h1" }]]),
       workspaceRefs: new Map([[wsKey, { key: wsKey, id: "ws_sub1", hostId: "h1" }]]),
       projectRefs: new Map(),
@@ -405,7 +406,7 @@ describe("3 & 5. chat archive scope, needs_input hover mark, pin order, and work
     });
     const node = focusSubtree(filtered.blocks, agentKey)[0]!.roots[0]!;
     assert.equal(node.kind, "agent");
-    const props = { depth: 0, open: true, lane: null, runningBadge: null, ctx };
+    const props = { depth: 0, open: true, lane: null, runningBadge: null, dragTarget: { group: "rows:w:normal", key: "row" }, ctx };
     const render = (row: Any) => {
       for (const eff of capturedEffects.splice(0)) eff();
       const el = findAll(row, (el) => el.type === "Row")[0]!;
@@ -1319,6 +1320,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
       g: computeGeometry(settings),
       settings,
       compact: true,
+      canMoveItem: () => false,
       agentRefs: new Map([[agentKey, { key: agentKey, id: "ag1", hostId: "h1" }]]),
       workspaceRefs: new Map([[wsKey, { key: wsKey, id: "ws1", hostId: "h1" }]]),
       projectRefs: new Map(),
@@ -1400,7 +1402,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     ctx.resumeWorkspace = (ws: Any) => jumps.push("resume:" + ws.key);
     ctx.openContextMenu = (_label: string, _x: number, _y: number, items: Any[]) => { menu = items; };
     ctx.setMainChat = (wk: string, key: string | null) => jumps.push(wk + ":" + String(key));
-    const props = { open: false, depth: 0, lane: null, runningBadge: null };
+    const props = { open: false, depth: 0, lane: null, runningBadge: null, dragTarget: { group: "rows:w:normal", key: "row" } };
     const rowProps = (row: Any) => findAll(unwrap(row), el => el.type === "Row")[0]!.props;
     const header = (node: Any) => rowProps(WorkspaceRow({ ...props, node, ctx }));
     // The workspace already identifies the main chat's provider and latest activity.
@@ -1442,6 +1444,21 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     ctx.agentWorkspace.set(childKey, wsKey);
     chatRow().onContextMenu(20, 40);
     const action = (id: string) => menu.find(item => item.id === id);
+    assert.equal(action("move-up"), undefined, "no moves while the band cannot be reordered");
+    const moves: unknown[] = [];
+    ctx.canMoveItem = (group: string) => group === "rows:w:normal";
+    ctx.itemPlace = () => ({ index: 0, last: 2 });
+    ctx.moveItem = (...args: unknown[]) => moves.push(args);
+    chatRow().onContextMenu(20, 40);
+    assert.equal(action("move-up").disabled, true, "the first row cannot move up");
+    assert.equal(action("move-down").disabled, false);
+    action("move-down").onPress();
+    assert.deepEqual(moves, [["rows:w:normal", "row", 1]]);
+    ctx.itemPlace = () => ({ index: 0, last: 0 });
+    chatRow().onContextMenu(20, 40);
+    assert.equal(action("move-down"), undefined, "a band of one row has nowhere to move");
+    ctx.canMoveItem = () => false;
+    chatRow().onContextMenu(20, 40);
     assert.equal(action("main-chat").label, "setMainChat");
     action("main-chat").onPress();
     ctx.mainChats = new Map([[wsKey, childKey]]);

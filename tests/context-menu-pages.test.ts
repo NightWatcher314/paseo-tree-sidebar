@@ -12,11 +12,14 @@ const ids = (entries: (string | ContextMenuItem)[]) => entries.map((entry) => ty
 
 test("workspace primary actions stay direct and the two archive scopes remain separate", () => {
   const items = actions("focus-session", "resume-workspace", "select", "pin", "project-pin", "pin-chat", "pin-group",
-    "mark-read", "rename", "ai-retitle", "toggle-children", "copy-path", "copy-ref", "archive", "archive-chat", "clean-up-worktree");
+    "mark-read", "rename", "ai-retitle", "move-up", "move-down", "toggle-children", "copy-path", "copy-ref", "archive",
+    "archive-chat", "clean-up-worktree");
   const { main, more } = contextMenuPages(items)!;
   assert.deepEqual(ids(main), ["resume-workspace", "pin", "project-pin", "rename", "mark-read", "more", "archive"]);
-  assert.deepEqual(ids(more), ["back", "focus-session", "select", "ai-retitle", "pin-group", "pin-chat", "copy-path",
-    "copy-ref", "archive-chat", "clean-up-worktree"]);
+  assert.deepEqual(ids(more), ["back", "focus-session", "select", "ai-retitle", "move-up", "move-down", "pin-group",
+    "pin-chat", "copy-path", "copy-ref", "archive-chat", "clean-up-worktree"]);
+  const moveUp = more.find((entry) => typeof entry !== "string" && entry.id === "move-up");
+  assert.ok(moveUp && typeof moveUp !== "string" && moveUp.separatorBefore, "moves form their own section");
   for (const page of [main, more]) {
     const firstDanger = page.find((item) => typeof item !== "string" && item.danger);
     assert.ok(firstDanger && typeof firstDanger !== "string" && firstDanger.separatorBefore);
@@ -27,13 +30,14 @@ test("workspace primary actions stay direct and the two archive scopes remain se
 test("chat and project menus keep optional actions and skip empty submenus", () => {
   const readWorkspace = contextMenuPages(actions("project-pin", "rename", "mark-unread", "copy-ref", "archive"))!;
   assert.deepEqual(ids(readWorkspace.main), ["project-pin", "rename", "mark-unread", "more", "archive"]);
-  const chat = contextMenuPages(actions("pin", "main-chat", "select", "rename", "archive", "copy-ref", "future-action"))!;
+  const chat = contextMenuPages(actions("pin", "main-chat", "select", "rename", "move-down", "move-up", "archive", "copy-ref",
+    "future-action"))!;
   assert.deepEqual(ids(chat.main), ["main-chat", "pin", "rename", "more", "archive"]);
-  assert.deepEqual(ids(chat.more), ["back", "select", "copy-ref", "future-action"]);
+  assert.deepEqual(ids(chat.more), ["back", "select", "move-up", "move-down", "copy-ref", "future-action"]);
   const project = contextMenuPages(actions("new-session", "toggle-project", "mark-read", "copy-path", "move-up",
-    "move-down", "reorder", "hide", "remove-project", "toggle-project-pin"))!;
+    "move-down", "hide", "remove-project", "toggle-project-pin"))!;
   assert.deepEqual(ids(project.main), ["new-session", "toggle-project", "toggle-project-pin", "mark-read", "more"]);
-  assert.deepEqual(ids(project.more), ["back", "move-up", "move-down", "reorder", "copy-path", "hide", "remove-project"]);
+  assert.deepEqual(ids(project.more), ["back", "move-up", "move-down", "copy-path", "hide", "remove-project"]);
   assert.deepEqual(ids(contextMenuPages(actions("pin", "project-pin", "rename", "archive"))!.main),
     ["pin", "project-pin", "rename", "archive"]);
   assert.deepEqual(ids(contextMenuPages(actions("new-session", "toggle-project", "copy-path", "hide"))!.more),

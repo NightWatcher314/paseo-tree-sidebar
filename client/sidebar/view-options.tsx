@@ -1,6 +1,7 @@
 import { Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import { LEVEL_SORT_MODES } from "../../shared/ordered-list";
 import { SIDEBAR_LIMITS, SIDEBAR_STEPPER_PRESETS, effectiveOlderScope, type SidebarSettings, type SidebarSortMode } from "../../shared/sidebar-settings";
 import { isDark, withAlpha, type Palette } from "../look";
 import type { PatchSettingOptions } from "./use-sidebar-prefs";
@@ -42,7 +43,8 @@ export interface ViewOptionsProps {
   page: "view" | "pins" | "idle" | "settings";
   onPage(page: "pins" | "idle"): void;
   onPatch(patch: Partial<SidebarSettings>, options?: PatchSettingOptions): void;
-  onOrder?(kind: "project" | "row"): void;
+  /** Opens the order editor for every sibling list. */
+  onOrder?(): void;
   focusedSubtree: boolean;
   filtering: boolean;
   multiHost: boolean;
@@ -54,7 +56,6 @@ export interface ViewOptionsProps {
 }
 
 const row = { flexDirection: "row", alignItems: "center" } as const;
-const order = ["last_prompt", "last_activity", "manual"] as const;
 const sortHints = { last_prompt: "inputHint", last_activity: "activityHint", manual: "manualHint" } as const;
 const pinHints = { top: "topHint", both: "bothHint", local: "localHint" } as const;
 const dayPresets = [1, 3, 7, 14] as const;
@@ -112,13 +113,17 @@ export function ViewOptions(props: ViewOptionsProps) {
   const dayLabel = (n: number) => n === 1 ? t("day") : t("days", { n });
   const background = ({ pressed, hovered }: PressState) => pressed ? p.pressed : !compact && hovered ? p.hover : "transparent";
 
+  // Up to three choices share one bar. More wrap into a two-column grid, which keeps labels
+  // readable in the 335px panel. Both are one radio group with arrow-key navigation.
   function segments<T extends string | number>(
     id: string, title: string, choices: readonly T[], value: T, label: (v: T) => string,
-    onChange: (v: T) => void, hint?: (v: T) => string,
+    onChange: (v: T) => void, hint?: (v: T) => string, adaptive = false,
   ) {
+    const grid = adaptive && choices.length > 3;
     return (
       <View {...radioKeys} accessibilityRole="radiogroup" accessibilityLabel={title}
-        style={{ ...row, alignItems: "stretch", gap: 2, padding: 3, borderRadius: 9, backgroundColor: dark ? withAlpha("#000", 0.25) : p.pressed }}>
+        style={{ ...row, alignItems: "stretch", gap: grid ? 3 : 2, padding: 3, borderRadius: 9, flexWrap: grid ? "wrap" : "nowrap",
+          backgroundColor: dark ? withAlpha("#000", 0.25) : p.pressed }}>
         {choices.map((choice) => {
           const checked = choice === value;
           const text = label(choice);
@@ -128,11 +133,12 @@ export function ViewOptions(props: ViewOptionsProps) {
               accessibilityState={{ checked }} accessibilityHint={help} ref={checkedRef(checked, help)}
               onPress={() => { if (!checked) onChange(choice); }}
               style={(state: PressState) => ({
-                flex: 1, minWidth: 0, minHeight: compact ? (short ? 32 : 35) : 27, justifyContent: "center", borderRadius: 6,
+                ...(grid ? { flexBasis: "48%", flexGrow: 1 } : { flex: 1 }), minWidth: 0, paddingHorizontal: 4,
+                minHeight: compact ? (short ? 32 : 35) : 27, justifyContent: "center", borderRadius: 6,
                 backgroundColor: checked ? (dark ? p.pressed : p.background) : background(state),
                 boxShadow: checked ? "0 1px 4px rgba(22,29,35,0.12)" : undefined,
               })}>
-              <Text style={{ textAlign: "center", fontSize: compact ? labelSize : 12.5,
+              <Text numberOfLines={1} style={{ textAlign: "center", fontSize: compact ? labelSize : 12.5,
                 fontWeight: checked ? "600" : "400", color: checked ? p.accentText : p.muted }}>{text}</Text>
             </Pressable>
           );
@@ -239,19 +245,9 @@ export function ViewOptions(props: ViewOptionsProps) {
     const selected = projects ? settings.projectSortMode : settings.sortMode;
     return (
       <View style={{ marginTop: projects ? (short ? 4 : 7) : 0 }}>
-        <View style={subline}>
-          <Text style={subtitle}>{t(kind)}</Text>
-          {onOrder && !focusedSubtree ? <Pressable testID={projects ? "sidebar-sort-reorder-projects" : "sidebar-sort-reorder-rows"}
-            accessibilityRole="button" accessibilityLabel={t(projects ? "reorderProjects" : "reorderRows")}
-            onPress={() => onOrder(kind)} style={(state: PressState) => ({
-              ...row, minHeight: subline.minHeight, gap: 3, borderRadius: 6, backgroundColor: background(state),
-            })}>
-            <Text style={{ fontSize: compact ? 13 : 12, fontWeight: "500", color: p.accentText }}>{t("reorder")}</Text>
-            <Icon name="ChevronRight" size={12} color={p.muted} />
-          </Pressable> : null}
-        </View>
-        {segments<SidebarSortMode>(`sidebar-sort-${kind}`, t(projects ? "projectSort" : "rowSort"), order,
-          selected, (v) => t(v), (v) => onPatch(projects ? { projectSortMode: v } : { sortMode: v }), (v) => t(sortHints[v]))}
+        <View style={subline}><Text style={subtitle}>{t(kind)}</Text></View>
+        {segments<SidebarSortMode>(`sidebar-sort-${kind}`, t(projects ? "projectSort" : "rowSort"), LEVEL_SORT_MODES[kind],
+          selected, (v) => t(v), (v) => onPatch(projects ? { projectSortMode: v } : { sortMode: v }), (v) => t(sortHints[v]), true)}
       </View>
     );
   }
@@ -298,6 +294,7 @@ export function ViewOptions(props: ViewOptionsProps) {
         {!focusedSubtree ? sortGroup("project") : null}
       </View>
       <View style={group}>
+        {onOrder && !focusedSubtree ? option("sidebar-sort-reorder", "ArrowUpDown", t("reorderEntry"), onOrder, { next: true }) : null}
         {!focusedSubtree && multiHost ? toggle("sidebar-view-group", "Server", t("group"), "showHostHeaders") : null}
         {toggle("sidebar-view-time", "Clock3", t("time"), "showSessionTime")}
         {!focusedSubtree ? option("sidebar-view-pins", "Pin", t("pins"), () => onPage("pins"),

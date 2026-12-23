@@ -111,6 +111,29 @@ test("level pins and top pin order can be committed whole for an order editor", 
     ["ws:c", "offline", "ws:b", "ws:a"]);
 });
 
+test("an editor commit saves native top pins it names, and rebases pin groups on the latest state", () => {
+  const groups = [
+    { id: "g1", name: "One", collapsed: false, keys: ["ws:a", "ws:off", "ws:b"] },
+    { id: "g2", name: "Two", collapsed: true, keys: ["ws:c"] },
+    { id: "g3", name: "New elsewhere", collapsed: false, keys: [] },
+  ];
+  const state = { ...EMPTY_COLLAPSE_STATE, topPins: ["ws:a", "ws:off", "ws:b", "ws:c", "ws:x", "ws:y"], pinGroups: groups };
+  // Displayed newest first: y, x, then the native n2, n1. Moving n1 to the top lists everyone oldest first.
+  assert.deepEqual(applySidebarAction(state, { type: "set-top-pin-order", keys: ["ws:n2", "ws:x", "ws:y", "ws:n1"] }).topPins,
+    ["ws:n2", "ws:x", "ws:a", "ws:off", "ws:b", "ws:c", "ws:y", "ws:n1"]);
+  assert.deepEqual(applySidebarAction(state, { type: "set-top-pin-order", keys: ["ws:a", "ws:n1"] }).topPins,
+    ["ws:a", "ws:n1", "ws:off", "ws:b", "ws:c", "ws:x", "ws:y"], "a grouped pin is never saved twice");
+  const next = applySidebarAction(state, { type: "set-pin-groups", groups: [
+    { id: "g2", name: "Stale name", collapsed: false, keys: ["ws:c"] },
+    { id: "g1", name: "One", collapsed: false, keys: ["ws:b", "ws:a", "ws:gone"] },
+    { id: "deleted", name: "Deleted", collapsed: false, keys: [] },
+  ] });
+  assert.deepEqual(next.pinGroups, [
+    groups[1], { ...groups[0], keys: ["ws:b", "ws:off", "ws:a"] }, groups[2],
+  ], "names, folds and members follow the latest state; only the order changes");
+  assert.equal(applySidebarAction({ ...state, pinGroups: undefined }, { type: "set-pin-groups", groups }).pinGroups, undefined);
+});
+
 test("hosts list pinned ones first, then the saved order, then new hosts; sections follow that order", () => {
   const hosts = ["new", "h1", "h2", "h3"].map((serverId) => ({ serverId }));
   const ordered = orderBandList(hosts, (h) => h.serverId, { pins: ["h3"], normal: { order: ["h2", "offline", "h1"], fresh: "last" } });

@@ -422,6 +422,7 @@ describe("SidebarHeader UI and compact invariants", () => {
       "@getpaseo/plugin/client/ui": { Icon: "Icon", TextInput: "TextInput" },
       "../../shared/sidebar-logic": { activeSidebarFilterCount, isSidebarFilterActive },
       "../../shared/sidebar-settings": { effectiveOlderScope: (s: Any) => s.olderSessions },
+      "../../shared/ordered-list": orderedList,
       "../look": {
         isDark: (bg: string) => bg.toLowerCase() !== "#ffffff",
         withAlpha: (c: string, a: number) => `${c}@${a}`,
@@ -574,6 +575,18 @@ describe("SidebarHeader UI and compact invariants", () => {
     radios[1].props.onPress();
     assert.deepEqual(view.events, [["patch", { projectSortMode: "last_activity" }], ["patch", { sortMode: "last_activity" }]]);
     assert.equal(view.props.viewPage, "view", "selecting a mode leaves both sort controls available");
+  });
+
+  test("the sort popover has one Reorder entry that opens the order editor, and Back returns to it", () => {
+    const view = mountHeader();
+    const button = (id: string) => findAll(view.rendered.tree(), (n) => n.props?.testID === id)[0];
+    button("sidebar-sort-button").props.onPress();
+    assert.equal(findAll(view.rendered.tree(), (n) => n.props?.testID?.startsWith?.("sidebar-sort-reorder")).length, 1);
+    button("sidebar-sort-reorder").props.onPress();
+    assert.equal(view.props.viewPage, "order");
+    assert.equal(button("sidebar-sort-reorder"), undefined, "the editor replaces the view page");
+    button("sidebar-view-back").props.onPress();
+    assert.equal(view.props.viewPage, "view");
   });
 
   test("collapsed search keeps filters, view and a direct entry to the text input", () => {

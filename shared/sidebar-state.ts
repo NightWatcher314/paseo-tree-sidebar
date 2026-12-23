@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { defineRpc } from "@getpaseo/plugin";
 import { moveOrderedItem, moveOrderedItemReversed, toggleOrderedPin } from "./ordered-list";
-import { editGroups, isProjectPin, isWorkspacePin, normalizePinGroups, projectPinKey, projectPinWorkspace, pinGroupActionSchema, pinGroupSchema, workspacePinKey } from "./pin-groups";
+import { editGroups, isProjectPin, isWorkspacePin, normalizePinGroups, projectPinKey, projectPinWorkspace, pinGroupActionSchema, pinGroupSchema, workspacePinKey, type PinGroup } from "./pin-groups";
 
 export const MAX_SAVED_NODE_OVERRIDES = 500;
 
@@ -78,8 +78,13 @@ const sidebarActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("set-host-pins"), hostIds: z.array(z.string().min(1)) }),
   /** Replaces the saved level pins, oldest first, as an order editor commits them. */
   z.object({ type: z.literal("set-level-pins"), keys: z.array(z.string()) }),
-  /** Reorders the saved top pins, oldest first. Keys that are not saved pins are ignored. */
+  /**
+   * Reorders loose top pins, oldest first. Native workspace pins not yet saved join `topPins` in this
+   * order. Saved pins left out keep their slots; other unknown keys are ignored.
+   */
   z.object({ type: z.literal("set-top-pin-order"), keys: z.array(z.string()) }),
+  /** Reorders pin groups and their members. Membership and names follow the latest state. */
+  z.object({ type: z.literal("set-pin-groups"), groups: z.array(pinGroupSchema) }),
 ]);
 
 export type SidebarAction = z.infer<typeof sidebarActionSchema>;
@@ -130,7 +135,11 @@ export function applySidebarAction(state: SidebarCollapseState, change: SidebarA
     }
     case "set-host-pins": return normalizeCollapseState({ ...state, pinnedHosts: change.hostIds });
     case "set-level-pins": return normalizeCollapseState({ ...state, levelPins: change.keys });
-    case "set-top-pin-order": return normalizeCollapseState({ ...state, topPins: reorderSaved(state.topPins, change.keys) });
+    case "set-top-pin-order": return normalizeCollapseState({ ...state, topPins: reorderTopPins(state, change.keys) });
+    case "set-pin-groups": {
+      if (!state.pinGroups) return state;
+      return normalizeCollapseState({ ...state, pinGroups: reorderPinGroups(state.pinGroups, change.groups) });
+    }
   }
 }
 
@@ -149,6 +158,25 @@ function reorderSaved(saved: readonly string[], order: readonly string[]): strin
   const moving = new Set(named);
   let i = 0;
   return saved.map((key) => moving.has(key) ? named[i++]! : key);
+}
+
+/** Native pins named in `order` are saved at the oldest end first, then every named pin takes its slot. */
+function reorderTopPins(state: SidebarCollapseState, order: readonly string[]): string[] {
+  const saved = new Set(state.topPins);
+  const grouped = new Set(state.pinGroups?.flatMap((group) => group.keys));
+  const native = [...new Set(order)].filter((key) => isWorkspacePin(key) && !saved.has(key) && !grouped.has(key));
+  return reorderSaved([...native, ...state.topPins], order);
+}
+
+/** Groups and members named in `order` take each other's slots. Others, such as offline members, stay put. */
+function reorderPinGroups(groups: readonly PinGroup[], order: readonly PinGroup[]): PinGroup[] {
+  const byId = new Map(groups.map((group) => [group.id, group]));
+  const wanted = new Map(order.map((group) => [group.id, group.keys]));
+  return reorderSaved(groups.map((group) => group.id), order.map((group) => group.id)).map((id) => {
+    const group = byId.get(id)!;
+    const keys = wanted.get(id);
+    return keys ? { ...group, keys: reorderSaved(group.keys, keys) } : group;
+  });
 }
 
 /** Pins a project after the existing pins, or unpins it. The manual project order is untouched. */

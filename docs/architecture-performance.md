@@ -251,13 +251,28 @@ See [sidebar benchmarks](sidebar-benchmark.md) for the built-in comparison and l
   and sibling editor. Keep the active path out of `WorkspaceGrouping`. Pagination can reveal
   a selected row within its group. The inactive archive guard checks the current workspace
   both during preview and before execution.
-- Mount the sort panel and its order editor on demand. Use the same controls in settings.
-  Edit a 30-row page at a time. Drafts follow stable project keys and real sibling groups.
-  Merge changed slots into their latest lists at commit. Keep absent keys in place.
-  `project.order.nodes.commit` saves all touched groups in one serialized update.
-  Apply the corresponding manual sort mode after acknowledgement. If this second operation
-  fails, keep the order and explain how to activate it. Pin placement updates both fields in
-  one settings revision. No settings migration is required.
+- Mount the sort panel and its order editor on demand. Use the same controls in settings, which
+  omit the **Reorder…** entry. `ViewOptions` reads the strategies of each level from
+  `LEVEL_SORT_MODES` in `shared/ordered-list.ts`. Up to three share one segmented bar; more wrap
+  into a two-column grid. Both keep one radio group with arrow-key navigation.
+- One `OrderEditor` (`viewPage === "order"`) edits every sibling list. `shared/order-draft.ts`
+  derives its tabs and bands: `orderPinSection` (pin groups, each group's shown members, loose
+  pins), `orderHosts`, `orderProjects` and `orderRows`. `availableOrderTabs` lists only tabs with
+  something to move. Each band is a group with its own draft key, so drafts survive switching
+  tabs, projects and levels. Pinned row bands follow the display, where chat pins are lifted into
+  their workspace; normal row bands follow the actual tree. `resetSource` previews a reset of the
+  normal host or project order. Edit a 30-row page at a time.
+- `collectAllOrderChanges` returns only changed fields. Each draft fills its own slots in the
+  latest list, so offline, hidden, inactive and other-band keys keep their places. Level pins
+  and top pins are written oldest first; chat pins and loose top pins are displayed newest
+  first. `CommitEditor` applies pin changes through `sidebar.state.change`
+  (`set-pin-groups`, `set-top-pin-order`, `set-host-pins`, `set-project-pins`,
+  `set-level-pins`), then saves the host, project and node orders. `project.order.nodes.commit`
+  saves all touched groups in one serialized update. After acknowledgement, one settings patch
+  switches to Manual only the levels whose normal order changed. Pins and host order never
+  change a sort mode. If the patch fails, keep the order and explain how to activate it.
+  `set-top-pin-order` saves the native pins it names before reordering, and `set-pin-groups`
+  reorders the latest groups and members without replacing names, folds or membership.
 - Every sibling list (hosts, projects, workspaces, chats) is ordered by `orderBandList` in
   `shared/ordered-list.ts`: Locked anchors, then Pinned items in their explicit order, then Normal
   items in a manual or strategy order. A pinned band ignores the sort mode and never takes a manual
@@ -268,6 +283,13 @@ See [sidebar benchmarks](sidebar-benchmark.md) for the built-in comparison and l
   `createSidebarChannels` resolves it to a channel with `canReorder` and `onDrop`. Move up / Move
   down go through the same channel, so both share permissions and slot rules. A view change that
   disables the active channel cancels the drag.
+- Menus build their Move up / Move down items only when opened. `channels.placeOf` reads the band's
+  shown keys at that moment: hosts, projects, loose pins, a group's shown members, and rows after
+  paging and Closed grouping (`visibleRows` and `rowBand` in `NestedSidebar`). Rows reach it
+  through the ref-backed `ctx.itemPlace`, so no row subscribes to an index. Workspace and chat
+  menus list the items under **More actions**. Projects keep `projectIndex`, which their header
+  already reads. Rows always read `levelPinned` for their band, compact layouts included, and pin
+  roots keep their pinned-section target on compact layouts for menu moves.
 - On desktop, take the original web rectangles at drag grant before applying transforms.
   `mergeVisibleOrder` preserves the slots for rows outside the visible page. Normal rows merge into
   their manual order rebuilt before pins are lifted, so pinned rows keep their saved slots. An
@@ -280,4 +302,5 @@ See [sidebar benchmarks](sidebar-benchmark.md) for the built-in comparison and l
   from `project-order.json`, which keeps the manual project order and, under `hosts`, the manual host
   order. Pinned lists are stabilized by value, so a fold never reorders the forest. Drags and Move
   up/down stay within the pinned or unpinned band of a host. Unpinned moves treat pinned slots like
-  hidden ones. The order editor shows project pins as their own group and Reset leaves them alone.
+  hidden ones. The order editor shows the pins of every list as their own group. Reset restores
+  only the normal order of hosts or projects.

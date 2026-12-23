@@ -26,11 +26,12 @@ export function contextMenuPages(items: readonly ContextMenuItem[]) {
 
   if (project) {
     append(main, ["new-session", "toggle-project", "toggle-project-pin", "mark-read"]);
-    append(more, ["move-up", "move-down", "reorder"]);
+    append(more, ["move-up", "move-down"]);
   } else {
     actions.delete("toggle-children"); // Already available on the row.
     append(main, ["resume-workspace", "main-chat", "pin", "project-pin", "rename", "mark-read", "mark-unread"]);
     append(more, ["focus-session", "select", "ai-retitle"]);
+    append(more, ["move-up", "move-down"]);
     append(more, ["workspace-main", "pin-group", "pin-chat", "level-pin"]);
   }
   append(more, ["copy-path", "copy-ref"]);

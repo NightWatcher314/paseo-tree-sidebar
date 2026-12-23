@@ -315,3 +315,62 @@ test("the primary chat, closed groups and focus frames never move", () => {
   assert.equal(channels.resolveChannel(rowBandGroup("focus", "normal")), null);
   assert.equal(channels.resolveChannel("unknown"), null);
 });
+
+// ── Move up / Move down on every band ────────────────────────────────
+
+test("menu moves on rows use the visible band: normal rows merge into their slots, pins move by neighbor", () => {
+  const parent = 'project:["h","/demo"]';
+  const shown = ["pin-a", "pin-b", "a", "b", "c"];
+  const { input, writes } = channelInput({
+    canDragSessions: true,
+    visibleRows: (group) => group === parent ? shown : group === "w" ? ["main", "chat-b", "chat-a", "x"] : [],
+    rowBand: (key) => key.startsWith("pin") || key.startsWith("chat") ? "pinned" : key === "main" ? "locked" : "normal",
+    rowSiblings: (group) => group === parent ? ["a", "pin-a", "hidden", "b", "c", "pin-b"] : [],
+    isChatPin: (key) => key.startsWith("chat"),
+  });
+  const channels = createSidebarChannels(input);
+  const normal = rowBandGroup(parent, "normal");
+  const pinned = rowBandGroup(parent, "pinned");
+  assert.deepEqual(plain(channels.placeOf(normal, "a")), { index: 0, last: 2 });
+  assert.deepEqual(plain(channels.placeOf(normal, "c")), { index: 2, last: 2 });
+  assert.deepEqual(plain(channels.placeOf(pinned, "pin-b")), { index: 1, last: 1 });
+  assert.deepEqual(plain(channels.placeOf(rowBandGroup("w", "pinned"), "chat-b")), { index: 0, last: 1 });
+  assert.equal(channels.placeOf(rowBandGroup("w", "locked"), "main"), null, "the primary chat has no band to move in");
+  assert.equal(channels.placeOf(normal, "pin-a"), null, "a pinned row is not in the normal band");
+
+  channels.moveItem(normal, "a", 1);
+  channels.moveItem(normal, "a", -1); // Already first: nothing to cross.
+  channels.moveItem(normal, "c", 1); // Already last.
+  channels.moveItem(pinned, "pin-b", -1);
+  channels.moveItem(rowBandGroup("w", "pinned"), "chat-b", 1);
+  assert.deepEqual(plain(writes), [
+    ["saveRowOrder", parent, ["b", "pin-a", "hidden", "a", "c", "pin-b"]],
+    ["moveLevelPin", "pin-b", "pin-a", true],
+    ["moveLevelPin", "chat-b", "chat-a", true],
+  ]);
+
+  // Normal rows follow the sort mode; pins move in every mode.
+  const timed = createSidebarChannels({ ...input, canDragSessions: false });
+  assert.equal(timed.canMove(normal), false);
+  assert.equal(timed.canMove(pinned), true);
+});
+
+test("menu moves in the pinned section cover loose pins and the members a group shows", () => {
+  const groups: PinGroup[] = [{ id: "g", name: "G", collapsed: false, keys: ["ws:a", "ws:offline", "ws:b", "ws:c"] }];
+  const { input, writes } = channelInput({
+    pinGroups: groups, pinMembers: (id) => id === "g" ? ["ws:a", "ws:b", "ws:c"] : [], loosePins: ["ws:x", "ws:y"],
+  });
+  const channels = createSidebarChannels(input);
+  assert.deepEqual(plain(channels.placeOf(pinMembersGroup("g"), "ws:b")), { index: 1, last: 2 });
+  assert.deepEqual(plain(channels.placeOf(PINNED_GROUP, "ws:y")), { index: 1, last: 1 });
+  channels.moveItem(pinMembersGroup("g"), "ws:a", 1);
+  channels.moveItem(pinMembersGroup("g"), "ws:c", -1);
+  channels.moveItem(PINNED_GROUP, "ws:y", -1);
+  assert.deepEqual(plain(writes), [
+    ["editPinGroups", { type: "move-pin", key: "ws:a", groupId: "g", beforeKey: "ws:c" }],
+    ["editPinGroups", { type: "move-pin", key: "ws:c", groupId: "g", beforeKey: "ws:b" }],
+    ["moveTopPin", "ws:y", "ws:x", false, ["ws:x", "ws:y"]],
+  ]);
+  assert.deepEqual(editGroups(groups, { type: "move-pin", key: "ws:a", groupId: "g", beforeKey: "ws:c" })[0].keys,
+    ["ws:offline", "ws:b", "ws:a", "ws:c"], "the offline member keeps its slot relative to its neighbors");
+});

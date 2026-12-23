@@ -22,6 +22,8 @@ import { createReact, findAll, loadClient, plain, textOf, typeName, type El } fr
 import { channelInput, dragEvent, mountDrag } from "./helpers/drag-sandbox.ts";
 import { createSidebarChannels, projectBandGroup } from "../client/sidebar/drag-channels.ts";
 
+type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
 const pins = (state: SidebarCollapseState) => state.pinnedProjects ?? [];
 
 // ── State ──────────────────────────────────────────────────────────────
@@ -207,8 +209,9 @@ function source(pinnedProjects?: readonly string[]): OrderEditorData {
     forest, originalTree: forest, rootOf: root, rootGroup: (key) => order.rootsGroup(root(key)), hostOf: host,
     hostLabel: (id) => id,
     baseOrder: ["a", "hidden", "c", "other", "d", "offline", "b"].map(root),
-    nodeOrders: () => ({}), isLevelPinned: () => false, movedPins: new Set(),
+    nodeOrders: () => ({}), levelPinOrder: new Map(), movedPins: new Set(),
     pinnedProjects,
+    setPinGroups() {}, setTopPinOrder() {}, setHostPins() {}, setProjectPins() {}, setLevelPins() {},
     searchIndex: {
       projectMeta: new Map(forest.map(({ projectKey }) => [projectKey, {
         name: "Project " + projectKey, hostId: host(projectKey), rootPath: "/" + projectKey,
@@ -222,9 +225,9 @@ const savedPins = ["b", "offpin", "a"].map(root);
 test("the editor lists each host's pinned projects as a group of their own", () => {
   const { groups } = draft.orderProjects(source(savedPins));
   assert.deepEqual(plain(groups), [
-    { id: "pinned:" + JSON.stringify("one"), host: "one", pinned: true, keys: ["b", "a"].map(root) },
-    { id: "host:" + JSON.stringify("one"), host: "one", pinned: false, keys: ["c", "d"].map(root) },
-    { id: "host:" + JSON.stringify("two"), host: "two", keys: [root("other")] },
+    { id: "projects:pinned:" + JSON.stringify("one"), host: "one", pinned: true, keys: ["b", "a"].map(root) },
+    { id: "projects:" + JSON.stringify("one"), host: "one", keys: ["c", "d"].map(root) },
+    { id: "projects:" + JSON.stringify("two"), host: "two", keys: [root("other")] },
   ]);
   const plainGroups = draft.orderProjects(source()).groups;
   assert.deepEqual(plainGroups.map((g) => g.keys), [["a", "c", "d", "b"].map(root), [root("other")]]);
@@ -235,15 +238,15 @@ test("drafts merge into pins and the manual order separately, keeping offline an
   const data = source(savedPins);
   const [pinnedGroup, rest] = draft.orderProjects(data).groups;
   const pinDraft = new Map([[pinnedGroup.id, ["a", "b"].map(root)]]);
-  assert.deepEqual(draft.collectOrderChanges(data, "project", pinDraft), {
-    type: "project", pinnedProjects: ["a", "offpin", "b"].map(root),
-  });
+  assert.deepEqual(draft.collectAllOrderChanges(data, pinDraft), { pinnedProjects: ["a", "offpin", "b"].map(root) });
   const restDraft = new Map([[rest.id, ["d", "c"].map(root)]]);
   const manual = ["a", "hidden", "d", "other", "c", "offline", "b"].map(root);
-  assert.deepEqual(draft.collectOrderChanges(data, "project", restDraft), { type: "project", order: manual });
-  assert.deepEqual(draft.collectOrderChanges(data, "project", new Map([...pinDraft, ...restDraft])), {
-    type: "project", order: manual, pinnedProjects: ["a", "offpin", "b"].map(root),
+  assert.deepEqual(draft.collectAllOrderChanges(data, restDraft), { projectOrder: manual });
+  assert.deepEqual(draft.collectAllOrderChanges(data, new Map([...pinDraft, ...restDraft])), {
+    projectOrder: manual, pinnedProjects: ["a", "offpin", "b"].map(root),
   });
+  assert.deepEqual(draft.collectAllOrderChanges(data, new Map([[rest.id, ["c", "d"].map(root)]])), {},
+    "an unchanged draft commits nothing");
 });
 
 function editor(data: OrderEditorData) {
@@ -264,12 +267,13 @@ function editor(data: OrderEditorData) {
       "../tree/context": ctx, "./use-sidebar-drag": drag, "../tree/row": { SOLID_PIN_SVG: "<svg pin/>" },
     },
   });
-  const commits: draft.OrderChanges[] = [];
+  const commits: draft.UnifiedOrderChanges[] = [];
   const view = mount(OrderEditor, {
-    data, type: "project", p: { accent: "accent" }, filtering: false, manual: true, compact: false,
-    onCancel() {}, async onCommit(change: draft.OrderChanges) { commits.push(change); return true; },
+    data, p: { accent: "accent" }, filtering: false, manual: { project: true, row: true }, compact: false,
+    onCancel() {}, async onCommit(change: draft.UnifiedOrderChanges) { commits.push(change); return true; },
   });
-  const rows = () => findAll(view.tree(), (node) => typeName(node) === "MoveRow").map((row) => row.props);
+  const rows = () => findAll(view.tree(), (node) => typeName(node) === "MoveRow")
+    .map((row): Any => ({ ...row.props, label: row.props.row.label }));
   const press = (name: string) => {
     const button = findAll(view.tree(), (node) => node.type === "Pressable" && textOf(node) === name)[0];
     assert.ok(button && !button.props.disabled, name);
@@ -292,7 +296,7 @@ test("the pinned group carries a pin and a title; Reset restores only the unpinn
   assert.deepEqual(rows().map((row) => row.label), ["Project a", "Project b", "Project d", "Project c", "Project other"],
     "the pin draft survives the reset; unpinned projects take the default order");
   await press("done");
-  assert.deepEqual(plain(commits), [{ type: "project", pinnedProjects: ["a", "offpin", "b"].map(root), order: [] }]);
+  assert.deepEqual(plain(commits), [{ pinnedProjects: ["a", "offpin", "b"].map(root), projectOrder: [] }]);
 });
 
 test("an ungrouped editor titles the pinned group and commits pins without touching the manual order", async () => {
@@ -302,7 +306,7 @@ test("an ungrouped editor titles the pinned group and commits pins without touch
   assert.deepEqual(rows().map((row) => row.label).slice(0, 2), ["Project a · one", "Project c · one"]);
   rows()[1].onMove(-1);
   await press("done");
-  assert.deepEqual(plain(commits), [{ type: "project", pinnedProjects: [root("c"), root("a")] }]);
+  assert.deepEqual(plain(commits), [{ pinnedProjects: [root("c"), root("a")] }]);
 });
 
 // ── Project header ─────────────────────────────────────────────────────
@@ -318,6 +322,7 @@ function header(options: {
   const base = createReact();
   const react = { ...base.react, useContext: () => null };
   const toggled: string[] = [];
+  const moves: unknown[] = [];
   const menus: ContextMenuItem[][] = [];
   const context = loadClient("client/tree/context.ts");
   const row = { SOLID_PIN_SVG: PIN_SVG, useDragSource: () => ({}) };
@@ -349,7 +354,8 @@ function header(options: {
     projectActivity: createKeyedStore(new Map(options.activity ? [["p1", options.activity]] : [])),
     activeWorkspaceProject: createKeyedStore(new Map()),
     isChatProject: () => false, hostLabel: () => null, guard: (fn: () => void) => fn,
-    toggleProjectPin: (key: string) => toggled.push(key), toggleProject() {}, moveProject() {}, startReorder() {},
+    toggleProjectPin: (key: string) => toggled.push(key), toggleProject() {},
+    moveItem: (group: string, key: string, delta: number) => moves.push([group, key, delta]),
     openContextMenu: (_title: string, _x: number, _y: number, items: ContextMenuItem[]) => menus.push(items),
     unreadInProject: () => [], beginNavigation() {}, workspaceProject: new Map(), ownHost: null,
     canDragProjects: options.canDragProjects ?? true,
@@ -370,7 +376,7 @@ function header(options: {
     findAll(tree, (el) => typeof el.props.onContextMenu === "function")[0]!.props.onContextMenu(0, 0);
     return menus.at(-1)!;
   };
-  return { tree, title, titleChildren, pin, glyph, toggled, menu };
+  return { tree, title, titleChildren, pin, glyph, toggled, moves, menu };
 }
 
 test("desktop headers reveal the pin after the title on hover and keep a pinned one in place", () => {
@@ -433,16 +439,18 @@ test("the project menu pins on its main page and moves pinned projects in time o
   assert.equal(manual[2].icon, "Pin");
   const pages = contextMenuPages(manual)!;
   assert.deepEqual(plain(pages.main.map((e) => typeof e === "string" ? e : e.id)), ["new-session", "toggle-project", "toggle-project-pin", "more"]);
-  assert.ok(ids(manual).includes("reorder"));
+  assert.equal(ids(manual).includes("reorder"), false, "the view menu owns the one Reorder entry");
 
-  const timed = header({ pinned: true, canDragProjects: false, index: { index: 0, last: 1 } }).menu();
+  const pinnedHeader = header({ pinned: true, canDragProjects: false, index: { index: 0, last: 1 } });
+  const timed = pinnedHeader.menu();
   assert.equal(timed[2].icon, "PinOff");
   assert.equal(timed[2].label, "unpinProject");
   const up = timed.find((item) => item.id === "move-up")!;
   const down = timed.find((item) => item.id === "move-down")!;
   assert.equal(up.disabled, true);
   assert.equal(down.disabled, false);
-  assert.equal(ids(timed).includes("reorder"), false);
+  down.onPress();
+  assert.deepEqual(pinnedHeader.moves, [["pinned", "p1", 1]]);
 
   assert.equal(ids(header({ canDragProjects: false }).menu()).includes("move-up"), false);
   assert.equal(ids(header({ pinned: true, canDragProjects: false, canReorderPinnedProjects: false }).menu()).includes("move-up"), false);

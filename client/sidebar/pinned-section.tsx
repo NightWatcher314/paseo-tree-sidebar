@@ -45,7 +45,7 @@ const PinMember = memo(function PinMember({ item, groupId, ctx, pinnedCtx }: {
   ctx: Ctx;
   pinnedCtx: Ctx;
 }) {
-  const pinDrag = useMemo(() => !ctx.compact && !ctx.selectionActive
+  const pinDrag = useMemo(() => !ctx.selectionActive
     ? { ctx, target: { group: groupId ? pinMembersGroup(groupId) : PINNED_GROUP, key: item.key } }
     : undefined, [groupId, item.key, ctx]);
   return <PinnedTreeRow node={item.node} pinDrag={pinDrag} ctx={pinnedCtx} />;

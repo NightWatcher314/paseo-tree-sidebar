@@ -7,7 +7,7 @@ import { activityPreview } from "./sidebar/view-preview";
 import { useRowActions, useRowContext } from "./sidebar/use-row-context";
 import { useSidebarDrag } from "./sidebar/use-sidebar-drag";
 import { createSidebarChannels, hostBandGroup, projectBandGroup } from "./sidebar/drag-channels";
-import { computeBandIndex, orderBandList, sortNeeds } from "../shared/ordered-list";
+import { computeBandIndex, orderBandList, sortNeeds, type Band } from "../shared/ordered-list";
 import {
   useActionHandler,
   useAgents,
@@ -137,6 +137,7 @@ import {
   EMPTY_LAST_TRAIL,
   type BranchBelow,
   type Ctx,
+  type DragTarget,
   type ProjectIndexEntry,
 } from "./tree/context";
 import { useSubtreeFocus, useFocusNavigation, FocusBar } from "./sidebar/subtree-focus";
@@ -199,7 +200,7 @@ export function NestedSidebar(
     runTransition(() => setFilter(EMPTY_SIDEBAR_FILTER));
   }, []);
   const handleSearchFocusChange = useCallback((isFocused: boolean) => runTransition(() => setSearchFocused(isFocused)), []);
-  const editing = viewPage === "row" || viewPage === "project";
+  const editing = viewPage === "order";
   const chatDir = useChatDir(settings.showGeneral, settingsReady);
   const ownHost = useOwnHost(visible);
   const inTree = visibleWorkspace;
@@ -767,6 +768,31 @@ export function NestedSidebar(
   const dragPins = !selectionActive && !focused && !filtering;
   const isProjectPinned = useCallback((projectKey: string) => pinnedProjectRoots.has(rootOf(projectKey)), [pinnedProjectRoots, rootOf]);
   const loosePins = useMemo(() => pinLayout.loose.map((item) => item.key), [pinLayout]);
+  const pinMembers = useCallback(
+    (groupId: string) => pinLayout.sections.find((section) => section.group.id === groupId)?.members.map((item) => item.key) ?? [],
+    [pinLayout],
+  );
+  const isChatPin = useCallback((key: string) => agentWorkspace.has(key), [agentWorkspace]);
+  // Menu moves read what a band shows right now: the same pages, Closed groups and pins as the rows.
+  const visibleRows = useCallback((group: string): readonly string[] => {
+    const keys = (nodes: readonly TreeNode[] | undefined) => nodes?.map((node) => node.key) ?? [];
+    if (group.startsWith("idle:")) {
+      const projectKey = group.slice(5);
+      return keys(groupCapsStore.get("inactive:" + projectKey)?.visible ?? projectPartitionsStore.get(projectKey)?.inactive);
+    }
+    if (group.startsWith("project:")) {
+      const project = blocks.find((block) => rootGroup(block.projectKey) === group);
+      if (!project) return [];
+      return keys(groupCapsStore.get("proj:" + project.projectKey)?.visible
+        ?? projectPartitionsStore.get(project.projectKey)?.activeRoots ?? project.roots);
+    }
+    return keys(groupCapsStore.get("node:" + group)?.visible ?? closedStore.get(group)?.regular ?? nodeByKey.get(group)?.children);
+  }, [groupCapsStore, projectPartitionsStore, closedStore, blocks, rootGroup, nodeByKey]);
+  const rowBand = useCallback((key: string): Band => {
+    if (levelPinOrder.has(key)) return "pinned";
+    const node = nodeByKey.get(key);
+    return node?.kind === "agent" && node.primary ? "locked" : "normal";
+  }, [levelPinOrder, nodeByKey]);
   const channels = useMemo(() => createSidebarChannels({
     canDragProjects: canDragProjects && !selectionActive,
     canDragSessions: canDragSessions && !selectionActive,
@@ -776,12 +802,12 @@ export function NestedSidebar(
     hosts: hostIds, pinnedHosts, savedHosts: order.hosts, saveHosts: order.saveHosts, moveHostPin: collapse.moveHostPin,
     blocks, hostOf, rootOf, baseOrder, hiddenRoots, pinnedProjectRoots,
     saveProjectOrder: order.save, moveProjectPin: collapse.moveProjectPin,
-    rowSiblings, saveRowOrder: order.saveNodes, isChatPin: (key) => agentWorkspace.has(key), moveLevelPin: collapse.movePin,
-    pinGroups: collapse.state.pinGroups, editPinGroups: collapse.editPinGroups, loosePins, moveTopPin: collapse.movePin,
+    rowSiblings, visibleRows, rowBand, saveRowOrder: order.saveNodes, isChatPin, moveLevelPin: collapse.movePin,
+    pinGroups: collapse.state.pinGroups, pinMembers, editPinGroups: collapse.editPinGroups, loosePins, moveTopPin: collapse.movePin,
   }), [canDragProjects, canDragSessions, selectionActive, dragPins, hostSections, settings.showPinnedSection, hostIds, pinnedHosts,
     order.hosts, order.saveHosts, order.save, order.saveNodes, collapse.moveHostPin, collapse.moveProjectPin, collapse.movePin,
     collapse.editPinGroups, collapse.state.pinGroups, blocks, hostOf, rootOf, baseOrder, hiddenRoots, pinnedProjectRoots,
-    rowSiblings, agentWorkspace, loosePins]);
+    rowSiblings, visibleRows, rowBand, isChatPin, pinMembers, loosePins]);
   const {
     scroll, scrollRef, frameRef, listResponder,
     register, pressed, guard, dragMove, dragEnd, dragItemsStore,
@@ -790,10 +816,7 @@ export function NestedSidebar(
     (projectKey: string, pinned: boolean) => projectBandGroup(hostOf(projectKey), pinned),
     [hostOf],
   );
-  const moveProject = useCallback(
-    (projectKey: string, delta: -1 | 1) => channels.moveItem(projectsGroupOf(projectKey, isProjectPinned(projectKey)), projectKey, delta),
-    [channels, projectsGroupOf, isProjectPinned],
-  );
+  const itemPlace = useCallback((target: DragTarget) => channels.placeOf(target.group, target.key), [channels]);
   const projectIndexMap = useMemo(() => computeProjectIndex(blocks, hostOf, isProjectPinned), [blocks, hostOf, isProjectPinned]);
   const sharedProjectIndex = useRef<ReadonlyMap<string, ProjectIndexEntry>>(new Map());
   sharedProjectIndex.current = shareUnchanged(sharedProjectIndex.current, projectIndexMap, sameProjectIndex);
@@ -812,11 +835,6 @@ export function NestedSidebar(
     [channels, pinnedHostSet],
   );
 
-  const startReorder = useCallback(() => {
-    clearSelection();
-    scrollRef.current?.scrollTo({ y: 0, animated: false });
-    setViewPage("project");
-  }, [clearSelection, scrollRef]);
   const { enter: focusSession, back: leaveFocus } = useFocusNavigation(focus, fullBlocks, {
     scroll, scrollRef, filter, limits: batchLimits,
     restore(nextFilter, limits) {
@@ -881,7 +899,7 @@ export function NestedSidebar(
   const actions = useRowActions({
     hostLabel, projectsGroup: projectsGroupOf, isChatProject, rootGroup, toggleProject,
     toggleNode: collapse.toggleNode, toggleGroup: collapse.toggleGroup, setPins: collapse.setPins,
-    toggleProjectPin, moveProject, canMoveItem: channels.canMove, dragMove, dragEnd,
+    toggleProjectPin, moveItem: channels.moveItem, canMoveItem: channels.canMove, itemPlace, dragMove, dragEnd,
   });
   const toggleHost = useMemo(() => guard((host: string) => actions.toggleGroup(hostFoldKey(host))), [guard, actions]);
   const ctx = useRowContext({
@@ -957,7 +975,6 @@ export function NestedSidebar(
     canDragProjects,
     canDragSessions,
     filtering,
-    startReorder,
     projectIndex: projectIndexStore,
     register,
     pressed,
@@ -1000,22 +1017,41 @@ export function NestedSidebar(
 
   // Filtered and folded lists do not contain the full sibling sets needed for editing.
   const inactiveByProject = useMemo(() => {
-    if (viewPage !== "row" && viewPage !== "idle") return null;
+    if (viewPage !== "order" && viewPage !== "idle") return null;
     const result = new Map<string, readonly TreeNode[]>();
     for (const block of forest) result.set(block.projectKey, partitionWorkspaceRoots(block, grouping).inactive);
     return result;
   }, [viewPage, forest, grouping]);
   const activeProjectKey = workspaceProject.get(view.active.workspace?.key ?? "");
-  const orderData = useMemo<OrderEditorData | undefined>(() => editing ? {
-    forest, originalTree, baseOrder, rootOf, rootGroup, nodeOrders, hostOf, hostLabel, isLevelPinned, movedPins,
-    searchIndex, activeProjectKey, hostIcons: settings.hostIcons,
-    defaultProjectOrder: viewPage === "project" && savedOrder.length
-      ? unsavedLast(displayedOrder(allBlocks.map((b) => rootOf(b.projectKey)), []), (k) => k, chatOrderKeys, []) : undefined,
-    inactiveKeys: (key) => inactiveByProject?.get(key)?.map(node => node.key),
-    pinnedProjects, setProjectPins: savedCollapse.setProjectPins,
-  } : undefined, [editing, forest, originalTree, baseOrder, rootOf, rootGroup, nodeOrders, hostOf, hostLabel, isLevelPinned,
-    movedPins, searchIndex, activeProjectKey, settings.hostIcons, inactiveByProject, viewPage, savedOrder, allBlocks, chatOrderKeys,
-    pinnedProjects, savedCollapse.setProjectPins]);
+  const orderData = useMemo<OrderEditorData | undefined>(() => {
+    if (!editing) return undefined;
+    const pinItems = [...pinLayout.sections.flatMap((section) => section.members), ...pinLayout.loose];
+    return {
+      forest, originalTree, baseOrder, rootOf, rootGroup, nodeOrders, hostOf, hostLabel, movedPins,
+      levelPinOrder, levelPins: savedCollapse.state.levelPins, isChatPin, pinnedProjects,
+      searchIndex, activeProjectKey, hostIcons: settings.hostIcons,
+      defaultProjectOrder: savedOrder.length
+        ? unsavedLast(displayedOrder(allBlocks.map((b) => rootOf(b.projectKey)), []), (k) => k, chatOrderKeys, []) : undefined,
+      inactiveKeys: (key) => inactiveByProject?.get(key)?.map(node => node.key),
+      hosts: hostSections ? {
+        ids: hostIds, pinned: pinnedHosts, saved: order.hosts,
+        defaults: order.hosts.length ? hosts.map((h) => h.serverId) : undefined,
+      } : undefined,
+      pins: settings.showPinnedSection ? {
+        groups: savedCollapse.state.pinGroups ?? [],
+        members: new Map(pinLayout.sections.map((section) => [section.group.id, section.members.map((item) => item.key)])),
+        loose: loosePins,
+      } : undefined,
+      pinNodes: new Map(pinItems.map((item) => [item.key, item.node.key])),
+      setPinGroups: savedCollapse.setPinGroups, setTopPinOrder: savedCollapse.setTopPinOrder,
+      setHostPins: savedCollapse.setHostPins, setProjectPins: savedCollapse.setProjectPins,
+      setLevelPins: savedCollapse.setLevelPins,
+    };
+  }, [editing, forest, originalTree, baseOrder, rootOf, rootGroup, nodeOrders, hostOf, hostLabel, movedPins, levelPinOrder,
+    isChatPin, pinnedProjects, searchIndex, activeProjectKey, settings.hostIcons, settings.showPinnedSection, savedOrder, allBlocks,
+    chatOrderKeys, inactiveByProject, hostSections, hostIds, pinnedHosts, order.hosts, hosts, pinLayout, loosePins,
+    savedCollapse.state.levelPins, savedCollapse.state.pinGroups, savedCollapse.setPinGroups, savedCollapse.setTopPinOrder,
+    savedCollapse.setHostPins, savedCollapse.setProjectPins, savedCollapse.setLevelPins]);
   const affected = useMemo(() => activityPreview(viewPage, {
     inactiveByProject, topPinSet, workspaceProject, searchIndex, agentDay, backgroundWorkMap,
   }), [viewPage, inactiveByProject, topPinSet, workspaceProject, searchIndex, agentDay, backgroundWorkMap]);
