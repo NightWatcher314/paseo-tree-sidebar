@@ -30,6 +30,7 @@ export function contextMenuPages(items: readonly ContextMenuItem[]) {
   } else {
     actions.delete("toggle-children"); // Already available on the row.
     append(main, ["resume-workspace", "main-chat", "pin", "project-pin", "rename", "mark-read", "mark-unread"]);
+    append(main, ["nest-workspace", "unnest-workspace"]);
     append(more, ["focus-session", "select", "ai-retitle"]);
     append(more, ["move-up", "move-down"]);
     append(more, ["workspace-main", "pin-group", "pin-chat", "level-pin"]);

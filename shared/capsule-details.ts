@@ -29,7 +29,7 @@ export function groupCapsuleItems(
   let ended = 0;
 
   function visit(node: TreeNode) {
-    if (node.contextOnly) return node.children.forEach(visit);
+    if (node.contextOnly || (node.kind === "workspace" && node.primaryAgentKey)) return node.children.forEach(visit);
     const agentKey = node.kind === "agent" ? node.key : node.agentKey;
     const status = agentKey ? bucket(agentKey) : undefined;
     if (agentKey && status && status !== "done") {

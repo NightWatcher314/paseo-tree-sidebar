@@ -78,8 +78,10 @@ export const Node = memo(function Node({
   // Resolve the represented conversation before applying any fold or page limit.
   // Context-only search ancestors own no work in this view.
   // Transfer the subscription to the chat while its own row is mounted.
-  const listedMain = grouped && !ctx.filtering && ranksWorkspaceChats(node, ctx.settings.sortMode) && !mainVisible
-    ? node.primaryAgentKey : undefined;
+  // Nesting can turn a formerly merged main chat into a parent row even
+  // in Manual or Last prompt. A folded header still counts its running work.
+  const listedMain = grouped && !ctx.filtering && !mergedMain && !mainVisible &&
+    (!open || ranksWorkspaceChats(node, ctx.settings.sortMode)) ? node.primaryAgentKey : undefined;
   const agentKey = node.kind === "agent" ? node.key : node.agentKey ?? mergedMain ?? listedMain;
   const runningRef = agentKey && !node.contextOnly ? ctx.agentRefs.get(agentKey) : undefined;
   const running = useRunning(runningRef ?? null, ctx);

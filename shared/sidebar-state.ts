@@ -20,6 +20,8 @@ export const SidebarCollapseStateSchema = z.object({
   pinGroups: z.array(pinGroupSchema).optional().catch(undefined),
   /** Workspace ref key -> explicit chat ref key, scoped by host. Missing means automatic. */
   mainChats: z.record(z.string().min(1), z.string().min(1)).optional().catch(undefined),
+  /** Host-scoped workspace refs. Resolve their dispatch origins against the live tree. */
+  nestedWorkspaces: z.array(z.string()).optional().catch(undefined),
   /** Project order keys (host + root) pinned above the other projects, oldest first, shown in this order. */
   pinnedProjects: z.array(z.string()).optional().catch(undefined),
   /** Host server ids pinned above the other hosts, stored and shown in this order. */
@@ -61,6 +63,7 @@ const sidebarActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("toggle-group"), key: z.string() }),
   z.object({ type: z.literal("toggle-level-pin"), key: z.string() }),
   z.object({ type: z.literal("set-main-chat"), workspaceKey: z.string().min(1), agentKey: z.string().min(1).nullable() }),
+  z.object({ type: z.literal("set-workspace-nesting"), workspaceKey: z.string().min(1), nested: z.boolean() }),
   z.object({ type: z.literal("set-top-pins"), keys: z.array(z.string()), pinned: z.boolean() }),
   z.object({ type: z.literal("set-pins"), keys: z.array(z.string()), pinned: z.boolean() }),
   z.object({
@@ -103,6 +106,11 @@ export function applySidebarAction(state: SidebarCollapseState, change: SidebarA
     case "set-node": return setNodeOpenState(state, change.key, change.open, change.defaultClosed);
     case "toggle-group": return toggleGroupOpen(state, change.key);
     case "toggle-level-pin": return toggleLevelPin(state, change.key);
+    case "set-workspace-nesting": {
+      const keys = state.nestedWorkspaces ?? [];
+      if (keys.includes(change.workspaceKey) === change.nested) return state;
+      return normalizeCollapseState({ ...state, nestedWorkspaces: toggleOrderedPin(keys, change.workspaceKey) });
+    }
     case "set-main-chat": {
       const { workspaceKey, agentKey } = change;
       const mainChats = { ...state.mainChats };
@@ -277,6 +285,7 @@ export function normalizeCollapseState(state: SidebarCollapseState): SidebarColl
   const topPins = dedupeCap(state.topPins ?? [], MAX_SAVED_NODE_OVERRIDES);
   const pinnedProjects = dedupeCap(state.pinnedProjects ?? [], MAX_SAVED_NODE_OVERRIDES);
   const pinnedHosts = dedupeCap(state.pinnedHosts ?? [], MAX_SAVED_NODE_OVERRIDES);
+  const nestedWorkspaces = dedupeCap(state.nestedWorkspaces ?? [], MAX_SAVED_NODE_OVERRIDES);
   return {
     collapsedProjects: dedupeCap(state.collapsedProjects, MAX_SAVED_NODE_OVERRIDES),
     expandedNodes: dedupeCap(expandedNodes, MAX_SAVED_NODE_OVERRIDES),
@@ -285,6 +294,7 @@ export function normalizeCollapseState(state: SidebarCollapseState): SidebarColl
     topPins,
     ...(state.pinGroups ? { pinGroups: normalizePinGroups(state.pinGroups, topPins) } : {}),
     ...(state.mainChats && Object.keys(state.mainChats).length ? { mainChats: state.mainChats } : {}),
+    ...(nestedWorkspaces.length ? { nestedWorkspaces } : {}),
     ...(pinnedProjects.length ? { pinnedProjects } : {}),
     ...(pinnedHosts.length ? { pinnedHosts } : {}),
     agentPinsMigrated: state.agentPinsMigrated ?? false,

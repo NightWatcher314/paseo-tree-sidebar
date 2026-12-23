@@ -281,6 +281,32 @@ test("the row tab lists a level's Pinned band above its Normal band", async () =
   assert.deepEqual(plain(commits), [{ levelPins: ["pin-b", "pc1", "project:pin-a", "pc2"] }]);
 });
 
+test("Reorder can select a dispatching chat and the workspace below it without moving absent slots", async () => {
+  const fix = workspace("Fix", [chat("Patch", [], true), chat("Test"), chat("Review")]);
+  const plan = chat("Plan", [chat("Outline"), chat("Closed"), fix], true);
+  const main = workspace("Main", [plan]);
+  const other = workspace("Other");
+  const data = source([main, other], { Plan: ["Outline", "Closed", "Fix"], Fix: ["Patch", "Test", "away", "Review"] });
+  data.rootSlots = () => [main, fix, other];
+  data.regularRows = key => key === "Plan" ? [plan.children[0]!, fix] : undefined;
+  const { rows, press, commits } = editor(data, { tab: "tabRows" });
+  const labels = () => rows().map(row => row.label);
+  assert.deepEqual(labels(), ["Main", "Other"]);
+  rows()[0].onMove(1);
+  press("roots");
+  press("children");
+  assert.deepEqual(labels(), ["Outline", "Fix"]);
+  rows()[1].onMove(-1);
+  press("children");
+  press("chats");
+  assert.deepEqual(labels(), ["Test", "Review"]);
+  rows()[0].onMove(1);
+  await press("done");
+  assert.deepEqual(plain(commits), [{ nodes: {
+    [rootGroup("a")]: ["Other", "Fix", "Main"], Plan: ["Fix", "Closed", "Outline"], Fix: ["Patch", "Review", "away", "Test"],
+  } }]);
+});
+
 test("matching chat titles retain their provider in the editor", () => {
   const data = source([workspace("multi", [chat("primary", [], true), chat("a1"), chat("a2")])]);
   data.searchIndex = { ...data.searchIndex, rowMeta: new Map([

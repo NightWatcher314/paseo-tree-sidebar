@@ -180,6 +180,6 @@ export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<strin
 
   return {
     projects, byRoot, agentRefs, agentProviders, workspaceRefs, agentWorkspace, agentParent, workspaceProject,
-    tree, creationGroups, agentCwds, workspaceDirs, projectAlias, ownHostCwds, ownEntityCwds,
+    tree, agentKeys, workspaceParentAgent, rawWorkspaceProject, creationGroups, agentCwds, workspaceDirs, projectAlias, ownHostCwds, ownEntityCwds,
   };
 }

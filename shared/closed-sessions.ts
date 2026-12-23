@@ -38,7 +38,8 @@ export function partitionClosedSessions(
 
   // null keeps the whole path to a live or protected row outside its ancestors' closed groups.
   function visit(node: TreeNode): { archiveTime: number | null } | null {
-    const key = node.kind === "agent" ? node.key : node.agentKey;
+    // A workspace always owns its own archive, even when its only chat is closed.
+    const key = node.kind === "agent" ? node.key : null;
     const state = key ? options.agentStatus.get(key) : undefined;
     const eligible = key && state && (state.closed || state.historyOnly) && state.bucket === "done" && !state.activeTurn &&
       !state.pendingPermission && !options.isLevelPinned(node.key) &&
@@ -80,8 +81,9 @@ export function workspaceRows(
   sortMode?: SidebarSortMode,
 ): ReadonlyMap<string, ClosedPartition> {
   const rows = new Map(partitions);
-  for (const block of blocks) for (const root of block.roots) {
-    if (root.kind !== "workspace" || !root.primaryAgentKey) continue;
+  function visit(root: TreeNode) {
+    root.children.forEach(visit);
+    if (root.kind !== "workspace" || !root.primaryAgentKey) return;
     const partition = partitions.get(root.key);
     const children = partition?.regular ?? root.children;
     // Keep an explicit pin or a separate branch accessible in its original place.
@@ -89,7 +91,7 @@ export function workspaceRows(
     const main = ranksWorkspaceChats(root, sortMode)
       ? undefined : children.find(child => child.key === root.primaryAgentKey);
     const mergedMain = main && !main.children.length && !isPinned(main.key) ? main.key : undefined;
-    if (!mergedMain && !root.linkedWorkspaces?.length) continue;
+    if (!mergedMain && !root.linkedWorkspaces?.length) return;
     const regular = children.filter(child => child.key !== mergedMain);
     const closed = [...(partition?.closed ?? [])];
     const lastActivityMs = [...(partition?.lastActivityMs ?? [])];
@@ -102,6 +104,7 @@ export function workspaceRows(
     }
     rows.set(root.key, { mergedMain, regular, closed, lastActivityMs });
   }
+  for (const block of blocks) block.roots.forEach(visit);
   return rows;
 }
 

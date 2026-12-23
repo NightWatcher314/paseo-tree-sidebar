@@ -247,7 +247,9 @@ export function ViewOptions(props: ViewOptionsProps) {
       <View style={{ marginTop: projects ? (short ? 4 : 7) : 0 }}>
         <View style={subline}><Text style={subtitle}>{t(kind)}</Text></View>
         {segments<SidebarSortMode>(`sidebar-sort-${kind}`, t(projects ? "projectSort" : "rowSort"), LEVEL_SORT_MODES[kind],
-          selected, (v) => t(v), (v) => onPatch(projects ? { projectSortMode: v } : { sortMode: v }), (v) => t(sortHints[v]), true)}
+          selected, (v) => t(v), (v) => onPatch(projects ? { projectSortMode: v } : { sortMode: v }),
+          (v) => t(!projects && v === "last_activity" ? "rowActivityHint" : sortHints[v]), true)}
+        {!projects && !focusedSubtree ? <Text style={note}>{t(compact ? "nestingMobile" : "nestingDesktop")}</Text> : null}
       </View>
     );
   }

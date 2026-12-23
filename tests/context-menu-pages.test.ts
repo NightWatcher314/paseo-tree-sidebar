@@ -52,6 +52,39 @@ test("other sidebar menus retain the flat layout", () => {
   ]) assert.equal(contextMenuPages(items), null);
 });
 
+for (const id of ["nest-workspace", "unnest-workspace"]) {
+  test(id + " has a first-page group after read actions, with the same explanation on desktop and mobile", () => {
+    const items = actions("project-pin", "rename", "mark-read", "select", "archive");
+    const action: ContextMenuItem = {
+      id, label: "Place", description: "Visible note", accessibilityHint: "Full chat and workspace names", onPress() {},
+    };
+    items.push(action);
+    const { main, more } = contextMenuPages(items)!;
+    assert.deepEqual(ids(main), ["project-pin", "rename", "mark-read", id, "more", "archive"]);
+    assert.equal(ids(more).includes(id), false);
+    assert.deepEqual(main[3], { ...action, separatorBefore: true });
+    for (const compact of [false, true]) {
+      const { ContextMenuHost, MenuItemRow } = loadClient("client/sidebar/context-menu.tsx", ["MenuItemRow"], {
+        modules: {
+          "react-native": { Platform: { OS: "web" }, View: "View", Text: "Text", Pressable: "Pressable" },
+          "@getpaseo/plugin/client/ui": { Modal: { Content: "Content" } },
+          "./context-menu-pages": { contextMenuPages },
+        },
+      });
+      const menu = { x: 10, y: 10, title: "Fix", items };
+      const tree = ContextMenuHost({ menu, compact, p: {} });
+      const row = findAll(tree, el => el.props.item?.id === id)[0]!;
+      assert.equal(findAll(tree, el => el.props.style?.height === 1).length, 3);
+      const rendered = MenuItemRow(row.props);
+      assert.match(textOf(rendered), /PlaceVisible note/);
+      assert.equal(rendered.props.accessibilityHint, action.accessibilityHint);
+      const disabled = MenuItemRow({ ...row.props, item: { ...action, disabled: true, disabledReason: "Busy" } });
+      assert.match(textOf(disabled), /Busy/);
+      assert.equal(disabled.props.accessibilityHint, "Busy");
+    }
+  });
+}
+
 test("More and Back have localized labels for every sidebar language", () => {
   const { resources } = contextMenuText;
   assert.deepEqual(Object.keys(resources).sort(), ["en", "ko", "zh", "zh-CN"]);

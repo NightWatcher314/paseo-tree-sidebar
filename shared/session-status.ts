@@ -114,7 +114,7 @@ export function preserveClosedHistory(previous: AgentStatusEntry | undefined, ne
 }
 
 export interface NodeDescendantSummary {
-  /** Total number of descendant nodes (workspaces + agents) under this node. */
+  /** Descendant rows, excluding context-only rows and workspace headers whose chats count separately. */
   readonly totalCount: number;
   /** Number of descendant agents currently in the `"running"` bucket. */
   readonly runningCount: number;
@@ -155,7 +155,9 @@ export function computeDescendantSummaries(
 
     for (const child of node.children) {
       const childSummary = visit(child);
-      totalCount += (child.contextOnly ? 0 : 1) + childSummary.totalCount;
+      // A grouped workspace is a header. Its chats already count below it.
+      const header = child.kind === "workspace" && !!child.primaryAgentKey;
+      totalCount += (child.contextOnly || header ? 0 : 1) + childSummary.totalCount;
       runningCount += childSummary.runningCount;
       waitingCount += childSummary.waitingCount;
       unreadCount += childSummary.unreadCount;
@@ -220,8 +222,14 @@ export function computeLinkedActivity(
   blocks: readonly ProjectTree[],
   agentStatus: ReadonlyMap<string, AgentStatusEntry>,
   summaries: ReadonlyMap<string, NodeDescendantSummary>,
+  nested = false,
 ): ReadonlyMap<string, LinkedActivity> {
-  const roots = new Map(blocks.flatMap((block) => block.roots.map((root) => [root.key, root] as const)));
+  const roots = new Map<string, TreeNode>();
+  function collect(node: TreeNode) {
+    if (node.kind === "workspace") roots.set(node.key, node);
+    if (nested) node.children.forEach(collect);
+  }
+  for (const block of blocks) block.roots.forEach(collect);
   const result = new Map<string, LinkedActivity>();
   for (const root of roots.values()) {
     let runningCount = 0, needsCount = 0, failedCount = 0;

@@ -209,8 +209,13 @@ export function sortTreeNodesByMode(
       const nested = node.children.length
         ? visit(node.children, ranksWorkspaceChats(node, mode))
         : null;
-      const score = sortScore(nodeMeta.get(node.key), mode, node.kind === "workspace", nested?.best ?? 0);
-      best = Math.max(best, score);
+      // A compact workspace carries its only chat instead of listing it as a child.
+      const carried = mode === "last_activity" && node.kind === "workspace" && node.agentKey
+        ? sortScore(nodeMeta.get(node.agentKey), mode, false, 0) : 0;
+      const score = sortScore(nodeMeta.get(node.key), mode, node.kind === "workspace", Math.max(carried, nested?.best ?? 0));
+      // A dispatched workspace competes here by its own prompt, but only
+      // Last activity rolls its updates into the chat that started it.
+      if (mode !== "last_prompt" || node.kind !== "workspace") best = Math.max(best, score);
       const changed = nested && nested.rows.some((child, i) => child !== node.children[i]);
       return { node: changed ? { ...node, children: nested.rows } : node, score };
     });

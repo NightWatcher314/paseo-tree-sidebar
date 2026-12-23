@@ -143,8 +143,7 @@ function WorkspaceRowBody({
   const { t: te } = useTranslation(extText);
   const time = useKeyed(ctx.times, ctx.settings.showSessionTime ? node.key : "");
   const fullSummary = useKeyed(ctx.descendantSummary, node.key);
-  const matched = useKeyed(ctx.searchSummary ?? ctx.descendantSummary, ctx.filtering ? node.key : "");
-  const summary = ctx.filtering ? matched : fullSummary;
+  const summary = useKeyed(ctx.displaySummary ?? ctx.descendantSummary, node.key);
   const hasActiveDescendants = fullSummary?.hasActiveDescendants ?? false;
   const activeSelf = useKeyed(ctx.activeRow, node.key) === true;
   const activeRoot = useKeyed(ctx.activeRow, rootAgent?.key ?? mergedMain ?? "") === true;
@@ -274,7 +273,7 @@ function WorkspaceRowBody({
   // Our badge says it better; Paseo's own branch is the fallback when there is no answer.
   const branch = badgeMode !== "hidden" && !worktree && ws.kind === "worktree" ? ws.branch : null;
 
-  const buildMenuItems = (): ContextMenuItem[] => {
+  const buildMenuItems = (hover = false): ContextMenuItem[] => {
     const items: ContextMenuItem[] = [
       {
         id: "select",
@@ -358,6 +357,32 @@ function WorkspaceRowBody({
         label: te("aiRetitle"),
         icon: "Sparkles",
         onPress: triggerAiRetitle,
+      });
+    }
+    const placement = !hover && !ctx.pinnedScope && !ctx.filtering && !ctx.focusedKey && !rowPinned && !levelPinned
+      ? ctx.workspaceNesting?.get(node.key) : undefined;
+    if (placement) {
+      const { parent, nested } = placement;
+      const ref = parent && ctx.agentRefs.get(parent);
+      const project = ctx.workspaceProject.get(node.key);
+      const top = project && isNoProjectKey(project);
+      const format = (name: string) => {
+        const chars = Array.from(name.replace(/\s+/gu, " "));
+        const short = chars.length > 16 ? chars.slice(0, 15).join("") + "…" : chars.join("");
+        return {
+          label: nested ? te(top ? "showAtTopLevel" : "showUnderProject")
+            : short ? te("nestUnderChat", { name: short }) : te("nestUnderParent"),
+          accessibilityHint: te(nested ? (top ? "unnestTopHint" : "unnestHint") : "nestHint",
+            { workspace: label, name: name || te("parentChat") }),
+        };
+      };
+      items.push({
+        id: nested ? "unnest-workspace" : "nest-workspace",
+        ...format(""),
+        agentTitle: ref ? { ref, format } : undefined,
+        description: te(nested ? "unnestDescription" : "nestDescription"),
+        icon: nested ? "IndentDecrease" : "IndentIncrease",
+        onPress: () => ctx.setWorkspaceNesting(node.key, !nested),
       });
     }
     items.push(...moveItems(dragTarget, ctx, t));
@@ -487,7 +512,7 @@ function WorkspaceRowBody({
             {renderSessionContent({
               layout, g, p, title, time: time?.short,
               status: grouped ? undefined : bucket,
-              actions: actions ? <HoverActions items={buildMenuItems()} depth={depth} ctx={ctx} /> : null,
+              actions: actions ? <HoverActions items={buildMenuItems(true)} depth={depth} ctx={ctx} /> : null,
               capsule: <RowCapsule node={node} open={open} mainVisible={mainVisible} summary={summary} running={runningBadge} ctx={ctx} />,
               project: project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null,
               worktree: worktree && badge && badgeMode !== "hidden"
@@ -542,7 +567,7 @@ export const AgentRow = memo(function AgentRow({
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
   const { t: te } = useTranslation(extText);
-  const summary = useKeyed(ctx.filtering ? ctx.searchSummary : ctx.descendantSummary, node.key);
+  const summary = useKeyed(ctx.displaySummary ?? ctx.descendantSummary, node.key);
   const archiveScope = useKeyed(ctx.archiveStore ?? ctx.descendantSummary, node.key);
   const hasActiveDescendants = archiveScope?.hasActiveDescendants ?? false;
   const target: ArchiveTarget | null = useMemo(
@@ -595,7 +620,6 @@ export const AgentRow = memo(function AgentRow({
   useEffect(() => () => setRowDescriptor(node.key, null), [setRowDescriptor, node.key]);
   if (!agent || !reference) return null;
   const { p, g, settings } = ctx;
-  const totalChildren = summary?.totalCount ?? 0;
   const badge = worktreeBadge(worktree);
   const badgeMode = settings.worktreeBadgeMode;
   const modal = archive.confirming && target ? (
@@ -603,7 +627,7 @@ export const AgentRow = memo(function AgentRow({
       state={archive}
       title={agent.label}
       target={target}
-      descendants={archiveScope?.totalCount ?? totalChildren}
+      descendants={archiveScope?.totalCount ?? 0}
       danger={false}
       p={p}
     />

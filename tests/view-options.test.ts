@@ -75,6 +75,22 @@ test("one Reorder entry opens the order editor; the sort headings carry no short
   assert.equal(findAll(tree, (el) => el.props.testID?.startsWith?.("sidebar-sort-reorder")).length, 1);
 });
 
+test("only row activity describes nesting and the entry hint follows the input surface", () => {
+  for (const locale of ["en", "zh-CN", "ko"] as const) {
+    const strings = viewOptionsText.resources[locale] as typeof viewOptionsText.resources.en;
+    for (const compact of [false, true]) {
+      const { find, text } = panel({ compact }, {}, locale);
+      assert.equal(find("sidebar-sort-row-last_activity").props.accessibilityHint, strings.rowActivityHint);
+      assert.equal(find("sidebar-sort-project-last_activity").props.accessibilityHint, strings.activityHint);
+      assert.ok(text.includes(compact ? strings.nestingMobile : strings.nestingDesktop));
+      assert.ok(!text.includes(compact ? strings.nestingDesktop : strings.nestingMobile));
+      assert.ok(text.includes(String(extText.resources[locale].showUnderProject)));
+    }
+  }
+  assert.match(String(extText.resources["zh-CN"].resetDefaultsHint), /显示位置、置顶、折叠状态和已保存的项目顺序会保留/);
+  assert.match(extText.resources.en.resetConfirmMessage, /{{n}}.*workspace’s nesting, pins, collapsed rows and saved project order/);
+});
+
 test("three sort strategies share one bar; more wrap into a two-column grid with the same radio semantics", () => {
   const bar = panel({}, {}, "en");
   const [rowGroup] = findAll(bar.tree, (el) => el.props.accessibilityRole === "radiogroup");

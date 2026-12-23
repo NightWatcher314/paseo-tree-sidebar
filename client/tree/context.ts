@@ -3,6 +3,7 @@ import type { AgentDetails } from "../agent-activity";
 import type { RunningEntry } from "../../shared/running-items";
 import type { WorkspaceTerminalRowItem } from "./terminal-rows";
 import type { ClosedPartition } from "../../shared/closed-sessions";
+import type { WorkspaceNesting } from "../../shared/display-tree";
 import { type ReactNode, createContext } from "react";
 import { View } from "react-native";
 import {
@@ -174,8 +175,8 @@ export interface Ctx {
   descendantSummary: KeyedStore<NodeDescendantSummary>;
   /** Running, needs-input and failed sessions in the workspaces a root dispatched into. */
   linkedActivity: KeyedStore<LinkedActivity>;
-  /** Only matching descendants, for the fold button during search. */
-  searchSummary: KeyedStore<NodeDescendantSummary>;
+  /** Descendants in the current layout, before folding or paging. */
+  displaySummary: KeyedStore<NodeDescendantSummary>;
   /** Alert and progress counts in workspaces, by project. */
   projectActivity: KeyedStore<Activity>;
   workspaceActivity: KeyedStore<Activity>;
@@ -205,6 +206,8 @@ export interface Ctx {
   toggleProjectPin(projectKey: string): void;
   mainChats: KeyedStore<string | null>;
   setMainChat(workspaceKey: string, agentKey: string | null): void;
+  workspaceNesting: KeyedStore<WorkspaceNesting>;
+  setWorkspaceNesting(workspaceKey: string, nested: boolean): void;
   legacyPins: KeyedStore<boolean>;
   /** The chat folder's project, drawn as "General". */
   isChatProject(projectKey: string): boolean;

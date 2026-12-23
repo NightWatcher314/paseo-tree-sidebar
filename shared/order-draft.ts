@@ -1,7 +1,7 @@
 // The order editor's model: every sibling list as a Pinned and a Normal band, drafts by band,
 // and the changes a draft commits. Pure: no React or Node APIs.
 import { projectPinWorkspace, type PinGroup } from "./pin-groups";
-import { mergeVisibleOrder, type NodeOrders } from "./project-order";
+import { manualRowSlots, mergeVisibleOrder, type NodeOrders } from "./project-order";
 import type { ProjectTree, TreeNode } from "./tree";
 
 export type OrderTab = "pins" | "host" | "project" | "row";
@@ -29,8 +29,12 @@ export interface HostSource {
 export interface OrderSource {
   /** Before search, focus and pagination. Only these projects may be edited. */
   forest: readonly ProjectTree[];
-  /** Before chat pins lift descendants out of their actual sibling lists. */
+  /** Projected sibling lists before chat pins lift descendants. */
   originalTree: readonly ProjectTree[];
+  /** Reserve the project slots of nested workspaces, even on the first edit. */
+  rootSlots?(projectKey: string): readonly TreeNode[] | undefined;
+  /** Omit merged and Closed rows from a regular sibling band. */
+  regularRows?(parent: string): readonly TreeNode[] | undefined;
   /** Stable host + root keys, including hidden projects and offline hosts. */
   baseOrder: readonly string[];
   /** The project order without a saved one. Present only when there is a saved order to reset. */
@@ -200,13 +204,15 @@ export function orderRows(source: OrderSource, project: ProjectTree): RowLevel[]
   const add = (id: string, kind: RowLevel["kind"], siblings: readonly TreeNode[], parent?: TreeNode) => {
     // Retain temporarily absent keys in their saved positions, following orderTree's
     // default placement for fresh roots (first) and fresh children (last).
-    const saved = new Set(orders[id]);
-    const fresh = siblings.map((n) => n.key).filter((key) => !saved.has(key));
-    const all = kind === "roots" ? [...fresh, ...saved] : [...saved, ...fresh];
+    const slotsFor = kind === "roots" ? source.rootSlots?.(projectKey) ?? siblings : siblings;
+    const all = manualRowSlots(slotsFor, orders[id], kind === "roots");
+    const regular = parent && source.regularRows?.(parent.key);
+    const shown = regular && new Set(regular.map(row => row.key));
     const movable = new Set<string>();
     let primary: string | undefined;
     for (const node of siblings) {
       if (pinned(node.key) || source.movedPins.has(node.key)) continue;
+      if (shown && !shown.has(node.key)) continue;
       if (kind === "roots" && inactive.has(node.key)) continue;
       if (node.kind === "agent" && node.primary) primary = node.key;
       else movable.add(node.key);
