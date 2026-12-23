@@ -259,6 +259,25 @@ export function sortProjectBlocksByMode<T extends ProjectTree>(
   return scored.map((entry) => entry.block);
 }
 
+/**
+ * Pinned projects first, in the order they were pinned (`pinnedProjects`); the others keep their
+ * order. Returns `items` itself when none is pinned.
+ */
+export function hoistPinnedProjects<T>(
+  items: readonly T[],
+  pinnedProjects: readonly string[] | undefined,
+  keyOf: (item: T) => string,
+): readonly T[] {
+  if (!pinnedProjects?.length) return items;
+  const rank = new Map(pinnedProjects.map((key, i) => [key, i]));
+  const pinned: T[] = [];
+  const rest: T[] = [];
+  for (const item of items) (rank.has(keyOf(item)) ? pinned : rest).push(item);
+  if (!pinned.length) return items;
+  pinned.sort((a, b) => rank.get(keyOf(a))! - rank.get(keyOf(b))!);
+  return [...pinned, ...rest];
+}
+
 export interface SidebarFilter {
   readonly query: string;
   readonly statuses: readonly FilterStatusBucket[];

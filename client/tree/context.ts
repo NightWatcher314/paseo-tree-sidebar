@@ -208,6 +208,11 @@ export interface Ctx {
   /** Top-level workspace membership, keyed by the host-scoped workspace ref. */
   topPinned: KeyedStore<boolean>;
   setPins(keys: readonly string[], pinned: boolean): void;
+  /** Projects pinned above the others, keyed by `projectKey`. */
+  projectPinned: KeyedStore<boolean>;
+  toggleProjectPin(projectKey: string): void;
+  /** Pinned projects can be reordered among themselves in every project sort mode. */
+  canReorderPinnedProjects?: boolean;
   mainChats: KeyedStore<string | null>;
   setMainChat(workspaceKey: string, agentKey: string | null): void;
   legacyPins: KeyedStore<boolean>;

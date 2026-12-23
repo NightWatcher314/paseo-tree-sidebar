@@ -65,7 +65,7 @@ export function createSidebarStateStore(
     return next;
   }
 
-  // A legacy whole-state save can omit both groups and main chats.
+  // A legacy whole-state save can omit groups, main chats and project pins.
   const write = (next: SidebarCollapseState) =>
     queued(async () => {
       const current = await read();
@@ -73,6 +73,7 @@ export function createSidebarStateStore(
         ...next,
         pinGroups: next.pinGroups ?? current.pinGroups,
         mainChats: next.mainChats ?? current.mainChats,
+        pinnedProjects: next.pinnedProjects ?? current.pinnedProjects,
         agentPinsMigrated: next.agentPinsMigrated || current.agentPinsMigrated,
       });
     });

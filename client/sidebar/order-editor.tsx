@@ -13,6 +13,7 @@ import type { Palette } from "../look";
 import { HostMark, ProviderMark } from "../marks";
 import { sidebarText } from "../sidebar-strings";
 import { dragItemKey, EMPTY_KEYS } from "../tree/context";
+import { SOLID_PIN_SVG } from "../tree/row";
 import { orderText } from "./order-strings";
 import { useSidebarDrag } from "./use-sidebar-drag";
 import type { SidebarSearchIndex } from "./use-sidebar-index";
@@ -25,6 +26,8 @@ export interface OrderEditorData extends OrderSource {
   activeProjectKey?: string | null;
   hostLabel(hostId: string): string | null;
   hostIcons?: Readonly<Record<string, HostIcon>>;
+  /** Saves a new pin order through the sidebar state, apart from the manual project order. */
+  setProjectPins?(keys: readonly string[]): void;
 }
 
 export interface OrderEditorProps {
@@ -42,7 +45,7 @@ export interface OrderEditorProps {
 const PAGE_SIZE = 30;
 type Drag = ReturnType<typeof useSidebarDrag>;
 type Option = { key: string; label: string };
-type ListGroup = OrderGroup & { title: string; host?: string | null };
+type ListGroup = OrderGroup & { title: string; host?: string | null; pinned?: boolean };
 
 function MoveRow({ group, index, label, provider, drag, p, compact, disabled, onMove }: {
   group: ListGroup; index: number; label: string; drag: Drag; p: Palette; compact: boolean;
@@ -131,8 +134,12 @@ export function OrderEditor({ type, p, compact, filtering, manual, data, onCance
   const levelName = (entry: RowSection) => entry.parent
     ? t(entry.parent.kind === "workspace" ? "chats" : "children", { name: rowName(entry.parent.key) })
     : entry.kind === "inactive" ? t("inactive") : t("roots");
+  const hostTitle = (host: string) => data.hostLabel(host) ?? host;
   const list: ListGroup[] = projectMode ? groups.map((group) => ({
-    ...group, keys: draftKeys(group, draft), title: group.host ? data.hostLabel(group.host) ?? group.host : t("projects"),
+    ...group, keys: draftKeys(group, draft),
+    title: group.pinned
+      ? group.host ? t("hostPinned", { host: hostTitle(group.host) }) : t("pinnedProjects")
+      : group.host ? hostTitle(group.host) : t("projects"),
   })) : selected ? [{
     ...selected, keys: draftKeys(selected, draft),
     title: selected.parent ? rowName(selected.parent.key) : "",
@@ -187,8 +194,10 @@ export function OrderEditor({ type, p, compact, filtering, manual, data, onCance
     setSaving(true);
     setFailed(false);
     try {
-      const changes: OrderChanges = reset && !draft.size
-        ? { type: "project", order: [] } : collectOrderChanges(source, type, draft);
+      // Restoring the default clears the saved manual order. Pins keep their own draft.
+      const collected = collectOrderChanges(source, type, draft);
+      const changes: OrderChanges = reset && !unpinnedDraft && collected.type === "project"
+        ? { ...collected, order: [] } : collected;
       if (await onCommit(changes)) return;
     } catch {
       // Keep the same draft and scope for retry.
@@ -197,6 +206,8 @@ export function OrderEditor({ type, p, compact, filtering, manual, data, onCance
     setSaving(false);
     setFailed(true);
   };
+  const pinnedGroups = new Set(groups.filter((group) => group.pinned).map((group) => group.id));
+  const unpinnedDraft = [...draft.keys()].some((id) => !pinnedGroups.has(id));
   const note = { color: p.muted, fontSize: 12, lineHeight: 18, marginHorizontal: 8, marginVertical: 5 };
   let offset = 0;
   return (
@@ -216,10 +227,14 @@ export function OrderEditor({ type, p, compact, filtering, manual, data, onCance
           {filtering ? <Text style={note}>{t("filtered")}</Text> : null}
           {!manual ? <Text style={note}>{t(projectMode ? "manualProjects" : "manualRows")}</Text> : null}
           {projectMode && data.defaultProjectOrder ? (
-            <Pressable testID="sidebar-reset-project-order" accessibilityRole="button" disabled={saving || (reset && !draft.size)}
-              onPress={() => { setDraft(new Map()); setReset(true); setPage(0); setFailed(false); }}
+            // Only the manual order of unpinned projects is restored. Pins and their draft stay.
+            <Pressable testID="sidebar-reset-project-order" accessibilityRole="button" disabled={saving || (reset && !unpinnedDraft)}
+              onPress={() => {
+                setDraft((prev) => new Map([...prev].filter(([id]) => pinnedGroups.has(id))));
+                setReset(true); setPage(0); setFailed(false);
+              }}
               style={{ flexDirection: "row", gap: 6, alignItems: "center", minHeight: compact ? 40 : 31,
-                alignSelf: "flex-start", paddingHorizontal: 8, opacity: reset && !draft.size ? 0.55 : 1 }}>
+                alignSelf: "flex-start", paddingHorizontal: 8, opacity: reset && !unpinnedDraft ? 0.55 : 1 }}>
               <Icon name="RotateCcw" size={14} color={p.accentText} />
               <Text style={{ color: p.accentText, fontSize: 13 }}>{ts("resetOrder")}</Text>
             </Pressable>
@@ -249,7 +264,8 @@ export function OrderEditor({ type, p, compact, filtering, manual, data, onCance
             return (
               <View key={group.id} style={{ paddingTop: 6, paddingBottom: 4, borderColor: p.guide, borderTopWidth: base > start ? 1 : 0 }}>
                 {group.title ? <View style={{ flexDirection: "row", alignItems: "center", gap: 7, minHeight: 28, paddingHorizontal: 8 }}>
-                  {group.host ? <HostMark name={data.hostIcons?.[group.host]} size={14} p={p} /> : null}
+                  {group.pinned ? <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={p.accent} />
+                    : group.host ? <HostMark name={data.hostIcons?.[group.host]} size={14} p={p} /> : null}
                   <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, fontWeight: "500", color: p.muted }}>{group.title}</Text>
                 </View> : null}
                 {group.keys.slice(from, to).map((key, i) => (

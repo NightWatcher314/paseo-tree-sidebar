@@ -15,6 +15,7 @@ import {
   getSidebarState,
   isNodeExplicitlyOpen,
   isProjectExplicitlyOpen,
+  isProjectPinned as isProjectPinnedIn,
   type SidebarAction,
   type SidebarCollapseState,
   isGroupOpen as isGroupOpenIn,
@@ -253,6 +254,11 @@ export interface SidebarCollapseController {
   setMainChat(workspaceKey: string, agentKey: string | null): void;
   movePin(key: string, neighbor: string, after: boolean): void;
   editPinGroups(action: PinGroupAction): void;
+  /** Project pins use the project order key. They never change the manual project order. */
+  isProjectPinned(projectKey: string): boolean;
+  toggleProjectPin(projectKey: string): void;
+  moveProjectPin(key: string, neighbor: string, after: boolean): void;
+  setProjectPins(keys: readonly string[]): void;
 }
 
 /** A new search starts expanded. Only explicit pin actions go back to the saved controller. */
@@ -411,8 +417,21 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean, agentWorks
     commit({ type: "pin-group", action });
   }, [commit]);
 
+  const isProjectPinned = useCallback((key: string) => isProjectPinnedIn(current, key), [current]);
+  const toggleProjectPin = useCallback((key: string) => commit({ type: "toggle-project-pin", key }), [commit]);
+  const moveProjectPin = useCallback(
+    (key: string, neighbor: string, after: boolean) => commit({ type: "move-project-pin", key, neighbor, after }),
+    [commit],
+  );
+  const setProjectPins = useCallback(
+    (keys: readonly string[]) => commit({ type: "set-project-pins", keys: [...keys] }),
+    [commit],
+  );
+
   return useMemo(
-    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups }),
-    [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups],
+    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
+      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins }),
+    [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
+      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins],
   );
 }

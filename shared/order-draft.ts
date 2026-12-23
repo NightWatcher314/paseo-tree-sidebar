@@ -2,7 +2,8 @@ import { mergeVisibleOrder, type NodeOrders } from "./project-order";
 import type { ProjectTree, TreeNode } from "./tree";
 
 export type OrderChanges =
-  | { type: "project"; order: readonly string[] }
+  /** `order` is absent when only pinned projects were reordered; `pinnedProjects` when they were. */
+  | { type: "project"; order?: readonly string[]; pinnedProjects?: readonly string[] }
   | { type: "row"; nodes: NodeOrders };
 
 export interface OrderSource {
@@ -19,6 +20,8 @@ export interface OrderSource {
   isLevelPinned(key: string): boolean;
   movedPins: ReadonlySet<string>;
   inactiveKeys?(projectKey: string): readonly string[] | undefined;
+  /** Saved project pins, including those of hidden projects and offline hosts. */
+  pinnedProjects?: readonly string[];
 }
 
 export interface OrderGroup {
@@ -29,6 +32,8 @@ export interface OrderGroup {
 
 export interface ProjectSection extends OrderGroup {
   host: string | null;
+  /** Set when the host's section has pinned projects: they form a group of their own. */
+  pinned?: boolean;
 }
 
 export interface RowSection extends OrderGroup {
@@ -40,22 +45,36 @@ export interface RowSection extends OrderGroup {
 
 export type OrderDraft = ReadonlyMap<string, readonly string[]>;
 
-/** Start from the saved manual order even when the sidebar currently sorts by time. */
-export function orderProjects({ forest, baseOrder, rootOf, hostOf }: OrderSource) {
+/**
+ * Start from the saved manual order even when the sidebar currently sorts by time. Pinned projects
+ * form their own group ahead of each section, in pin order; they keep their manual slots.
+ */
+export function orderProjects({ forest, baseOrder, rootOf, hostOf, pinnedProjects = [] }: OrderSource) {
   const projects = new Map<string, string>();
-  const sections = new Map<string | null, string[]>();
+  const sections = new Map<string | null, { pinned: string[]; rest: string[] }>();
   for (const { projectKey } of forest) {
     projects.set(rootOf(projectKey), projectKey);
     const host = hostOf(projectKey);
-    if (!sections.has(host)) sections.set(host, []);
+    if (!sections.has(host)) sections.set(host, { pinned: [], rest: [] });
+  }
+  const pinned = new Set(pinnedProjects);
+  for (const root of pinnedProjects) {
+    const project = projects.get(root);
+    if (project) sections.get(hostOf(project))!.pinned.push(root);
   }
   for (const root of baseOrder) {
     const project = projects.get(root);
-    if (project) sections.get(hostOf(project))!.push(root);
+    if (project && !pinned.has(root)) sections.get(hostOf(project))!.rest.push(root);
   }
   const groups: ProjectSection[] = [];
-  for (const [host, keys] of sections) {
-    if (keys.length) groups.push({ id: "host:" + JSON.stringify(host), host, keys });
+  for (const [host, section] of sections) {
+    const id = JSON.stringify(host);
+    if (!section.pinned.length) {
+      if (section.rest.length) groups.push({ id: "host:" + id, host, keys: section.rest });
+      continue;
+    }
+    groups.push({ id: "pinned:" + id, host, pinned: true, keys: section.pinned });
+    if (section.rest.length) groups.push({ id: "host:" + id, host, pinned: false, keys: section.rest });
   }
   return { projects, groups };
 }
@@ -110,11 +129,23 @@ export function draftKeys(group: OrderGroup, draft: OrderDraft): readonly string
 
 export function collectOrderChanges(source: OrderSource, type: OrderChanges["type"], draft: OrderDraft): OrderChanges {
   if (type === "project") {
+    // Each draft fills only its own slots: hidden, offline and pinned projects keep their places.
     let order = source.baseOrder;
+    let pins = source.pinnedProjects ?? [];
+    let ordered = false;
+    let repinned = false;
     for (const group of orderProjects(source).groups) {
-      if (draft.has(group.id)) order = mergeVisibleOrder(order, draftKeys(group, draft)) ?? order;
+      if (!draft.has(group.id)) continue;
+      if (group.pinned) {
+        pins = mergeVisibleOrder(pins, draftKeys(group, draft)) ?? pins;
+        repinned = true;
+      } else {
+        order = mergeVisibleOrder(order, draftKeys(group, draft)) ?? order;
+        ordered = true;
+      }
     }
-    return { type, order };
+    if (!repinned) return { type, order };
+    return ordered ? { type, order, pinnedProjects: pins } : { type, pinnedProjects: pins };
   }
   const nodes: Record<string, readonly string[]> = {};
   if (!draft.size) return { type, nodes };

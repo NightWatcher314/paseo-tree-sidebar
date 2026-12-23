@@ -40,6 +40,11 @@ interface SidebarDragOptions {
   baseOrder: readonly string[];
   hiddenRoots: ReadonlySet<string>;
   order: Pick<ProjectOrder, "save" | "saveNodes">;
+  /** Pinned projects move only among themselves, through `moveProjectPin`. */
+  isProjectPinned?(projectKey: string): boolean;
+  /** Order keys of pinned projects: their manual slots stay put while the others move. */
+  pinnedProjectRoots?: ReadonlySet<string>;
+  moveProjectPin?(key: string, neighbor: string, after: boolean): void;
 }
 
 // RN Web defers measureInWindow until after the first transform. Read the original rect
@@ -54,21 +59,22 @@ function measureDragRect(node: View | null, accept: (top: number, height: number
 /** Owns list geometry, manual ordering and desktop gestures. Drag frames update only affected rows. */
 export function useSidebarDrag({
   compact, canDragProjects, canDragSessions, pinGroups, editPinGroups, movePin, rowKind, siblings, savedTopPins,
-  blocks, hostOf, rootOf, baseOrder, hiddenRoots, order,
+  blocks, hostOf, rootOf, baseOrder, hiddenRoots, order, isProjectPinned, pinnedProjectRoots, moveProjectPin,
 }: SidebarDragOptions) {
   const registry = useRef(new Map<string, Map<string, { item: View | null; head: View | null }>>());
   const canDragPins = !compact && !!editPinGroups && !!pinGroups;
   const savedPins = useMemo(() => new Set(savedTopPins), [savedTopPins]);
   const sameKind = useCallback((group: string, key: string, other: string) => {
     if (group === PINNED_GROUP) return savedPins.has(other);
-    if (isPinList(group) || isProjectsGroup(group)) return true;
+    if (isPinList(group)) return true;
+    if (isProjectsGroup(group)) return Boolean(isProjectPinned?.(key)) === Boolean(isProjectPinned?.(other));
     return rowKind?.(key) === rowKind?.(other);
-  }, [rowKind, savedPins]);
+  }, [rowKind, savedPins, isProjectPinned]);
   const canMove = ({ group, key }: DragTarget) => {
     if (compact) return false;
     if (group === PINNED_GROUP) return !!movePin && savedPins.has(key);
     if (isPinList(group)) return canDragPins;
-    if (isProjectsGroup(group)) return canDragProjects;
+    if (isProjectsGroup(group)) return isProjectPinned?.(key) ? !!moveProjectPin : canDragProjects;
     const kind = rowKind?.(key);
     if (kind === "chat-pin" || kind === "project-priority") return !!movePin;
     return kind !== "primary" && canDragSessions;
@@ -87,17 +93,30 @@ export function useSidebarDrag({
     (key: string) => blocks.filter((b) => hostOf(b.projectKey) === hostOf(key)),
     [blocks, hostOf],
   );
-  const projectIndexMap = useMemo(() => computeProjectIndex(blocks, hostOf), [blocks, hostOf]);
+  const projectIndexMap = useMemo(() => computeProjectIndex(blocks, hostOf, isProjectPinned), [blocks, hostOf, isProjectPinned]);
   const sharedProjectIndex = useRef<ReadonlyMap<string, ProjectIndexEntry>>(new Map());
   sharedProjectIndex.current = shareUnchanged(sharedProjectIndex.current, projectIndexMap, sameProjectIndex);
   const projectIndexStore = useKeyedStore(sharedProjectIndex.current);
+  // Pinned and hidden projects keep their manual slots, so unpinning returns a project to its place.
+  const fixedRoots = useMemo(
+    () => pinnedProjectRoots?.size ? new Set([...hiddenRoots, ...pinnedProjectRoots]) : hiddenRoots,
+    [hiddenRoots, pinnedProjectRoots],
+  );
   const moveProject = useCallback(
     (key: string, delta: -1 | 1) => {
-      const shown = sectionOf(key).map((b) => rootOf(b.projectKey));
+      const pinned = Boolean(isProjectPinned?.(key));
+      const shown = sectionOf(key).filter((b) => Boolean(isProjectPinned?.(b.projectKey)) === pinned);
+      if (pinned) {
+        const i = shown.findIndex((b) => b.projectKey === key);
+        const neighbor = i < 0 ? undefined : shown[i + delta];
+        if (neighbor) moveProjectPin?.(rootOf(key), rootOf(neighbor.projectKey), delta > 0);
+        return;
+      }
       const host = hostOf(key);
-      order.save(reorderSection(baseOrder, move(shown, sectionSaved(baseOrder, host), rootOf(key), delta), host, hiddenRoots));
+      const roots = shown.map((b) => rootOf(b.projectKey));
+      order.save(reorderSection(baseOrder, move(roots, sectionSaved(baseOrder, host), rootOf(key), delta), host, fixedRoots));
     },
-    [sectionOf, hostOf, order, baseOrder, rootOf, hiddenRoots],
+    [sectionOf, hostOf, order, baseOrder, rootOf, fixedRoots, isProjectPinned, moveProjectPin],
   );
   const projectsGroupOf = useCallback((projectKey: string) => projectsGroup(hostOf(projectKey)), [hostOf]);
 
@@ -266,17 +285,22 @@ export function useSidebarDrag({
       }
       const shown = land.all.map((b) => b.key);
       if (isProjectsGroup(target.group)) {
+        // `landing` keeps pinned and unpinned projects apart, so `shown` holds one kind only.
+        if (isProjectPinned?.(target.key)) {
+          moveProjectPin?.(rootOf(target.key), rootOf(neighbor), land.at > land.from);
+          return;
+        }
         // Within the dragged project's host section; other hosts' places are left as they are.
         const host = hostOf(target.key);
         const next = placeAt(shown.map(rootOf), sectionSaved(baseOrder, host), rootOf(target.key), land.at);
-        order.save(reorderSection(baseOrder, next, host, hiddenRoots));
+        order.save(reorderSection(baseOrder, next, host, fixedRoots));
       } else {
         const moved = placeAt(shown, [], target.key, land.at);
         const next = siblings ? mergeVisibleOrder(siblings(target.group), moved) : moved;
         if (next) order.saveNodes(target.group, next);
       }
     },
-    [dragItemsStore, landing, hostOf, order, baseOrder, rootOf, hiddenRoots, stopTimer, canDragSessions, canDragPins, pinGroups, editPinGroups, movePin, rowKind, siblings],
+    [dragItemsStore, landing, hostOf, order, baseOrder, rootOf, fixedRoots, stopTimer, canDragSessions, canDragPins, pinGroups, editPinGroups, movePin, rowKind, siblings, isProjectPinned, moveProjectPin],
   );
   useEffect(() => {
     // Changing views may unmount the pin rows before a pointer-release event arrives.

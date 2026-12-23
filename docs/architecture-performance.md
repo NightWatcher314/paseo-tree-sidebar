@@ -27,7 +27,7 @@ Client state is strictly partitioned by update frequency and blast radius:
 | :--- | :--- | :--- | :--- |
 | **1. Stabilized Host Boundaries** | `settings`, `g` (geometry), `p` (palette) | Value-comparison refs (`sameSidebarSettings` in `useSidebarSettingsValues`, `useStablePalette` in `client/look.ts`); `g` depends on density, font scale, base font size and whether host headings are visible | Recomputes only when an actual value changes |
 | **2. Cold Structural `Ctx`** | Tree topology (`blocks`, `*Refs`, `agentWorkspace`, `workspaceProject`), layout flags (`compact`, `selectionActive`, `canDragSessions`), stable store handles & callbacks | `useMemo` in `client/nested-sidebar.tsx` | Full tree when a structural prop changes |
-| **3. Per-Key Reactive Stores** | Active row/path, descendant summaries, urgency, pending permissions, background work, worktrees, terminals, lanes, branches below, batch caps, list pages (`listPages`), project partitions, project index, collapse/open state (`projectOpen`, `nodeOpen`, `groupOpen`), pins (`levelPinned`, `topPinned`), selection, drag offsets | Per-key bucketed `KeyedStore` (`client/keyed-store.ts`): `useKeyedStore`, `useDerivedKeyedStore`, `createKeyedStore`, `mapKeyedStoreKey` | **O(changed keys)** — only the 1–2 rows subscribed to changed keys re-render; `Ctx` stays identical |
+| **3. Per-Key Reactive Stores** | Active row/path, descendant summaries, urgency, pending permissions, background work, worktrees, terminals, lanes, branches below, batch caps, list pages (`listPages`), project partitions, project index, collapse/open state (`projectOpen`, `nodeOpen`, `groupOpen`), pins (`levelPinned`, `topPinned`, `projectPinned`), selection, drag offsets | Per-key bucketed `KeyedStore` (`client/keyed-store.ts`): `useKeyedStore`, `useDerivedKeyedStore`, `createKeyedStore`, `mapKeyedStoreKey` | **O(changed keys)** — only the 1–2 rows subscribed to changed keys re-render; `Ctx` stays identical |
 | **4. Headless Bridges & Ref Callbacks** | 60s worktree polling (`WorktreeBridge`), 30s retitle polling (`RetitleBridge`), terminal stream (`TerminalIndexWatcher`), provider sub-agents (`useProviderSubagents`), event handlers (`toggle*`, `moveProject`, `drag*`, `markRead`) | Null-rendering sibling components writing directly to `MutableKeyedStore` / ref stores; stable callbacks from `useRowActions` | **0 renders of `NestedSidebar`** for background polling, terminal churn, and sub-agent events |
 
 `useRowContext` compares the actual fields passed to rows by identity. Keep each input stable
@@ -264,3 +264,8 @@ See [sidebar benchmarks](sidebar-benchmark.md) for the built-in comparison and l
   local chat pins move relative to a neighbor in the same list. The daemon applies
   `move-scoped-pin` to the latest saved list and skips a stale gesture after an unpin.
   Native-only workspace pins retain their native order. Compact layouts use menus.
+- Project pins (`pinnedProjects` in `sidebar-state.json`) are separate from `project-order.json`.
+  `hoistPinnedProjects` lifts them after the sort mode and before host sections. Its input is
+  stabilized by value, so a fold never reorders the forest. Drags and Move up/down stay within the
+  pinned or unpinned projects of a host. Unpinned moves treat pinned slots like hidden ones. The
+  order editor shows pins as their own group and Reset leaves them alone.

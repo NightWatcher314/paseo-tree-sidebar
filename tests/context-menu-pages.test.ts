@@ -31,8 +31,8 @@ test("chat and project menus keep optional actions and skip empty submenus", () 
   assert.deepEqual(ids(chat.main), ["main-chat", "pin", "rename", "more", "archive"]);
   assert.deepEqual(ids(chat.more), ["back", "select", "copy-ref", "future-action"]);
   const project = contextMenuPages(actions("new-session", "toggle-project", "mark-read", "copy-path", "move-up",
-    "move-down", "reorder", "hide", "remove-project"))!;
-  assert.deepEqual(ids(project.main), ["new-session", "toggle-project", "mark-read", "more"]);
+    "move-down", "reorder", "hide", "remove-project", "toggle-project-pin"))!;
+  assert.deepEqual(ids(project.main), ["new-session", "toggle-project", "toggle-project-pin", "mark-read", "more"]);
   assert.deepEqual(ids(project.more), ["back", "move-up", "move-down", "reorder", "copy-path", "hide", "remove-project"]);
   assert.deepEqual(ids(contextMenuPages(actions("pin", "project-pin", "rename", "archive"))!.main),
     ["pin", "project-pin", "rename", "archive"]);

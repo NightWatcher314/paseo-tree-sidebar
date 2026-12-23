@@ -45,6 +45,7 @@ Automatic selection starts with the earliest top-level chat and keeps it while i
 
 ### Pins and appearance
 
+- Hover a project header and click the pin after its name, or choose **Pin project to top** from its menu, to keep the project above the others in every project sort mode. With host sections, pinned projects lead their host's section. Pinned projects keep the order they were pinned in. Drag them, use **Move up** and **Move down**, or reorder them in **Reorder projects**, which lists them in their own group. Their order is separate from the manual project order, so unpinning returns a project to its earlier place. **Reset** in the project order editor restores only the unpinned order. On mobile the pin shows as a mark after the name; use the long-press menu to change it.
 - Right-click or long-press a workspace and choose **Pin to this project** to keep it at the front of its project. **Pin workspace to sidebar** places the same tree above the divider, normally moving it out of the project. Choose both to keep both placements. Both show the same status marks, counts, folds and pages. Unpin or reorder them independently. Find selection, focus, pin groups and copy commands in **More actions**.
 - Choose **Pin chat in this workspace** on a chat to move its branch to the top of that workspace. Nested pins name their original parent. Unpinning restores the original branch. Workspace and chat pins are independent and preserve tab order.
 - Choose **More actions** and **Pin to group…** from a workspace menu. Use **Move to group…** to switch groups, reorder or return a pin to Ungrouped. Groups fold independently and summarize workspace activity. Drag groups or workspaces to reorder them on desktop. Removing a group keeps its pins.
@@ -98,7 +99,7 @@ None of its own. It reads sessions, workspaces and projects through the Paseo pl
 **Files it writes**
 
 - `~/.paseo/tree-sidebar/project-order.json` (or under `$PASEO_HOME`) stores project and session order and `hiddenProjects`, a list of host and project IDs. If the file does not exist yet, the copy saved under an earlier name in the same daemon home (`atrium/`, then `nested-agents/`) is copied once; the old file is left in place.
-- `~/.paseo/tree-sidebar/sidebar-state.json` (or under `$PASEO_HOME`) stores folds, groups, pins and main chat choices. Older top chat pins resolve to their workspace when the host syncs. Multiple pins in the same workspace merge. Unresolved references and existing project priorities remain saved.
+- `~/.paseo/tree-sidebar/sidebar-state.json` (or under `$PASEO_HOME`) stores folds, groups, pins, pinned projects (`pinnedProjects`, by host and root folder) and main chat choices. Older top chat pins resolve to their workspace when the host syncs. Multiple pins in the same workspace merge. Unresolved references and existing project priorities remain saved.
 - The `~/.paseo-chat` folder for General chats (not created while General is turned off).
 
 ## More Paseo plugins

@@ -19,6 +19,8 @@ export const SidebarCollapseStateSchema = z.object({
   pinGroups: z.array(pinGroupSchema).optional().catch(undefined),
   /** Workspace ref key -> explicit chat ref key, scoped by host. Missing means automatic. */
   mainChats: z.record(z.string().min(1), z.string().min(1)).optional().catch(undefined),
+  /** Project order keys (host + root) pinned above the other projects, oldest first, shown in this order. */
+  pinnedProjects: z.array(z.string()).optional().catch(undefined),
   /** Set once the server moved pins saved in agent metadata (before 0.8.2) into `topPins`. */
   agentPinsMigrated: z.boolean().default(false),
 });
@@ -61,6 +63,9 @@ const sidebarActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("move-scoped-pin"), key: z.string().min(1), neighbor: z.string().min(1), after: z.boolean() }),
   z.object({ type: z.literal("resolve-pins"), entries: z.array(z.tuple([z.string(), z.string()])) }),
   z.object({ type: z.literal("pin-group"), action: pinGroupActionSchema }),
+  z.object({ type: z.literal("toggle-project-pin"), key: z.string() }),
+  z.object({ type: z.literal("move-project-pin"), key: z.string().min(1), neighbor: z.string().min(1), after: z.boolean() }),
+  z.object({ type: z.literal("set-project-pins"), keys: z.array(z.string()) }),
 ]);
 
 export type SidebarAction = z.infer<typeof sidebarActionSchema>;
@@ -100,7 +105,33 @@ export function applySidebarAction(state: SidebarCollapseState, change: SidebarA
       const topPins = key && !state.topPins.includes(key) ? [...state.topPins, key] : state.topPins;
       return normalizeCollapseState({ ...state, pinGroups, topPins });
     }
+    case "toggle-project-pin": return toggleProjectPin(state, change.key);
+    case "move-project-pin": return moveProjectPin(state, change.key, change.neighbor, change.after);
+    case "set-project-pins": return normalizeCollapseState({ ...state, pinnedProjects: change.keys });
   }
+}
+
+export function isProjectPinned(state: SidebarCollapseState, projectKey: string): boolean {
+  return state.pinnedProjects?.includes(projectKey) ?? false;
+}
+
+/** Pins a project after the existing pins, or unpins it. The manual project order is untouched. */
+export function toggleProjectPin(state: SidebarCollapseState, projectKey: string): SidebarCollapseState {
+  const pins = state.pinnedProjects ?? [];
+  const pinnedProjects = pins.includes(projectKey) ? pins.filter((k) => k !== projectKey) : [...pins, projectKey];
+  return normalizeCollapseState({ ...state, pinnedProjects });
+}
+
+/**
+ * Rebase a drag on the latest pins: place `key` after (`after`) or before `neighbor`.
+ * Pins of offline or hidden projects keep their relative positions.
+ */
+export function moveProjectPin(state: SidebarCollapseState, key: string, neighbor: string, after: boolean): SidebarCollapseState {
+  const pins = state.pinnedProjects ?? [];
+  if (key === neighbor || !pins.includes(key) || !pins.includes(neighbor)) return state;
+  const next = pins.filter((k) => k !== key);
+  next.splice(next.indexOf(neighbor) + (after ? 1 : 0), 0, key);
+  return { ...state, pinnedProjects: next };
 }
 
 /** Rebase a drag on the latest state. Both pin lists are stored oldest first, shown newest first. */
@@ -176,6 +207,7 @@ export function normalizeCollapseState(state: SidebarCollapseState): SidebarColl
   // A key cannot be both expanded and collapsed; collapsed list is filtered against expanded.
   const collapsedNodes = state.collapsedNodes.filter((k) => !expanded.has(k));
   const topPins = dedupeCap(state.topPins ?? [], MAX_SAVED_NODE_OVERRIDES);
+  const pinnedProjects = dedupeCap(state.pinnedProjects ?? [], MAX_SAVED_NODE_OVERRIDES);
   return {
     collapsedProjects: dedupeCap(state.collapsedProjects, MAX_SAVED_NODE_OVERRIDES),
     expandedNodes: dedupeCap(expandedNodes, MAX_SAVED_NODE_OVERRIDES),
@@ -184,6 +216,7 @@ export function normalizeCollapseState(state: SidebarCollapseState): SidebarColl
     topPins,
     ...(state.pinGroups ? { pinGroups: normalizePinGroups(state.pinGroups, topPins) } : {}),
     ...(state.mainChats && Object.keys(state.mainChats).length ? { mainChats: state.mainChats } : {}),
+    ...(pinnedProjects.length ? { pinnedProjects } : {}),
     agentPinsMigrated: state.agentPinsMigrated ?? false,
   };
 }

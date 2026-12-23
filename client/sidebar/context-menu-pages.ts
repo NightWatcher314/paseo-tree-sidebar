@@ -25,7 +25,7 @@ export function contextMenuPages(items: readonly ContextMenuItem[]) {
   }
 
   if (project) {
-    append(main, ["new-session", "toggle-project", "mark-read"]);
+    append(main, ["new-session", "toggle-project", "toggle-project-pin", "mark-read"]);
     append(more, ["move-up", "move-down", "reorder"]);
   } else {
     actions.delete("toggle-children"); // Already available on the row.

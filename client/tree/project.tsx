@@ -20,7 +20,7 @@ import {
   IDLE_CONTINUES,
   EMPTY_MID_TRAIL,
 } from "./context";
-import { DragItem, Row, titleStyle, FoldGlyph, Glyph, HoverButton, useDragSource, useRowHover } from "./row";
+import { DragItem, Row, titleStyle, FoldGlyph, Glyph, HoverButton, SOLID_PIN_SVG, useDragSource, useRowHover } from "./row";
 import { SessionBatchRow } from "./batch-row";
 import { Node } from "./node";
 import { headingIconSize, SectionHeading } from "./section-heading";
@@ -272,6 +272,7 @@ export const ProjectRow = memo(function ProjectRow({
   // Folded over the workspace that is open right now: the header is the only place left to show it.
   const activeInProject = useKeyed(ctx.activeWorkspaceProject, reference.key) === true;
   const holdsActive = !open && activeInProject;
+  const pinned = useKeyed(ctx.projectPinned, reference.key) === true;
   const { p, g } = ctx;
   if (!displayName || !project) return null;
   // Distinguish same-named projects in menus and dialogs.
@@ -290,6 +291,12 @@ export const ProjectRow = memo(function ProjectRow({
       icon: open ? "ChevronUp" : "ChevronDown",
       onPress: () => ctx.toggleProject(reference.key),
     },
+    {
+      id: "toggle-project-pin",
+      label: pinned ? t("unpinProject") : t("pinProject"),
+      icon: pinned ? "PinOff" : "Pin",
+      onPress: () => ctx.toggleProjectPin(reference.key),
+    },
     ...markReadItem(ctx.unreadInProject(reference.key), ctx, t),
     {
       id: "copy-path",
@@ -300,7 +307,8 @@ export const ProjectRow = memo(function ProjectRow({
         copyText(project.rootPath).then(() => toast.show(te("copiedPath"))).catch(() => toast.error(te("copyFailed")));
       },
     },
-    ...(ctx.canDragProjects !== false
+    // Pinned projects reorder among themselves in every sort mode.
+    ...(ctx.canDragProjects !== false || (pinned && ctx.canReorderPinnedProjects !== false)
       ? [
           {
             id: "move-up",
@@ -317,13 +325,10 @@ export const ProjectRow = memo(function ProjectRow({
             disabled: index >= last,
             onPress: () => ctx.moveProject(reference.key, 1),
           },
-          {
-            id: "reorder",
-            label: t("reorder"),
-            icon: "ArrowUpDown",
-            onPress: ctx.startReorder,
-          },
         ]
+      : []),
+    ...(ctx.canDragProjects !== false
+      ? [{ id: "reorder", label: t("reorder"), icon: "ArrowUpDown", onPress: ctx.startReorder }]
       : []),
     {
       id: "hide",
@@ -397,6 +402,34 @@ export const ProjectRow = memo(function ProjectRow({
           color={holdsActive || hovered ? p.foreground : p.muted}
           g={g} p={p}
         />
+        {/* Follows the title, so the trailing marks and buttons keep their slots. */}
+        {ctx.compact || ctx.selectionActive ? (
+          pinned ? (
+            <View pointerEvents="none">
+              <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={p.accent} />
+            </View>
+          ) : null
+        ) : pinned || (hovered && !hide.confirming) ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={pinned ? t("unpinProject") : t("pinProject")}
+            accessibilityState={{ selected: pinned }}
+            hitSlop={4}
+            onPress={(e) => { e?.stopPropagation?.(); ctx.guard(() => ctx.toggleProjectPin(reference.key))(); }}
+            style={({ pressed, hovered: over }: { pressed: boolean; hovered?: boolean }) => ({
+              width: 20, height: g.titleLine, borderRadius: 5, alignItems: "center", justifyContent: "center",
+              backgroundColor: pressed || over ? p.pressed : "transparent",
+            })}
+          >
+            {({ hovered: over }: { pressed: boolean; hovered?: boolean }) => (
+              // Keep the pointer target stable while the glyph changes.
+              <View pointerEvents="none">
+                {pinned && !over ? <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={p.accent} />
+                  : <Icon name={pinned ? "PinOff" : "Pin"} size={12} color={pinned || over ? p.foreground : p.muted} />}
+              </View>
+            )}
+          </Pressable>
+        ) : null}
       </Pressable>
       <Pressable
         accessibilityRole="button"

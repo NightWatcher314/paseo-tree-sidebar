@@ -36,6 +36,7 @@ import {
   partitionWorkspaceRoots,
   parseTimestampMs,
   sortProjectBlocksByMode,
+  hoistPinnedProjects,
   sortTreeNodesByMode,
   type SidebarFilter,
 } from "../shared/sidebar-logic";
@@ -107,6 +108,7 @@ import {
   isGroupOpen as isGroupOpenIn,
   isNodeExplicitlyOpen,
   isProjectExplicitlyOpen,
+  isProjectPinned as isProjectPinnedIn,
 } from "../shared/sidebar-state";
 import { useOwnHost } from "./own-host";
 import { useSidebarNavigation } from "./sidebar/use-sidebar-navigation";
@@ -193,6 +195,15 @@ export function NestedSidebar(
     (settings.sortMode === "last_prompt" || settings.projectSortMode === "last_prompt") &&
     settings.sortMode !== "last_activity" && settings.projectSortMode !== "last_activity");
   const savedCollapse = useSidebarCollapse(settings.defaultCollapseSubagents, agentWorkspace);
+  // Every fold rebuilds the saved lists. Only a pin change may reorder the projects.
+  const savedProjectPins = useRef<readonly string[]>([]);
+  const nextProjectPins = savedCollapse.state.pinnedProjects ?? [];
+  const previousProjectPins = savedProjectPins.current;
+  if (previousProjectPins.length !== nextProjectPins.length || nextProjectPins.some((key, i) => key !== previousProjectPins[i])) {
+    savedProjectPins.current = nextProjectPins;
+  }
+  const pinnedProjects = savedProjectPins.current;
+  const pinnedProjectRoots = useMemo(() => new Set(pinnedProjects), [pinnedProjects]);
   const { workspaceTabs, openTabWorkspaceKeys, readWorkspaceTabs, closeWorkspaceTab, sidebarFocus } = useWorkspaceTabs({
     workspaceLayout, ownHost, workspaceRefs, activeWorkspace: view.active.workspace,
   });
@@ -429,16 +440,19 @@ export function NestedSidebar(
       applyOrder(shown, savedOrder, (b) => rootOf(b.projectKey), "last"),
       (b) => rootOf(b.projectKey), chatOrderKeys, savedOrder,
     ).map(sortBlock);
-    const ordered =
+    // Pinned projects lead in every sort mode, and within each host section.
+    const ordered = hoistPinnedProjects(
       settings.projectSortMode === "manual"
         ? manualOrdered
-        : sortProjectBlocksByMode(manualOrdered, settings.projectSortMode, nodeMeta, movedPins);
+        : sortProjectBlocksByMode(manualOrdered, settings.projectSortMode, nodeMeta, movedPins),
+      pinnedProjects, (b) => rootOf(b.projectKey),
+    );
     const next = hostSections
       ? sectionByHost(ordered, (b) => hostOf(b.projectKey), hosts.map((h) => h.serverId))
       : ordered;
     previousForest.current = reuseProjectList(previousForest.current, next);
     return previousForest.current;
-  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, sortBlock, movedPins, hostSections, hosts, hostOf, settings.projectSortMode, nodeMeta, chatOrderKeys, settings.showGeneral, isChatProject]);
+  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, sortBlock, movedPins, hostSections, hosts, hostOf, settings.projectSortMode, nodeMeta, chatOrderKeys, settings.showGeneral, isChatProject, pinnedProjects]);
 
   // Search and focus must be able to follow a visible pin even when its original
   // project is hidden. Do not expose the other rows of that project.
@@ -565,6 +579,10 @@ export function NestedSidebar(
   const isProjectOpen = useCallback(
     (projectKey: string) => focused || collapse.isProjectOpen(rootOf(projectKey)),
     [focused, collapse, rootOf],
+  );
+  const toggleProjectPin = useCallback(
+    (projectKey: string) => collapse.toggleProjectPin(rootOf(projectKey)),
+    [collapse, rootOf],
   );
   const toggleProject = useCallback(
     (projectKey: string) => collapse.toggleProject(rootOf(projectKey)),
@@ -731,6 +749,7 @@ export function NestedSidebar(
     return node?.kind === "agent" && node.primary ? "primary" : "ordinary";
   }, [isLevelPinned, agentWorkspace, nodeByKey]);
   const dragPins = !selectionActive && !focused && !filtering;
+  const isProjectPinned = useCallback((projectKey: string) => pinnedProjectRoots.has(rootOf(projectKey)), [pinnedProjectRoots, rootOf]);
   const {
     scroll, scrollRef, frameRef, listResponder,
     moveProject, projectsGroupOf, projectIndexStore,
@@ -744,6 +763,8 @@ export function NestedSidebar(
     pinGroups: collapse.state.pinGroups,
     movePin: dragPins ? collapse.movePin : undefined,
     editPinGroups: dragPins && settings.showPinnedSection ? collapse.editPinGroups : undefined,
+    isProjectPinned, pinnedProjectRoots,
+    moveProjectPin: dragPins ? collapse.moveProjectPin : undefined,
   });
 
   const startReorder = useCallback(() => {
@@ -799,6 +820,9 @@ export function NestedSidebar(
   const nodeOpenStore = useDerivedKeyedStore(nodeOpenSource, (src, nodeKey) =>
     isNodeExplicitlyOpen(nodeKey, true, src.state, src.defaultCollapseSubagents),
   );
+  const projectPinnedStore = useDerivedKeyedStore(projectOpenSource, (src, projectKey) =>
+    isProjectPinnedIn(src.state, src.rootOf(projectKey)),
+  );
   const groupOpenStore = useDerivedKeyedStore(collapse.state, (state, key) => isGroupOpenIn(key, state));
   const levelPinnedStore = useDerivedKeyedStore(levelPinOrder, (map, key) => map.has(key));
   const topPinnedStore = useDerivedKeyedStore(topPinSet, (set, key) => set.has(key));
@@ -812,7 +836,7 @@ export function NestedSidebar(
   const actions = useRowActions({
     hostLabel, projectsGroup: projectsGroupOf, isChatProject, rootGroup, toggleProject,
     toggleNode: collapse.toggleNode, toggleGroup: collapse.toggleGroup, setPins: collapse.setPins,
-    moveProject, dragMove, dragEnd,
+    toggleProjectPin, moveProject, dragMove, dragEnd,
   });
   const toggleHost = useMemo(() => guard((host: string) => actions.toggleGroup(hostFoldKey(host))), [guard, actions]);
   const ctx = useRowContext({
@@ -869,6 +893,8 @@ export function NestedSidebar(
     groupOpen: groupOpenStore,
     levelPinned: levelPinnedStore,
     topPinned: topPinnedStore,
+    projectPinned: projectPinnedStore,
+    canReorderPinnedProjects: dragPins,
     mainChats: mainChatStore,
     setMainChat,
     legacyPins,
@@ -942,8 +968,10 @@ export function NestedSidebar(
     defaultProjectOrder: viewPage === "project" && savedOrder.length
       ? unsavedLast(displayedOrder(allBlocks.map((b) => rootOf(b.projectKey)), []), (k) => k, chatOrderKeys, []) : undefined,
     inactiveKeys: (key) => inactiveByProject?.get(key)?.map(node => node.key),
+    pinnedProjects, setProjectPins: savedCollapse.setProjectPins,
   } : undefined, [editing, forest, originalTree, baseOrder, rootOf, rootGroup, nodeOrders, hostOf, hostLabel, isLevelPinned,
-    movedPins, searchIndex, activeProjectKey, settings.hostIcons, inactiveByProject, viewPage, savedOrder, allBlocks, chatOrderKeys]);
+    movedPins, searchIndex, activeProjectKey, settings.hostIcons, inactiveByProject, viewPage, savedOrder, allBlocks, chatOrderKeys,
+    pinnedProjects, savedCollapse.setProjectPins]);
   const affected = useMemo(() => activityPreview(viewPage, {
     inactiveByProject, topPinSet, workspaceProject, searchIndex, agentDay, backgroundWorkMap,
   }), [viewPage, inactiveByProject, topPinSet, workspaceProject, searchIndex, agentDay, backgroundWorkMap]);

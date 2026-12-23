@@ -170,8 +170,11 @@ function CommitEditor({ data, type, options, back, busy }: {
     busy(true);
     try {
       if (change.type === "project") {
-        const { order } = await saveProjects({ order: [...change.order] });
-        client.setQueryData<Saved>(PROJECT_ORDER_KEY, (current) => current ? { ...current, order } : undefined);
+        if (change.pinnedProjects) data.setProjectPins?.(change.pinnedProjects);
+        if (change.order) {
+          const { order } = await saveProjects({ order: [...change.order] });
+          client.setQueryData<Saved>(PROJECT_ORDER_KEY, (current) => current ? { ...current, order } : undefined);
+        }
       } else if (Object.keys(change.nodes).length) {
         const nodes = Object.fromEntries(Object.entries(change.nodes).map(([key, list]) => [key, [...list]]));
         await saveRows({ nodes });
@@ -180,7 +183,9 @@ function CommitEditor({ data, type, options, back, busy }: {
       }
       // The order is durable now. If switching modes fails, offer Manual in the
       // parent panel instead of offering to cancel or resubmit an already-saved draft.
-      if (!manual) void options.onPatch({ [field]: "manual" }, { failureMessage: t("modeFailed") });
+      // Pins apply in every sort mode, so reordering only them keeps the current mode.
+      const ordered = change.type === "row" || change.order !== undefined;
+      if (!manual && ordered) void options.onPatch({ [field]: "manual" }, { failureMessage: t("modeFailed") });
       back();
       return true;
     } finally {

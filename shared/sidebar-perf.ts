@@ -21,23 +21,25 @@ export function quantizeActivityMs(ms: number, bucketMs: number = ACTIVITY_BUCKE
 
 /**
  * Single O(P) pass computing each project's `{ index, last }` position within its host section.
+ * With `isPinned`, pinned and unpinned projects are counted separately, as neither moves into the other.
  */
 export function computeProjectIndex(
   blocks: readonly { readonly projectKey: string }[],
   hostOf: (projectKey: string) => string | null,
+  isPinned?: (projectKey: string) => boolean,
 ): ReadonlyMap<string, { index: number; last: number }> {
-  const byHost = new Map<string | null, string[]>();
+  const sections = new Map<string, string[]>();
   for (const block of blocks) {
-    const host = hostOf(block.projectKey);
-    let list = byHost.get(host);
+    const section = JSON.stringify([hostOf(block.projectKey), Boolean(isPinned?.(block.projectKey))]);
+    let list = sections.get(section);
     if (!list) {
       list = [];
-      byHost.set(host, list);
+      sections.set(section, list);
     }
     list.push(block.projectKey);
   }
   const map = new Map<string, { index: number; last: number }>();
-  for (const keys of byHost.values()) {
+  for (const keys of sections.values()) {
     const last = keys.length - 1;
     for (let index = 0; index < keys.length; index += 1) {
       map.set(keys[index]!, { index, last });
