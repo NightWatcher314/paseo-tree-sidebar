@@ -148,7 +148,8 @@ function WorkspaceRowBody({
   const hasActiveDescendants = fullSummary?.hasActiveDescendants ?? false;
   const activeSelf = useKeyed(ctx.activeRow, node.key) === true;
   const activeRoot = useKeyed(ctx.activeRow, rootAgent?.key ?? mergedMain ?? "") === true;
-  const ownBucket = useKeyed(ctx.agentBuckets, rootAgent?.key ?? "");
+  const primary = rootAgent ?? (node.primaryAgentKey ? ctx.agentRefs.get(node.primaryAgentKey) : undefined);
+  const ownBucket = useKeyed(ctx.agentBuckets, primary?.key ?? "");
   const foldedChat = useKeyed(ctx.activeNodeChild, !open && node.primaryAgentKey ? node.key : "");
   const active = !panelFocused && (activeRoot || activeSelf || foldedChat !== undefined);
   const topPinned = useKeyed(ctx.topPinned, node.key) === true;
@@ -160,7 +161,6 @@ function WorkspaceRowBody({
       })
     : undefined;
   const rowPinned = topPinned || !!ws?.pinned;
-  const primary = rootAgent ?? (node.primaryAgentKey ? ctx.agentRefs.get(node.primaryAgentKey) : undefined);
   const grouped = !!node.primaryAgentKey;
   const target: ArchiveTarget | null = useMemo(
     () => reference && ws
@@ -239,7 +239,8 @@ function WorkspaceRowBody({
   const mark = primary && root?.provider
     ? <ProviderMark provider={root.provider} hostId={primary.hostId} p={p} />
     : <Glyph name={grouped ? "Layers" : "FolderGit2"} ctx={ctx} />;
-  const bucket = ownBucket ?? (ws.indicator === "attention" ? "done" : ws.indicator);
+  // A grouped workspace's indicator can belong to a different chat.
+  const bucket = ownBucket ?? ((grouped && primary) || ws.indicator === "attention" ? "done" : ws.indicator);
   const chatName = root?.title && root.title !== label ? root.title : null;
   const modal = archive.confirming && target ? (
     <ArchiveModal
@@ -486,7 +487,7 @@ function WorkspaceRowBody({
             {mark}
             {renderSessionContent({
               layout, g, p, title, time: time?.short,
-              status: grouped ? undefined : bucket,
+              status: bucket,
               actions: actions ? <HoverActions items={buildMenuItems()} depth={depth} ctx={ctx} /> : null,
               capsule: <RowCapsule node={node} open={open} mainVisible={mainVisible} summary={summary} running={runningBadge} ctx={ctx} />,
               project: project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null,

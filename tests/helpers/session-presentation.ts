@@ -1,6 +1,6 @@
 import { shortCount } from "../../shared/sidebar-logic.ts";
 import { leadingActivity } from "../../shared/workspace-activity.ts";
-import { capsuleCounts } from "../../shared/session-status.ts";
+import { capsuleCounts, capsuleSummaryForNode } from "../../shared/session-status.ts";
 import { loadClient } from "./client-sandbox.ts";
 
 // Exercise the same layout, marks and counters in both row and settings tests.
@@ -16,7 +16,7 @@ const marks = {
 
 export const rowPresentation = loadClient("client/tree/row.tsx", [], {
   modules: {
-    "../../shared/session-status": { capsuleCounts },
+    "../../shared/session-status": { capsuleCounts, capsuleSummaryForNode },
     "../../shared/workspace-activity": { leadingActivity },
     "../marks": marks,
     "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },

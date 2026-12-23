@@ -2,6 +2,7 @@
 // content in the pinned section and under its project. Pinning changes position only.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createKeyedStore } from "../client/keyed-store.ts";
 import * as closedSessions from "../shared/closed-sessions.ts";
 import * as logic from "../shared/sidebar-logic.ts";
 import * as perf from "../shared/sidebar-perf.ts";
@@ -36,7 +37,7 @@ function sidebar() {
       "../../shared/closed-sessions": closedSessions,
       "../../shared/sidebar-logic": logic,
       "../../shared/running-items": runningItems,
-      "../keyed-store": { ...mapStore, EMPTY_KEYED_STORE: new Map() },
+      "../keyed-store": { ...mapStore, createKeyedStore, EMPTY_KEYED_STORE: new Map() },
       "./context": {
         EMPTY_LAST_TRAIL: { continues: [], last: true }, NO_NODES: [], PINNED_GROUP: "pinned",
         TrailContext: { Provider: "Trail" }, DragTargetContext: { Provider: "Drag" },
@@ -176,6 +177,7 @@ test("a pinned workspace matches its project copy before and after either copy i
   assert.deepEqual(keys(project), ["w", "a", "b", "c", "d", "main"]);
   assert.deepEqual(keys(pinned), keys(project), "both copies list the same chats");
   assert.equal(title(pinned).tasks, title(project).tasks, "both titles carry the same task count");
+  assert.equal(pinned.subscribed.filter(key => key === "main").length, 1, "one main subscription per copy");
   assert.deepEqual(pinned.subscribed, project.subscribed, "both copies read the same chats' work");
   assert.deepEqual(pinned, project);
 

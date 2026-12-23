@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as sidebarSettings from "../shared/sidebar-settings.ts";
 import { leadingActivity } from "../shared/workspace-activity.ts";
-import { capsuleCounts } from "../shared/session-status.ts";
+import { capsuleCounts, capsuleSummaryForNode } from "../shared/session-status.ts";
 import { shortCount } from "../shared/sidebar-logic.ts";
 import { computeGeometry, DEFAULT_SIDEBAR_SETTINGS, type SidebarSettings } from "../shared/sidebar-settings.ts";
 import { findAll, loadClient, textOf, typeName } from "./helpers/client-sandbox.ts";
@@ -93,7 +93,7 @@ test("preview and live fold controls share counts and marks, but only the live c
     guard: (fn: () => void) => fn,
     toggleNode: (key: string) => { toggles.push(key); },
   };
-  const node = { key: "parent" };
+  const node = { key: "parent", children: [{ key: "child" }] };
   const { tree } = render({}, { status: "waiting", capsule: { summary, running, open: true } });
   const sample = findAll(tree, (el) => el.type === rowPresentation.SessionCapsule)[0]!;
   const live = rowPresentation.RowCapsule({ node, summary, running, ctx, open: true });
@@ -111,7 +111,7 @@ test("preview and live fold controls share counts and marks, but only the live c
   button.props.onPress(event);
   assert.deepEqual(toggles, ["parent"]);
   assert.equal(ownToggles, 0);
-  const onlyWork = rowPresentation.RowCapsule({ node, running, ctx, open: true });
+  const onlyWork = rowPresentation.RowCapsule({ node: { ...node, children: [] }, running, ctx, open: true });
   const ownButton = onlyWork.type(onlyWork.props);
   assert.equal(ownButton.props.accessibilityState.expanded, false);
   ownButton.props.onPress(event);
@@ -250,7 +250,7 @@ test("workspace capsules expose one fold target, including idle, running, waitin
     for (const state of [{}, { runningCount: 1 }, { needsCount: 2 }, { failedCount: 1 }, { waitingCount: 2 }, { unreadCount: 2 }]) {
       let toggles = 0;
       const ctx = { p, g: computeGeometry(DEFAULT_SIDEBAR_SETTINGS), guard: (f: unknown) => f, toggleNode() { toggles++; } };
-      const node = { kind: "workspace", key: "w", primaryAgentKey: "chat" };
+      const node = { kind: "workspace", key: "w", primaryAgentKey: "chat", children: [{ kind: "agent", key: "chat", children: [] }] };
       const element = rowPresentation.RowCapsule({ node, ctx, open, summary: { totalCount: 4, ...state } });
       const button = element.type(element.props);
       assert.equal(button.type, "Pressable");
@@ -283,17 +283,17 @@ test("only a duplicate main chat calendar disappears, keeping workspace details 
     modules: {
       "../keyed-store": { useKeyed: (map: Map<string, unknown>, key: string) => map.get(key) },
       "./capsule-popover": { useCapsulePopover: (source: Any) => { detailSource = source; } },
-      "../../shared/session-status": { capsuleCounts },
+      "../../shared/session-status": { capsuleCounts, capsuleSummaryForNode },
       "../../shared/workspace-activity": { leadingActivity },
       "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string) => key }) },
       "@getpaseo/plugin/client/ui": { Icon: "Icon" },
     },
   });
   const main = { agentKey: "main", itemId: "a" };
-  const node = { kind: "workspace", key: "w", primaryAgentKey: main.agentKey };
+  const node = { kind: "workspace", key: "w", primaryAgentKey: main.agentKey, children: [{ kind: "agent", key: "main", children: [] }] };
   const render = (open: boolean, mainVisible: boolean, tasks = [main]) => {
     const ctx = { p, g: computeGeometry(DEFAULT_SIDEBAR_SETTINGS), guard: (fn: unknown) => fn,
-      schedules: new Map([[node.key, tasks]]), linkedActivity: new Map(), toggleNode() { toggle++; } };
+      agentBuckets: new Map(), schedules: new Map([[node.key, tasks]]), linkedActivity: new Map(), toggleNode() { toggle++; } };
     const capsule = RowCapsule({ node, open, mainVisible, summary: { totalCount: 2 }, ctx });
     return capsule.type(capsule.props);
   };

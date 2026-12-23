@@ -204,6 +204,33 @@ export function computeDescendantSummaries(
   return summaries;
 }
 
+const countByBucket = {
+  running: "runningCount", waiting: "waitingCount", attention: "unreadCount",
+  needs_input: "needsCount", failed: "failedCount",
+} as const;
+
+/** Only the workspace capsule excludes the chat represented by the title.
+ * Search can omit that chat or keep it solely as a path to matching children. */
+export function capsuleSummaryForNode(
+  node: TreeNode,
+  summary: NodeDescendantSummary | undefined,
+  primaryBucket: SidebarBucket | undefined,
+): NodeDescendantSummary | undefined {
+  if (!summary || node.kind !== "workspace" || !node.primaryAgentKey) return summary;
+  const primary = node.primaryAgentKey;
+  function includesPrimary(child: TreeNode): boolean {
+    if (child.kind === "agent" && child.key === primary) return !child.contextOnly;
+    return child.children.some(includesPrimary);
+  }
+  if (!node.children.some(includesPrimary)) return summary;
+  const counts = { ...summary, totalCount: Math.max(0, summary.totalCount - 1) };
+  if (primaryBucket && primaryBucket !== "done") {
+    const field = countByBucket[primaryBucket];
+    counts[field] = Math.max(0, counts[field] - 1);
+  }
+  return counts;
+}
+
 /** What needs a look in the workspaces a root dispatched into. */
 export interface LinkedActivity {
   readonly runningCount: number;

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { leadingActivity } from "../shared/workspace-activity.ts";
-import { capsuleCounts } from "../shared/session-status.ts";
+import { capsuleCounts, capsuleSummaryForNode, computeDescendantSummaries, type LinkedActivity } from "../shared/session-status.ts";
+import { placeConversationPins, withWorkspacePanels } from "../shared/workspace-tree.ts";
+import type { ProjectTree } from "../shared/tree.ts";
 import { createReact, findAll, loadClient, plain, typeName } from "./helpers/client-sandbox.ts";
 
 const anchor = { x: 275, y: 196, width: 65, height: 20 };
 
-function setup(compact = false) {
+function setup(compact = false, workspace?: { blocks: readonly ProjectTree[]; count: number; tabCount?: number; linked?: LinkedActivity }) {
   const { react, mount } = createReact();
   let timer: { fn(): void; delay: number } | undefined;
   let folds = 0;
@@ -29,17 +31,30 @@ function setup(compact = false) {
   const { RowCapsule, SessionCapsule } = loadClient("client/tree/row.tsx", [], {
     react: runtime,
     modules: {
-      "../../shared/session-status": { capsuleCounts },
+      "../../shared/session-status": { capsuleCounts, capsuleSummaryForNode },
       "../../shared/workspace-activity": { leadingActivity },
       "./capsule-popover": popover,
-      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, { n }: { n: number }) => `${key} ${n}` }) },
+      "../keyed-store": { useKeyed: (store: Map<string, unknown>, key: string) => store?.get(key) },
+      "./fold-chevron": { FoldChevron: "FoldChevron" },
+      "@getpaseo/plugin/client": { useTranslation: () => ({ t: (key: string, { n }: { n?: number } = {}) => `${key} ${n}` }) },
     },
   });
-  const ctx = { p: {}, g: { subFontSize: 11 }, compact, guard: (fn: () => void) => fn, toggleNode() { folds++; } };
-  const props = { node: { key: "root" }, open: false, summary: { totalCount: 4 }, running: { count: 2 }, ctx };
+  const ctx = {
+    p: {}, g: { subFontSize: 11 }, compact, guard: (fn: () => void) => fn,
+    agentBuckets: new Map([["main", "running"]]), linkedActivity: new Map([["ws", workspace?.linked]]),
+    toggleNode(key: string, force: boolean) {
+      assert.deepEqual([key, force], [workspace ? "ws" : "root", true]);
+      folds++;
+    },
+  };
+  const props = workspace ? {
+    node: workspace.blocks[0]!.roots[0]!, ctx, open: false,
+    summary: computeDescendantSummaries(workspace.blocks, new Map([["main", { bucket: "running", activeTurn: true }]])).get("ws"),
+    running: { count: workspace.count, active: workspace.count, tabCount: workspace.tabCount },
+  } : { node: { key: "root", children: [{ key: "child" }] }, open: false, summary: { totalCount: 4 }, running: { count: 2 }, ctx };
   const ui = mount(() => SessionCapsule(RowCapsule(props).props), {});
   const button = () => findAll(ui.tree(), (el) => el.type === "Pressable")[0]!.props;
-  if (!compact) button().ref.current = { getBoundingClientRect: () => anchor };
+  if (button().ref) button().ref.current = { getBoundingClientRect: () => anchor };
   return {
     ui, props, button, event: { stopPropagation() { stopped++; } },
     card: () => findAll(ui.tree(), (el) => typeName(el) === "FloatingDetails")[0]?.props,
@@ -53,6 +68,42 @@ function setup(compact = false) {
     counts: () => ({ folds, dismissed, stopped }),
   };
 }
+
+test("a panel or a separately pinned main chat keeps the fold button without a duplicate mark or empty details", () => {
+  const base: ProjectTree[] = [{ projectKey: "p", roots: [{ kind: "workspace", key: "ws", agentKey: "main", children: [] }] }];
+  const panels = withWorkspacePanels(base, new Set(["ws"]), new Map());
+  const pinned = placeConversationPins(base, new Map([["main", 0]]), new Map([["main", "ws"]]));
+  for (const blocks of [panels, pinned]) {
+    const tabCount = blocks === panels ? 1 : 0;
+    const h = setup(false, { blocks, tabCount, count: 0 });
+    assert.equal(findAll(h.ui.tree(), el => el.type === "FoldChevron").length, 1);
+    assert.equal(h.button().accessibilityLabel, "expandChildren 1");
+    assert.equal(h.button().onPointerEnter, undefined);
+    assert.equal(h.button().onLongPress, undefined);
+    h.button().onPress(h.event);
+    assert.equal(h.counts().folds, 1);
+
+    const busy = setup(false, { blocks, tabCount, count: 2 });
+    busy.button().onPointerEnter();
+    busy.tick();
+    assert.equal(busy.card()!.title, "capsuleDetailsTitle 2");
+    assert.match(busy.button().accessibilityLabel, /itemActivityCount 2/);
+    busy.button().onPress(busy.event);
+    assert.equal(busy.counts().folds, 1);
+  }
+});
+
+test("urgent dispatches alone keep workspace details available without counting the caller", () => {
+  const blocks: ProjectTree[] = [{ projectKey: "p", roots: [{
+    kind: "workspace", key: "ws", agentKey: null, primaryAgentKey: "main", linkedWorkspaces: ["other"],
+    children: [{ kind: "agent", key: "main", children: [] }],
+  }] }];
+  const h = setup(false, { blocks, count: 0, linked: { runningCount: 1, failedCount: 1, needsCount: 0 } });
+  h.button().onPointerEnter();
+  h.tick();
+  assert.equal(h.card()!.title, "workspaceActivityTitle 2");
+  assert.match(h.button().accessibilityLabel, /chatActivityCount 1 · chatActivityCount 1/);
+});
 
 test("hover defers the live card, dismisses row details and allows crossing the gap without folding", () => {
   const h = setup();
