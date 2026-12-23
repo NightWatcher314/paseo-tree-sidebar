@@ -551,7 +551,8 @@ export function RowCapsule({
   ctx: Ctx;
 }) {
   const nested = summary?.totalCount ?? 0;
-  const linked = useKeyed(ctx.linkedActivity, ctx.filtering ? "" : node.key);
+  const linkOwner = node.kind === "agent" ? node.panelWorkspace : undefined;
+  const linked = useKeyed(ctx.linkedActivity, ctx.filtering ? "" : linkOwner ?? node.key);
   const counted = summary && linked ? {
     ...summary,
     runningCount: summary.runningCount + linked.runningCount,
@@ -560,8 +561,9 @@ export function RowCapsule({
   } : summary;
   const entries = useKeyed(ctx.schedules, nested || running?.count ? node.key : "");
   const scheduled = Math.max(entries?.length ?? 0, running?.scheduledCount ?? 0);
-  if (!nested && !running?.count && !running?.tabCount) return null;
-  const toggle = nested ? () => ctx.toggleNode(node.key, true) : running?.toggle;
+  const branch = nested || !!node.linkedWorkspaces?.length;
+  if (!branch && !running?.count && !running?.tabCount) return null;
+  const toggle = branch ? () => ctx.toggleNode(node.key, true) : running?.toggle;
   return (
     <SessionCapsule
       source={{ node, ctx, running }}
@@ -570,7 +572,7 @@ export function RowCapsule({
         entries[0]!.agentKey === node.primaryAgentKey}
       summary={counted}
       running={running}
-      open={nested ? open : (running?.open ?? false)}
+      open={branch ? open : (running?.open ?? false)}
       p={ctx.p}
       fontSize={ctx.g.subFontSize}
       compact={ctx.compact}
@@ -606,7 +608,8 @@ export function SessionCapsule({
   const { t } = useTranslation(extText);
   const { total, busy, needs, failed, waiting, unread } = capsuleCounts(summary, running);
   const workspace = source?.node.kind === "workspace" && !!source.node.primaryAgentKey;
-  const foldCount = total + (source?.running?.tabCount ?? 0);
+  // A separate chat can have only shortcuts below it. They open with the row but never count as work.
+  const foldCount = total + (source?.running?.tabCount ?? 0) || source?.node.linkedWorkspaces?.length || 0;
   const details = useCapsulePopover(total ? source : undefined, () => workspace
     ? t("workspaceActivityTitle", { n: summary?.totalCount ?? 0 })
     : t("capsuleDetailsTitle", { n: total }));

@@ -32,7 +32,7 @@ export function matchesActiveNode(
   activeAgentKey: string | null,
 ): boolean {
   if (node.kind === "agent") {
-    return activeAgentKey !== null && node.key === activeAgentKey;
+    return activeAgentKey !== null ? node.key === activeAgentKey : node.panelWorkspace === activeWorkspaceKey;
   }
   // Workspace row: matches active rootAgent or active workspace when no specific child agent is active.
   if (node.agentKey) {

@@ -3,7 +3,7 @@ import { useAgents, useWorkspaces } from "@getpaseo/plugin/client";
 import { shareUnchanged } from "../../shared/sidebar-perf";
 import {
   archiveLineage, agentStatusKey, parseAgentStatusKey, preserveClosedHistory, displayBucket,
-  computeDescendantSummaries, computeLinkedActivity, sameDescendantSummary, sameLinkedActivity, type AgentStatusEntry,
+  computeDescendantSummaries, computeLinkedActivity, sameLinkedActivity, type AgentStatusEntry,
 } from "../../shared/session-status";
 import { workspaceBuckets } from "../../shared/workspace-activity";
 import type { ProjectTree } from "../../shared/tree";
@@ -56,8 +56,6 @@ export function useSessionStatus(
   }, [agentsByStatus, onlineHosts]);
   const descendantSummary = useMemo(() => computeDescendantSummaries(tree, agentStatus), [tree, agentStatus]);
   useLayoutEffect(() => { previous.current = agentStatus; }, [agentStatus]);
-  // Unchanged values keep their object so only the rows whose numbers moved re-render.
-  const summaryStore = useKeyedStore(descendantSummary, sameDescendantSummary);
   const linkedActivity = useMemo(() => computeLinkedActivity(tree, agentStatus, descendantSummary),
     [tree, agentStatus, descendantSummary]);
   const linkedStore = useKeyedStore(linkedActivity, sameLinkedActivity);
@@ -93,7 +91,7 @@ export function useSessionStatus(
   });
 
   return {
-    agentStatus, activeTurns, subagentCandidates, descendantSummary, unreadAgents, summaryStore, workspaceStatus, native, agentBuckets,
+    agentStatus, activeTurns, subagentCandidates, descendantSummary, unreadAgents, workspaceStatus, native, agentBuckets,
     backgroundWorkAgentsStore, backgroundWorkMap, agentClosed, agentDetails, archiveBranches, archiveStore,
     linkedActivity, linkedStore,
   };

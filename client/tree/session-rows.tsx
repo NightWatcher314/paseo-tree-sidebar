@@ -352,6 +352,13 @@ function WorkspaceRowBody({
       },
     );
 
+    if (primary && depth === 0 && !ctx.filtering && !ctx.focusedKey && !ctx.pinnedScope && !rowPinned && !levelPinned) {
+      items.push({
+        id: "workspace-chats", label: te("separateChats"), icon: "List", separatorBefore: true,
+        description: te("separateChatsDescription"), accessibilityHint: te("separateChatsHint", { name: ws.label || label }),
+        onPress: () => ctx.setWorkspaceChats(node.key, true),
+      });
+    }
     if (canRetitle) {
       items.push({
         id: "ai-retitle",
@@ -479,7 +486,7 @@ function WorkspaceRowBody({
         );
         const layout = settings.rowLayout;
         const project = pinnedProject(node, depth, ctx);
-        const showTerminals = layout !== "quiet" && hasTerminals && settings.terminalDisplay === "chip";
+        const showTerminals = (layout !== "quiet" || !primary) && hasTerminals && settings.terminalDisplay === "chip";
         return (
           <>
             {badgeMode !== "hidden" && !active && worktree && badge?.tone === "linked" ? <WorktreeBar info={worktree} lane={lane} p={p} /> : null}
@@ -523,7 +530,10 @@ export const AgentRow = memo(function AgentRow({
   const agentWsKey = ctx.agentWorkspace.get(node.key);
   const agentWsRef = agentWsKey ? ctx.workspaceRefs.get(agentWsKey) : undefined;
   const reference = ctx.agentRefs.get(node.key);
-  const pinned = useKeyed(ctx.levelPinned, node.key) === true;
+  const workspaceInfo = useKeyed(ctx.separateWorkspaceInfo, agentWsKey ?? "");
+  const separate = !!node.separateWorkspace || workspaceInfo !== undefined;
+  const pinned = useKeyed(separate ? ctx.legacyPins : ctx.levelPinned, node.key) === true;
+  const pinDisabled = separate && !pinned;
   const chosen = useKeyed(ctx.mainChats, agentWsRef?.key ?? "");
   const main = chosen ? chosen === node.key : !!node.primary;
   const agent = useAgent(reference ?? node.key, (a) => ({
@@ -536,7 +546,7 @@ export const AgentRow = memo(function AgentRow({
   const active = useKeyed(ctx.activeRow, node.key) === true;
   const time = useKeyed(ctx.times, ctx.settings.showSessionTime ? node.key : "");
   // Focus can show the main chat without its workspace header.
-  const underHeader = main && depth > 0 && (!ctx.focusedKey || ctx.focusedKey === agentWsKey);
+  const underHeader = main && !separate && depth > 0 && (!ctx.focusedKey || ctx.focusedKey === agentWsKey);
   const headerTime = useKeyed(ctx.times, underHeader && time && agentWsKey ? agentWsKey : "");
   const bucket = useKeyed(ctx.agentBuckets, reference?.key ?? "") ?? "done";
   const toast = useToast();
@@ -551,7 +561,7 @@ export const AgentRow = memo(function AgentRow({
   );
   const rename = useAgentRename(reference ?? null, agent?.title ?? null, ctx.ownHost);
   const togglePin = () => {
-    if (!reference) return;
+    if (!reference || pinDisabled) return;
     ctx.setPins([reference.key], !pinned);
     if (pinned && node.sourceParent && !ctx.nodeOpen.get(node.sourceParent)) {
       ctx.toggleNode(node.sourceParent, true);
@@ -560,6 +570,7 @@ export const AgentRow = memo(function AgentRow({
   const archive = useArchive(target, ctx.archiveGuard);
   const canArchive = agent ? !isAgentTurnActive(agent.status) && !hasActiveDescendants : false;
   const rowSelected = useKeyed(ctx.selectedRows, node.key) === true;
+  const terminals = useKeyed(ctx.workspaceTerminals, ctx.settings.terminalDisplay === "chip" ? node.panelWorkspace ?? "" : "");
   const worktree = useKeyed(ctx.worktrees, reference && agent ? worktreeKey(reference.hostId, agent.cwd) : "") ?? null;
   const branchesBelow = useKeyed(ctx.branchesBelow, node.key) ?? null;
   const setRowDescriptor = ctx.setRowDescriptor;
@@ -575,6 +586,7 @@ export const AgentRow = memo(function AgentRow({
       workspaceRef: null,
       agentRef: reference,
       pinned,
+      pinDisabled,
       canArchive,
       worktree: false,
       hasChanges: false,
@@ -588,6 +600,7 @@ export const AgentRow = memo(function AgentRow({
     agent?.label,
     agent?.status,
     pinned,
+    pinDisabled,
     reference,
     canArchive,
     target,
@@ -620,6 +633,8 @@ export const AgentRow = memo(function AgentRow({
         id: "pin",
         label: pinned ? te("unpinLevel") : te("pinLevel"),
         icon: pinned ? "PinOff" : "Pin",
+        disabled: pinDisabled,
+        disabledReason: pinDisabled ? te("groupBeforePin") : undefined,
         separatorBefore: true,
         onPress: togglePin,
       },
@@ -650,6 +665,18 @@ export const AgentRow = memo(function AgentRow({
       disabledReason: rename.available ? undefined : t("renameOtherHost"),
       onPress: rename.begin,
     });
+    const workspace = node.separateWorkspace;
+    if (workspace && !ctx.filtering && !ctx.focusedKey && !ctx.pinnedScope) {
+      const name = workspaceInfo?.name || agentWsRef?.id || workspace;
+      const chars = Array.from(name);
+      const short = chars.length > 24 ? chars.slice(0, 23).join("") + "…" : name;
+      items.push({
+        id: "workspace-chats", label: te("groupChats"), icon: "ListTree", separatorBefore: true,
+        description: te("groupChatsDescription", { name: short }),
+        accessibilityHint: te("groupChatsDescription", { name }),
+        onPress: () => ctx.setWorkspaceChats(workspace, false),
+      });
+    }
     items.push(...moveItems(dragTarget, ctx, t));
     items.push(
       {
@@ -689,8 +716,9 @@ export const AgentRow = memo(function AgentRow({
     <>
       {time ? <CardLine icon="Clock" p={p}>{te("sessionTimeDetail", { time: time.full })}</CardLine> : null}
       <CardProject projectKey={pinnedProject(node, depth, ctx)} ctx={ctx} />
-      <CardBranch worktree={worktree} badge={badge} p={p} />
+      <CardBranch worktree={worktree} badge={badge} fallback={node.separateWorkspace ? workspaceInfo?.branch : null} p={p} />
       <CardLine icon="Folder" p={p}>{agent.cwd}</CardLine>
+      {node.panelWorkspace ? <CardTerminals workspaceKey={node.panelWorkspace} ctx={ctx} /> : null}
     </>
   );
 
@@ -714,7 +742,7 @@ export const AgentRow = memo(function AgentRow({
       active={active}
       selected={rowSelected}
       onToggleSelect={() => ctx.toggleSelectRow(node.key)}
-      pin={rowPin}
+      pin={separate ? undefined : rowPin}
       contextOnly={node.contextOnly}
       label={t("openAgentRow", { name: agent.label })}
       hint={time ? te("sessionTimeDetail", { time: time.full }) : undefined}
@@ -760,6 +788,10 @@ export const AgentRow = memo(function AgentRow({
             {renderSessionContent({
               layout, g, p, title, time: time?.short === headerTime?.short ? undefined : time?.short, pinButton,
               status: bucket,
+              branch: node.separateWorkspace && !worktree && badgeMode !== "hidden" ? workspaceInfo?.branch : null,
+              terminals: node.panelWorkspace && terminals && (terminals.scripts.length || terminals.terminals.length)
+                ? <TerminalChips workspaceKey={node.panelWorkspace} height={layout === "two-line" ? g.subLine : g.titleLine} ctx={ctx} />
+                : null,
               actions: actions ? <HoverActions items={buildMenuItems()} depth={depth} ctx={ctx} /> : null,
               capsule: <RowCapsule node={node} open={open} summary={summary} running={runningBadge} ctx={ctx} />,
               project: project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null,

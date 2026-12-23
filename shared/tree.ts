@@ -28,6 +28,8 @@ export interface TreeInput {
 export type TreeNode = {
   /** Search kept this row only to show the path to a matching conversation. */
   readonly contextOnly?: boolean;
+  /** Dispatch shortcuts stay with the workspace, or its main chat when shown separately. */
+  readonly linkedWorkspaces?: readonly string[];
 } & (
   | {
       readonly kind: "workspace";
@@ -38,8 +40,6 @@ export type TreeNode = {
       readonly primaryAgentKey?: string;
       /** Independent root chats, excluding workers lifted for a single initiator. */
       readonly multipleRoots?: boolean;
-      /** Dispatch links never own the other workspace or its selection. */
-      readonly linkedWorkspaces?: readonly string[];
       /** Shallow display row only. Never register a second owner or selection. */
       readonly shortcut?: true;
       readonly children: readonly TreeNode[];
@@ -51,6 +51,10 @@ export type TreeNode = {
       readonly sourceParent?: string;
       /** The original initiator stays independent of the chosen navigation target. */
       readonly primary?: boolean;
+      /** Only independent chats promoted in place of their workspace header. */
+      readonly separateWorkspace?: string;
+      /** Exactly one chat carries the workspace panels, possibly below another chat. */
+      readonly panelWorkspace?: string;
       readonly children: readonly TreeNode[];
     }
 );
@@ -66,7 +70,7 @@ export interface ProjectTree {
 export function linkedTargets(root: TreeNode, resolve: (key: string) => TreeNode | undefined): TreeNode[] {
   const seen = new Set([root.key]);
   const out: TreeNode[] = [];
-  const pending = root.kind === "workspace" ? [...(root.linkedWorkspaces ?? [])] : [];
+  const pending = [...(root.linkedWorkspaces ?? [])];
   while (pending.length) {
     const target = resolve(pending.shift()!);
     if (!target || seen.has(target.key)) continue;

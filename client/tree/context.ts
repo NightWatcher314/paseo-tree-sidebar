@@ -205,6 +205,9 @@ export interface Ctx {
   toggleProjectPin(projectKey: string): void;
   mainChats: KeyedStore<string | null>;
   setMainChat(workspaceKey: string, agentKey: string | null): void;
+  setWorkspaceChats(workspaceKey: string, separate: boolean): void;
+  /** Metadata otherwise supplied by the workspace row, keyed by workspace ref. */
+  separateWorkspaceInfo: KeyedStore<{ name: string; branch: string | null }>;
   legacyPins: KeyedStore<boolean>;
   /** The chat folder's project, drawn as "General". */
   isChatProject(projectKey: string): boolean;

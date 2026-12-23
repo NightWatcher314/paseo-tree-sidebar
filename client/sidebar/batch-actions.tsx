@@ -28,6 +28,7 @@ export interface SelectedRowDescriptor {
   readonly workspaceRef: WorkspaceRef | null;
   readonly agentRef: AgentRef | null;
   readonly pinned: boolean;
+  readonly pinDisabled?: boolean;
   readonly nativePinned?: boolean;
   readonly canArchive: boolean;
   readonly worktree: boolean;
@@ -115,7 +116,7 @@ export function useBatchController(options: {
     [workspaceItems, retitleAvailable],
   );
   const pinItems = useMemo(
-    () => selectedItems.filter((item) => item.agentRef !== null || item.workspaceRef !== null),
+    () => selectedItems.filter(item => !item.pinDisabled && (item.agentRef !== null || item.workspaceRef !== null)),
     [selectedItems],
   );
   const pinTarget = useMemo(() => resolveBatchPinTarget(pinItems), [pinItems]);
@@ -223,7 +224,7 @@ export function useBatchController(options: {
           : te("batchUnpin", { n: pinItems.length }),
         icon: pinTarget ? "Pin" : "PinOff",
         disabled: !hasPinnable || busy,
-        disabledReason: !hasPinnable ? te("batchNoWorkspaces") : undefined,
+        disabledReason: !hasPinnable ? te(selectedItems.some(item => item.pinDisabled) ? "groupBeforePin" : "batchNoWorkspaces") : undefined,
         onPress: runPin,
       },
       {

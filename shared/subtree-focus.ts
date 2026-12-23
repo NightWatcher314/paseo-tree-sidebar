@@ -18,6 +18,8 @@ export function focusSubtree(blocks: readonly ProjectTree[], key: string): Proje
   function find(nodes: readonly TreeNode[]): TreeNode | undefined {
     for (const node of nodes) {
       if (node.key === key) return node;
+      // A separately displayed single chat may live inside a compact workspace in the source.
+      if (node.kind === "workspace" && node.agentKey === key) return { kind: "agent", key, children: [] };
       const child = find(node.children);
       if (child) return child;
     }

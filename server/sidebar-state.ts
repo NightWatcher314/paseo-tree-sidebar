@@ -65,7 +65,7 @@ export function createSidebarStateStore(
     return next;
   }
 
-  // A legacy whole-state save can omit groups, main chats, project pins and host pins.
+  // Preserve newer preferences omitted by a legacy whole-state save.
   const write = (next: SidebarCollapseState) =>
     queued(async () => {
       const current = await read();
@@ -73,6 +73,7 @@ export function createSidebarStateStore(
         ...next,
         pinGroups: next.pinGroups ?? current.pinGroups,
         mainChats: next.mainChats ?? current.mainChats,
+        separateWorkspaces: next.separateWorkspaces ?? current.separateWorkspaces,
         pinnedProjects: next.pinnedProjects ?? current.pinnedProjects,
         pinnedHosts: next.pinnedHosts ?? current.pinnedHosts,
         agentPinsMigrated: next.agentPinsMigrated || current.agentPinsMigrated,

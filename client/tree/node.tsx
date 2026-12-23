@@ -3,6 +3,7 @@ import { memo, useCallback, useMemo } from "react";
 import { closedGroupKey, type ClosedPartition } from "../../shared/closed-sessions";
 import { ranksWorkspaceChats, type CappedSessionsResult } from "../../shared/sidebar-logic";
 import { type TreeNode } from "../../shared/tree";
+import { sessionBand } from "../../shared/workspace-chats";
 import { capEntries, entryTrails, isWaitingEntry, runningOpenByDefault } from "../../shared/running-items";
 import { useKeyed, EMPTY_KEYED_STORE } from "../keyed-store";
 import {
@@ -44,7 +45,7 @@ export const Node = memo(function Node({
   pinDrag?: PinDrag;
   ctx: Ctx;
 }) {
-  const hasChildren = node.children.length > 0;
+  const hasChildren = node.children.length > 0 || !!node.linkedWorkspaces?.length;
   const open = useKeyed(ctx.nodeOpen, hasChildren ? node.key : "") === true;
   const activeChildKey = useKeyed(ctx.activeNodeChild, hasChildren && !open ? node.key : "") ?? null;
   const grouped = node.kind === "workspace" && node.primaryAgentKey;
@@ -68,7 +69,7 @@ export const Node = memo(function Node({
   const childContinues = useMemo(() => [...trailContinues, !trailLast], [trailContinues, trailLast]);
   // Pinned rows, the primary chat and the others are separate bands of one sibling list.
   const levelPinned = useKeyed(ctx.levelPinned, pinDrag ? "" : node.key) === true;
-  const band = levelPinned ? "pinned" : node.kind === "agent" && node.primary ? "locked" : "normal";
+  const band = sessionBand(node, levelPinned);
   const target = useMemo(() => pinDrag?.target ?? { group: rowBandGroup(group, band), key: node.key },
     [pinDrag, group, band, node.key]);
   // Dragging the header moves its entire pin. Children keep their workspace sibling list.
@@ -94,7 +95,8 @@ export const Node = memo(function Node({
     }
     return { active, failedCount, scheduledCount };
   }, [running]);
-  const workspaceKey = node.kind === "workspace" && ctx.settings.terminalDisplay === "rows" ? node.key : "";
+  const panelOwner = node.kind === "workspace" ? node.key : node.panelWorkspace ?? "";
+  const workspaceKey = ctx.settings.terminalDisplay === "rows" ? panelOwner : "";
   const workspaceTerminals = useKeyed(ctx.workspaceTerminals, workspaceKey);
   const terminalItems = useMemo(
     () =>
@@ -107,7 +109,7 @@ export const Node = memo(function Node({
     [workspaceTerminals],
   );
   const terminalRowCount = terminalItems.length;
-  const tabs = useKeyed(ctx.workspaceTabs, node.kind === "workspace" && !ctx.filtering ? node.key : "");
+  const tabs = useKeyed(ctx.workspaceTabs, ctx.filtering ? "" : panelOwner);
   const tabCount = tabs?.items.length ?? 0;
   const ownItemCount = running.length + terminalRowCount;
   // A row with nested sessions folds its running work and workspace terminals with them.
@@ -134,10 +136,10 @@ export const Node = memo(function Node({
       : running;
   }, [listedMain, expanded, keepFocusedSubagentOpen, mergedMain, counts.scheduledCount, running, focusedEntryKey]);
   const runningShown = rows.length > 0;
-  const panelGroup = expanded && (terminalRowCount || tabCount) ? `panels:${node.key}` : "";
+  const panelGroup = expanded && (terminalRowCount || tabCount) ? `panels:${panelOwner}` : "";
   const panelsOpen = useKeyed(ctx.groupOpen, panelGroup) === true;
   const focusedTerminalId = useKeyed(ctx.focusedTerminal, panelsOpen && terminalRowCount ? workspaceKey : "");
-  const activeWorkspace = useKeyed(ctx.activeRow, panelsOpen && tabs?.focusedTabId ? node.key : "");
+  const activeWorkspace = useKeyed(ctx.activeRow, panelsOpen && tabs?.focusedTabId ? panelOwner : "");
   const focusedTabId = activeWorkspace ? tabs?.focusedTabId ?? undefined : undefined;
   const runningAll = rows.length > ctx.settings.maxRunningRows ? `run-all:${node.key}` : "";
   const showAllRunning = useKeyed(ctx.listPages, runningAll) === 1;
@@ -198,7 +200,7 @@ export const Node = memo(function Node({
         />
       ) : null}
       {hasPanels ? (
-        <WorkspacePanels workspaceKey={node.key} group={panelGroup} open={panelsOpen}
+        <WorkspacePanels workspaceKey={panelOwner} group={panelGroup} open={panelsOpen}
           terminals={terminalItems} tabs={tabs?.items ?? []} depth={depth + 1}
           focusedTerminalId={focusedTerminalId} focusedTabId={focusedTabId}
           continues={childContinues} last={!hasClosed} ctx={ctx} />

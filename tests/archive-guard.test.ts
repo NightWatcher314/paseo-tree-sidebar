@@ -9,6 +9,8 @@ import { createKeyedStore } from "../client/keyed-store.ts";
 import { registerLiveWorkspaces } from "../server/live-workspaces.ts";
 import { createLocalDaemonPool, type LocalDaemon } from "../server/core/local-daemon.ts";
 import { liveWorkspaces } from "../shared/live-workspaces.ts";
+import { archiveLineage } from "../shared/session-status.ts";
+import { separateChatRows } from "../shared/workspace-chats.ts";
 import { createReact, loadClient } from "./helpers/client-sandbox.ts";
 
 const workspace = (id: string, hostId = "host"): WorkspaceRef => ({
@@ -96,6 +98,25 @@ test("single and batch commits use only one workspace archive call and reject ca
   await assert.rejects(archiveTarget(paseo, whole(b), "canceled"), /canceled/);
   await archiveTarget(paseo, one, "canceled");
   assert.deepEqual(calls, ["workspace", "workspace", "agent"]);
+});
+
+test("a promoted agent keeps its archive target and rechecks active descendants at execution", async () => {
+  const agent = separateChatRows([{ projectKey: "project", roots: [
+    { kind: "workspace", key: a.key, agentKey: chat.key, children: [] },
+  ] }], new Set([a.key])).get(a.key)![0]!;
+  assert.ok(agent.kind === "agent" && agent.key === chat.key);
+  const { react, mount } = createReact();
+  const sandbox = loadClient<{ useArchiveGuard: typeof useArchiveGuard }>("client/sidebar/archive-guard.ts", [], { react });
+  const state = snapshot({ lookup: async () => assert.fail("a chat has no workspace review") });
+  const app = mount(sandbox.useArchiveGuard, state);
+  const guard: ReturnType<typeof useArchiveGuard> = app.tree();
+  const approved = (await guard.inspect([one], false)).get(chat.key)!;
+  assert.equal(guard.current(one, approved, false), true);
+  assert.equal(guard.current(one, approved, true), false, "never an inactive workspace candidate");
+  const parents = new Map([[chat.key, null], ["running", chat.key]]);
+  app.update({ ...state, archiveBranches: archiveLineage(parents, new Map([["running", { bucket: "running", activeTurn: true }]])) });
+  assert.equal(guard.current(one, approved, false), false);
+  assert.equal((await guard.inspect([one], false)).get(chat.key)?.blocked, "changed");
 });
 
 test("review and confirmation each batch by host and read the latest eligibility even mid-batch", async () => {

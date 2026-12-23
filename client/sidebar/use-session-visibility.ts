@@ -17,6 +17,8 @@ const EMPTY_RUNNING_ROOTS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
 
 interface VisibilityOptions {
   grouping: WorkspaceGrouping;
+  /** Dormant workspace pins still protect closed history from bulk archive. */
+  isSavedLevelPinned?(key: string): boolean;
   displayBlocks: readonly ProjectTree[];
   nodeByKey: ReadonlyMap<string, TreeNode>;
   openTabWorkspaceKeys: ReadonlySet<string>;
@@ -41,15 +43,16 @@ interface VisibilityOptions {
 export function useSessionVisibility({
   nodeByKey, openTabWorkspaceKeys, occupied, displayBlocks, fullBlocks, visiblePins, manualOrders,
   filtering, focused, settings, batchLimits, setBatchLimits,
-  grouping, activePath, backgroundWorkMap, archiveBranches, isProjectOpen, collapse, mainChats,
+  grouping, isSavedLevelPinned, activePath, backgroundWorkMap, archiveBranches, isProjectOpen, collapse, mainChats,
 }: VisibilityOptions) {
   const { agentStatus, descendantSummary, workspaceStatus, isLevelPinned, isTopPinned } = grouping;
   const chosen = useMemo(() => new Set(mainChats?.values()), [mainChats]);
   const closed = useMemo(() => {
     if (filtering) return new Map<string, ClosedPartition>();
     const partitions = settings.groupClosedSessions ? partitionClosedSessions(fullBlocks, {
-      agentStatus, isLevelPinned, isTopPinned,
+      agentStatus, isLevelPinned: isSavedLevelPinned ?? isLevelPinned, isTopPinned,
       isProtected: (node) => chosen.has(node.key) || isTopPinned(node.key) ||
+        (node.kind === "agent" && !!node.panelWorkspace) ||
         (node.kind === "agent" && (node.primary ||
           (archiveBranches.get(node.key)?.totalCount ?? 0) > (descendantSummary.get(node.key)?.totalCount ?? 0))) ||
         backgroundWorkMap.has(node.kind === "agent" ? node.key : node.agentKey ?? ""),
@@ -61,7 +64,7 @@ export function useSessionVisibility({
       return !!target && dispatchEnded(target, agentStatus, backgroundWorkMap);
     }, settings.sortMode);
   }, [settings.sortMode, nodeByKey, occupied, openTabWorkspaceKeys, workspaceStatus, fullBlocks, agentStatus,
-    isLevelPinned, isTopPinned, backgroundWorkMap, archiveBranches, descendantSummary, filtering, chosen, settings.groupClosedSessions]);
+    isLevelPinned, isSavedLevelPinned, isTopPinned, backgroundWorkMap, archiveBranches, descendantSummary, filtering, chosen, settings.groupClosedSessions]);
   const protectedHistory = useMemo(() => protectViewedHistory(closed, activePath), [closed, activePath]);
   const closedStore = useKeyedStore(protectedHistory, sameClosedPartition);
   const projectPartitionsMap = useMemo(() => {
@@ -110,7 +113,7 @@ export function useSessionVisibility({
     // their project copy and only add the ones their project does not display.
     const walkChildren = (nodes: readonly TreeNode[]) => {
       for (const node of nodes) {
-        if (!node.children.length) continue;
+        if (!node.children.length && !node.linkedWorkspaces?.length) continue;
         const key = `node:${node.key}`;
         if (map.has(key)) continue;
         const partition = closed.get(node.key);

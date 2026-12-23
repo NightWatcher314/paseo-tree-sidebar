@@ -66,7 +66,7 @@ export function renderSessionContent({
           <View style={{ height: g.titleLine, justifyContent: "center", maxWidth: 84 }}>{project}</View>
         ) : null}
         {details && worktree?.iconOnly ? <WorktreeMark info={worktree.info} spec={worktree.spec} p={p} /> : null}
-        {single ? terminals : null}
+        {twoLines ? null : terminals}
         {single ? changes : null}
         {time && !actions ? (
           <Text numberOfLines={1} style={{ color: p.muted, fontSize: g.subFontSize, lineHeight: g.titleLine,
