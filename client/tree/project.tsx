@@ -3,7 +3,7 @@ import { memo, useContext, useMemo } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useProject, useTranslation, type ProjectRef } from "@getpaseo/plugin/client";
 import { Icon, ProjectIcon, copyText, useToast } from "@getpaseo/plugin/client/ui";
-import type { ProjectTree } from "../../shared/tree";
+import { noProjectHostId, type ProjectTree } from "../../shared/tree";
 import { WorkspaceActivityMark } from "../marks";
 import { chatText } from "../chat-strings";
 import { DeleteProjectModal, HideProjectModal, useDeleteProject, useHideProject } from "../hide-project";
@@ -30,6 +30,8 @@ const DEFAULT_PROJECT_INDEX = { index: 0, last: 0 } as const;
 /** A project: its header, then its rows on the indented rail; an empty project offers a new chat. */
 export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { project: ProjectTree & { readonly movedOut?: number }; ctx: Ctx }) {
   const ref = ctx.projectRefs.get(project.projectKey);
+  const noProjectHost = noProjectHostId(project.projectKey);
+  const synthetic = noProjectHost !== null;
   const open = useKeyed(ctx.projectOpen, project.projectKey) ?? true;
   const { p, g } = ctx;
   const { t } = useTranslation(sidebarText);
@@ -78,12 +80,13 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
   const projectsGroup = ctx.projectsGroup(project.projectKey, pinned);
   const target = useMemo(() => ({ group: projectsGroup, key: project.projectKey }), [projectsGroup, project.projectKey]);
   const group = ctx.rootGroup(project.projectKey);
-  const railStart = g.rowMinHeight / 2 + (ctx.settings.showProjectIcons && !chat ? headingIconSize(g) / 2 + 2 : 8);
-  if (!ref) return null;
+  const railStart = g.rowMinHeight / 2 + (ctx.settings.showProjectIcons && !chat && !synthetic ? headingIconSize(g) / 2 + 2 : 8);
+  if (!ref && !synthetic) return null;
   return (
     <DragItem target={target} inset={0} paddingBottom={hasVisibleBody ? g.projectBlockGap : 2} ctx={ctx}>
       <DragTargetContext.Provider value={target}>
-        <ProjectRow reference={ref} open={open} ctx={ctx} />
+        {ref ? <ProjectRow reference={ref} open={open} ctx={ctx} />
+          : <NoProjectRow projectKey={project.projectKey} hostId={noProjectHost!} open={open} ctx={ctx} />}
       </DragTargetContext.Provider>
       {hasVisibleBody ? (
         // The project's line leaves its leading icon and runs down to the first row.
@@ -100,7 +103,7 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
           }}
         />
       ) : null}
-      {open && empty ? (
+      {open && empty && ref ? (
         <TrailContext.Provider value={EMPTY_LAST_TRAIL}>
           <StartChatRow reference={ref} ctx={ctx} />
         </TrailContext.Provider>
@@ -455,5 +458,119 @@ export const ProjectRow = memo(function ProjectRow({
     </View>
     </ContextMenuArea>
     </>
+  );
+});
+
+/** The header of a host's workspaces that belong to no project (Paseo 0.22). It folds, pins and
+ *  moves like a project; it has no folder to open, copy, hide or remove. */
+export const NoProjectRow = memo(function NoProjectRow({
+  projectKey,
+  hostId,
+  open,
+  ctx,
+}: {
+  projectKey: string;
+  hostId: string;
+  open: boolean;
+  ctx: Ctx;
+}) {
+  const { t } = useTranslation(sidebarText);
+  const { t: te } = useTranslation(extText);
+  const displayName = t("noProject");
+  const host = ctx.hostLabel(hostId);
+  const { hovered, onPointerEnter, onPointerLeave } = useRowHover(ctx.compact);
+  const { index, last } = useKeyed(ctx.projectIndex, projectKey) ?? DEFAULT_PROJECT_INDEX;
+  const dragTarget = useContext(DragTargetContext);
+  const dragSource = useDragSource(dragTarget, ctx);
+  const activity = useKeyed(ctx.projectActivity, !open ? projectKey : "");
+  const activeInProject = useKeyed(ctx.activeWorkspaceProject, projectKey) === true;
+  const holdsActive = !open && activeInProject;
+  const pinned = useKeyed(ctx.projectPinned, projectKey) === true;
+  const { p, g } = ctx;
+  const name = host ? `${displayName} · ${host}` : displayName;
+  const projectsGroup = ctx.projectsGroup(projectKey, pinned);
+
+  const buildMenuItems = (): ContextMenuItem[] => [
+    {
+      id: "toggle-project",
+      label: open ? te("collapse") : te("expand"),
+      icon: open ? "ChevronUp" : "ChevronDown",
+      onPress: () => ctx.toggleProject(projectKey),
+    },
+    {
+      id: "toggle-project-pin",
+      label: pinned ? t("unpinProject") : t("pinProject"),
+      icon: pinned ? "PinOff" : "Pin",
+      onPress: () => ctx.toggleProjectPin(projectKey),
+    },
+    ...markReadItem(ctx.unreadInProject(projectKey), ctx, t),
+    ...(ctx.canMoveItem(projectsGroup)
+      ? [
+          {
+            id: "move-up",
+            label: t("moveUp"),
+            icon: "ArrowUp",
+            separatorBefore: true,
+            disabled: index === 0,
+            onPress: () => ctx.moveItem(projectsGroup, projectKey, -1),
+          },
+          {
+            id: "move-down",
+            label: t("moveDown"),
+            icon: "ArrowDown",
+            disabled: index >= last,
+            onPress: () => ctx.moveItem(projectsGroup, projectKey, 1),
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <ContextMenuArea
+      onContextMenu={(x, y) => ctx.openContextMenu(name, x, y, buildMenuItems())}
+    >
+      <View
+        {...dragSource}
+        style={{ marginBottom: g.projectGapBelow }}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
+      >
+        <Pressable
+          accessibilityRole="button"
+          aria-expanded={open}
+          accessibilityState={{ selected: holdsActive }}
+          accessibilityLabel={name}
+          onPress={ctx.guard(() => ctx.toggleProject(projectKey))}
+          onLongPress={ctx.compact ? () => ctx.openContextMenu(name, 16, 16, buildMenuItems()) : undefined}
+          style={({ pressed }) => ({
+            minHeight: g.rowMinHeight,
+            paddingVertical: g.rowPaddingY,
+            paddingLeft: g.x0 - 8,
+            paddingRight: activity ? 52 + 28 * (activity.length - 1) : 12,
+            borderRadius: 7,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            backgroundColor: pressed ? p.pressed : hovered ? p.hover : "transparent",
+          })}
+        >
+          <SectionHeading
+            label={displayName}
+            icon={null}
+            open={open}
+            color={holdsActive || hovered ? p.foreground : p.muted}
+            g={g}
+            p={p}
+          />
+          <HeadingPin pinned={pinned} hovered={hovered} label={pinned ? t("unpinProject") : t("pinProject")}
+            onPress={ctx.compact || ctx.selectionActive ? undefined : ctx.guard(() => ctx.toggleProjectPin(projectKey))} g={g} p={p} />
+        </Pressable>
+        {activity ? (
+          <View pointerEvents="none" style={{ position: "absolute", right: 10, top: 0, bottom: 0, justifyContent: "center" }}>
+            <WorkspaceActivityMark activity={activity} p={p} />
+          </View>
+        ) : null}
+      </View>
+    </ContextMenuArea>
   );
 });

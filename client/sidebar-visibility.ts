@@ -2,6 +2,7 @@
 // React or react-native, so tests import it directly.
 import { legacyRoot } from "../shared/project-order";
 import { hiddenProjectKey, type HiddenProject } from "../shared/project-rpc";
+import { isNoProjectKey } from "../shared/tree";
 export { foldedHostStatus } from "../shared/workspace-activity";
 
 /** Host-scoped keys of the hidden projects: ids alone can repeat across hosts. */
@@ -21,6 +22,7 @@ export function visibleProjectBlocks<B extends { projectKey: string }>(
   hiddenKeys: ReadonlySet<string>,
 ): B[] {
   return blocks.filter((b) => {
+    if (isNoProjectKey(b.projectKey)) return true;
     const ref = projectRefs.get(b.projectKey);
     return ref !== undefined && !isHiddenProject(ref, hiddenKeys);
   });

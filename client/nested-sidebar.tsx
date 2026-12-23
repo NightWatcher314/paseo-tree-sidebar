@@ -23,6 +23,7 @@ import {
   checkoutLanes,
   hoistLevelPins,
   indexNodes,
+  noProjectHostId,
   type Lane,
   type ProjectTree,
   type TreeNode,
@@ -60,6 +61,7 @@ import { useStablePalette, worktreeBadge } from "./look";
 import { useMarkRead } from "./mark-read";
 import { GeneralPlaceholder, useChatDir } from "./chat";
 import { chatText } from "./chat-strings";
+import { sidebarText } from "./sidebar-strings";
 import { HeartbeatBridge } from "./sidebar/heartbeat-bridge";
 import { sameScheduledTasks, type ScheduledTask } from "../shared/heartbeat-index";
 import { RetitleBridge, createRetitleAvailabilityStore } from "./retitle";
@@ -181,6 +183,7 @@ export function NestedSidebar(
   // The free chat folder is a project like the others, drawn as "General" (see `isChatProject`).
   const { settings, patchMany, ready: settingsReady } = useSidebarSettingsValues();
   const { t: tc } = useTranslation(chatText);
+  const { t: ts } = useTranslation(sidebarText);
   const [filter, setFilter] = useState<SidebarFilter>(EMPTY_SIDEBAR_FILTER);
   const [filterResetToken, setFilterResetToken] = useState(0);
   const { pinned: filtersPinned, toggle: toggleFilterPin } = useFilterDock();
@@ -312,7 +315,11 @@ export function NestedSidebar(
     }
     return map;
   }, [byRoot]);
-  const rootOf = useCallback((key: string) => projectRoot.get(key)?.orderKey ?? key, [projectRoot]);
+  const rootOf = useCallback((key: string) => {
+    const host = noProjectHostId(key);
+    if (host !== null) return projectOrderKey(host, "");
+    return projectRoot.get(key)?.orderKey ?? key;
+  }, [projectRoot]);
   // The chat folder's project, on any host: drawn as "General", last until it is given a place.
   const isChatProject = useCallback(
     (key: string) => chatDir !== null && projectRoot.get(key)?.root === chatDir,
@@ -379,7 +386,7 @@ export function NestedSidebar(
     [hosts, multiHost],
   );
   const hostOf = useCallback(
-    (projectKey: string) => (hostSections ? (projectRefs.get(projectKey)?.hostId ?? null) : null),
+    (projectKey: string) => (hostSections ? (projectRefs.get(projectKey)?.hostId ?? noProjectHostId(projectKey)) : null),
     [hostSections, projectRefs],
   );
   const hiddenKeys = useMemo(() => hiddenKeySet(order.hidden), [order.hidden]);
@@ -406,6 +413,7 @@ export function NestedSidebar(
     rowBranches,
     isChatProject,
     chatTitle: tc("title"),
+    noProjectTitle: ts("noProject"),
   });
 
   // Projects with sessions in tree order (most recent work first), then empty ones by name.

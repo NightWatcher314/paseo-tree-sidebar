@@ -20,6 +20,7 @@ import {
 import type { AgentStatusEntry } from "../shared/sidebar-perf.ts";
 import type { ProjectTree, TreeNode } from "../shared/tree.ts";
 import * as workspaceNaming from "../client/workspace-naming.ts";
+import * as trees from "../shared/tree.ts";
 import { createReact, findAll, loadClient, plain, textOf } from "./helpers/client-sandbox.ts";
 import * as orderedList from "../shared/ordered-list.ts";
 
@@ -278,6 +279,7 @@ describe("useSidebarIndex and useSidebarSearchIndex lazy subscription invariants
           quantizeActivityMs: (ms: number) => ms,
         },
         "../../shared/ordered-list": orderedList,
+        "../../shared/tree": trees,
         "../workspace-naming": workspaceNaming,
       },
     });
@@ -313,6 +315,17 @@ describe("useSidebarIndex and useSidebarSearchIndex lazy subscription invariants
     assert.equal(active.tree().rowMeta.get("w1")?.title, "Fix search");
     assert.equal(active.tree().rowMeta.get("w1")?.branch, "feat/search");
     assert.equal(active.tree().rowMeta.get("w1")?.provider, "claude");
+    const noProj = mount((p: Any) => mod.useSidebarSearchIndex(p), {
+      ...baseProps,
+      active: true,
+      noProjectTitle: "无项目",
+      tree: [{ projectKey: "no-project:h1", roots: [ws("w1", "a1")] }],
+    });
+    assert.deepEqual(plain(noProj.tree().projectMeta.get("no-project:h1")), {
+      name: "无项目",
+      rootPath: "",
+      hostId: "h1",
+    });
     const pinned = mount((p: Any) => mod.useSidebarSearchIndex(p), {
       ...baseProps, active: true,
       tree: [{ projectKey: "p", roots: [{ ...ws("w1", null, [ag("a1")]), primaryAgentKey: "a1" }] }],

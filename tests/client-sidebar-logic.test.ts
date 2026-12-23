@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 import { hiddenProjectKey } from "../shared/project-rpc.ts";
 import { displayedOrder, unsavedLast, hiddenKeySet, isHiddenProject, keepHiddenSlots, orderKeyHost, reorderSection, sectionSaved, visibleProjectBlocks } from "../client/sidebar-visibility.ts";
 import { applyOrder, move, placeAt, projectOrderKey } from "../shared/project-order.ts";
+import { noProjectKey } from "../shared/tree.ts";
 import { loadClient, plain } from "./helpers/client-sandbox.ts";
 import { latestActivityDay } from "../shared/sidebar-logic.ts";
 import type { TreeNode } from "../shared/tree.ts";
@@ -98,10 +99,11 @@ describe("sidebar visibility (U-1)", () => {
     assert.deepEqual(visibleProjectBlocks(blocks, refs, hidden(["srv_a", "same"], ["srv_b", "same"])).map((b) => b.n), [3]);
   });
 
-  test("visibleProjectBlocks: nothing hidden keeps every known block in order; blocks of unknown projects are dropped", () => {
-    const blocks = [{ projectKey: "kb" }, { projectKey: "ghost" }, { projectKey: "ka" }];
+  test("visibleProjectBlocks: nothing hidden keeps every known block in order; blocks of unknown projects are dropped, synthetic no-project blocks are kept", () => {
+    const noProj = noProjectKey("h");
+    const blocks = [{ projectKey: "kb" }, { projectKey: noProj }, { projectKey: "ghost" }, { projectKey: "ka" }];
     const refs = new Map([["ka", ref("h", "1")], ["kb", ref("h", "2")]]);
-    assert.deepEqual(visibleProjectBlocks(blocks, refs, hidden()).map((b) => b.projectKey), ["kb", "ka"]);
+    assert.deepEqual(visibleProjectBlocks(blocks, refs, hidden()).map((b) => b.projectKey), ["kb", noProj, "ka"]);
     assert.deepEqual(visibleProjectBlocks([], refs, hidden(["h", "1"])), []);
   });
 

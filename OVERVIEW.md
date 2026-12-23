@@ -66,6 +66,7 @@ Automatic selection starts with the earliest top-level chat and keeps it while i
 - **Inactive** batch archive rechecks eligibility at confirmation, skipping the current workspace, open documents, terminals, active browsers and unverified browser hosts. Archiving the current workspace returns to the last visited workspace on the same host and project during this sidebar session, or opens that project’s new workspace page. Background archives preserve your current tab. On supported hosts, undo from the sidebar within ten seconds.
 - Hide a project from the Tree Sidebar and bring it back from Hidden projects; nothing in Paseo changes. Remove from Paseo (projects on this plugin's host) archives the project's sessions, stopping running ones, closes its terminals and removes the project from Paseo. Folders and files on disk stay.
 - Chats that belong to no project live in General, drawn like any project with the same rows, menus and pins. It sits last until you move it, and its quiet chats fold into its Inactive group. New chats start from its + button. Settings can turn General off: it is then not shown and `~/.paseo-chat` is not created.
+- On Paseo 0.22, workspaces that belong to no project gather under **No project** on each host, shown only while such workspaces exist. The group folds, pins and moves like a project. It has no new-workspace button, path or hide action, and General's setting does not affect it. Archiving the current one returns to another project-less workspace visited on that host, then to any workspace visited there.
 
 ## Setup
 

@@ -3,7 +3,7 @@ import { useAgents, useProjects, useWorkspaces, type AgentRef, type Group, type 
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { worktreeKey } from "../../shared/project-rpc";
 import { buildWorkspaceTree } from "../../shared/workspace-tree";
-import { worktreeProjectAliases, type ProjectRoot } from "../../shared/tree";
+import { noProjectKey, worktreeProjectAliases, type ProjectRoot } from "../../shared/tree";
 import { compareCreatedAsc, compareCreatedDesc, compareDisplayNameAsc, shareUnchanged } from "../../shared/sidebar-perf";
 import { ROOT } from "../tree/context";
 import type { GitWorktree } from "../worktrees";
@@ -45,7 +45,8 @@ function indexStructure<R extends AgentRef | WorkspaceRef>(groups: readonly Grou
     const provider = kind === "agent" ? key.slice(second + 1, dirSep) : "";
     const dir = key.slice(dirSep + 1);
     for (const ref of items) {
-      if (owner) owners.set(ref.key, owner);
+      const effectiveOwner = owner || (kind === "workspace" ? noProjectKey(ref.hostId) : "");
+      if (effectiveOwner) owners.set(ref.key, effectiveOwner);
       parents.set(ref.key, parent);
       refs.set(ref.key, ref);
       if (provider) providers.set(ref.key, provider);

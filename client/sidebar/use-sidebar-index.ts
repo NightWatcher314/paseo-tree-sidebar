@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useAgents, useProjects, useWorkspaces } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginProjectSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
-import type { ProjectTree, TreeNode } from "../../shared/tree";
+import { noProjectHostId, type ProjectTree, type TreeNode } from "../../shared/tree";
 import type { SidebarSortMode } from "../../shared/sidebar-settings";
 import {
   parseTimestampMs,
@@ -131,6 +131,7 @@ export function useSidebarSearchIndex({
   rowBranches,
   isChatProject,
   chatTitle,
+  noProjectTitle = "No project",
 }: {
   active: boolean;
   needProviders: boolean;
@@ -140,6 +141,7 @@ export function useSidebarSearchIndex({
   rowBranches: ReadonlyMap<string, { readonly label: string }>;
   isChatProject: (projectKey: string) => boolean;
   chatTitle: string;
+  noProjectTitle?: string;
 }): SidebarSearchIndex {
   const subscribeAgents = active || needProviders;
 
@@ -205,6 +207,16 @@ export function useSidebarSearchIndex({
         });
       }
     }
+    for (const block of tree) {
+      const hostId = noProjectHostId(block.projectKey);
+      if (hostId !== null) {
+        projectMeta.set(block.projectKey, {
+          name: noProjectTitle,
+          rootPath: "",
+          hostId,
+        });
+      }
+    }
 
     const rowMeta = new Map<string, SearchRowMeta>();
     for (const [key, info] of agentInfo) {
@@ -242,5 +254,5 @@ export function useSidebarSearchIndex({
     }
 
     return { projectMeta, rowMeta, availableProviders };
-  }, [active, needProviders, projectGroups, workspaceGroups, agentGroups, tree, rowBranches, isChatProject, chatTitle]);
+  }, [active, needProviders, projectGroups, workspaceGroups, agentGroups, tree, rowBranches, isChatProject, chatTitle, noProjectTitle]);
 }

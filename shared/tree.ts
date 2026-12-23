@@ -1,6 +1,18 @@
 // Workspace tree types and worktree presentation. Keys are entity ref keys.
 import { orderBandList } from "./ordered-list";
 
+const NO_PROJECT_PREFIX = "no-project:";
+
+/** Synthetic project key for Paseo 0.22 workspaces that belong to no project, scoped per host. */
+export const noProjectKey = (hostId: string) => `${NO_PROJECT_PREFIX}${hostId}`;
+
+/** Host ID for a synthetic no-project key, or null for real project keys. */
+export const noProjectHostId = (projectKey: string): string | null =>
+  projectKey.startsWith(NO_PROJECT_PREFIX) ? projectKey.slice(NO_PROJECT_PREFIX.length) : null;
+
+/** Whether a project key represents a host's synthetic project-less workspace group. */
+export const isNoProjectKey = (projectKey: string) => projectKey.startsWith(NO_PROJECT_PREFIX);
+
 export interface TreeInput {
   /** Workspace keys in display order. */
   readonly workspaces: readonly string[];
