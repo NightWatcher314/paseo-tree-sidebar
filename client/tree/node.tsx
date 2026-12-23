@@ -17,6 +17,7 @@ import {
   type RunningBadge,
 } from "./context";
 import { DragItem } from "./row";
+import { rowBandGroup } from "../sidebar/drag-channels";
 import { WorkspaceLink } from "./workspace-links";
 import { WorkspacePanels } from "./workspace-tab-rows";
 import { ClosedGroupRow } from "./closed-group-row";
@@ -35,7 +36,7 @@ export const Node = memo(function Node({
   ctx,
 }: {
   node: TreeNode;
-  /** The group it is dragged in: its parent's key, or its project's for a top row. */
+  /** The sibling list it belongs to: its parent's key, or its project's for a top row. */
   group: string;
   depth: number;
   trailContinues: readonly boolean[];
@@ -65,7 +66,11 @@ export const Node = memo(function Node({
   const lane = useKeyed(ctx.lanes, node.key) ?? null;
   const trail = useMemo<Trail>(() => ({ continues: trailContinues, last: trailLast }), [trailContinues, trailLast]);
   const childContinues = useMemo(() => [...trailContinues, !trailLast], [trailContinues, trailLast]);
-  const target = useMemo(() => pinDrag?.target ?? { group, key: node.key }, [pinDrag, group, node.key]);
+  // Pinned rows, the primary chat and the others are separate bands of one sibling list.
+  const levelPinned = useKeyed(ctx.levelPinned, pinDrag || ctx.compact ? "" : node.key) === true;
+  const band = levelPinned ? "pinned" : node.kind === "agent" && node.primary ? "locked" : "normal";
+  const target = useMemo(() => pinDrag?.target ?? { group: rowBandGroup(group, band), key: node.key },
+    [pinDrag, group, band, node.key]);
   // Dragging the header moves its entire pin. Children keep their workspace sibling list.
   const rowCtx = useMemo(() => pinDrag ? {
     ...ctx, register: pinDrag.ctx.register, pressed: pinDrag.ctx.pressed, dragItems: pinDrag.ctx.dragItems,

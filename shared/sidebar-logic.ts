@@ -3,6 +3,7 @@
 import type { TreeNode, ProjectTree } from "./tree";
 import type { Activity } from "./workspace-activity";
 import type { SidebarSortMode } from "./sidebar-settings";
+import { orderBandList } from "./ordered-list";
 import { displayBucket, type AgentStatusEntry, type FilterStatusBucket, type LinkedActivity, type NodeDescendantSummary, type SidebarBucket } from "./session-status";
 export { FILTER_STATUS_BUCKETS, type FilterStatusBucket } from "./session-status";
 
@@ -261,21 +262,14 @@ export function sortProjectBlocksByMode<T extends ProjectTree>(
 
 /**
  * Pinned projects first, in the order they were pinned (`pinnedProjects`); the others keep their
- * order. Returns `items` itself when none is pinned.
+ * order. Returns `items` itself when nothing moves.
  */
 export function hoistPinnedProjects<T>(
   items: readonly T[],
   pinnedProjects: readonly string[] | undefined,
   keyOf: (item: T) => string,
 ): readonly T[] {
-  if (!pinnedProjects?.length) return items;
-  const rank = new Map(pinnedProjects.map((key, i) => [key, i]));
-  const pinned: T[] = [];
-  const rest: T[] = [];
-  for (const item of items) (rank.has(keyOf(item)) ? pinned : rest).push(item);
-  if (!pinned.length) return items;
-  pinned.sort((a, b) => rank.get(keyOf(a))! - rank.get(keyOf(b))!);
-  return [...pinned, ...rest];
+  return orderBandList(items, keyOf, { pins: pinnedProjects });
 }
 
 export interface SidebarFilter {

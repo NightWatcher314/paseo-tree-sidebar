@@ -19,6 +19,8 @@ import type { ContextMenuItem } from "../client/sidebar/context-menu.tsx";
 import type { OrderEditorData } from "../client/sidebar/order-editor.tsx";
 import type { ProjectTree } from "../shared/tree.ts";
 import { createReact, findAll, loadClient, plain, textOf, typeName, type El } from "./helpers/client-sandbox.ts";
+import { channelInput, dragEvent, mountDrag } from "./helpers/drag-sandbox.ts";
+import { createSidebarChannels, projectBandGroup } from "../client/sidebar/drag-channels.ts";
 
 const pins = (state: SidebarCollapseState) => state.pinnedProjects ?? [];
 
@@ -135,93 +137,63 @@ test("project positions count pinned and unpinned projects apart, per host", () 
 
 // ── Dragging and moving ────────────────────────────────────────────────
 
-const event = (pageY: number) => ({ nativeEvent: { pageY } });
-
-function dragSetup(options: { canDragProjects?: boolean; moveProjectPin?: boolean } = {}) {
-  const runtime = createReact();
-  const ctx = loadClient("client/tree/context.ts");
-  const saved: Array<readonly string[]> = [];
-  const moved: Array<[string, string, boolean]> = [];
-  const { useSidebarDrag } = loadClient("client/sidebar/use-sidebar-drag.ts", [], {
-    react: runtime.react,
-    globals: { setInterval: () => 1, clearInterval() {} },
-    modules: {
-      "react-native": { PanResponder: { create: (panHandlers: unknown) => ({ panHandlers }) } },
-      "../../shared/project-order": order, "../../shared/sidebar-perf": perf,
-      "../tree/context": ctx, "../sidebar-visibility": visibility,
-      "../keyed-store": { createKeyedStore, useKeyedStore: (map: unknown) => map },
-    },
-  });
-  const pinned = new Set(["p1", "p2"]);
-  const drag = runtime.mount(useSidebarDrag, {
-    compact: false, canDragProjects: options.canDragProjects ?? true, canDragSessions: false,
+function dragSetup(options: { canDragProjects?: boolean; canReorderPins?: boolean } = {}) {
+  const blocks = ["p1", "p2", "a", "b"].map((projectKey) => ({ projectKey }));
+  const pinned = new Set(["root:p1", "root:p2"]);
+  const { input, writes } = channelInput({
+    canDragProjects: options.canDragProjects ?? true, canDragSessions: false, canReorderPins: options.canReorderPins ?? true,
     // Displayed with the pins first; the saved manual order interleaves them.
-    blocks: ["p1", "p2", "a", "b"].map((projectKey) => ({ projectKey })),
-    hostOf: () => null,
-    rootOf: (key: string) => "root:" + key,
-    baseOrder: ["root:a", "root:p2", "root:hidden", "root:b", "root:p1"],
-    hiddenRoots: new Set(["root:hidden"]),
-    order: { save: (keys: readonly string[]) => saved.push(keys), saveNodes() {} },
-    isProjectPinned: (key: string) => pinned.has(key),
-    pinnedProjectRoots: new Set(["root:p1", "root:p2"]),
-    moveProjectPin: options.moveProjectPin === false ? undefined
-      : (key: string, neighbor: string, after: boolean) => moved.push([key, neighbor, after]),
-  }).tree();
-  const group = drag.projectsGroupOf("a");
-  const layout = (keys: readonly string[]) => {
-    for (const [index, key] of keys.entries()) {
-      drag.register({ group, key }, "item", { getBoundingClientRect: () => ({ top: 30 * index, height: 30 }) });
-    }
-  };
-  const press = (key: string, dy: number) => {
-    drag.listResponder.onStartShouldSetPanResponderCapture(event(0));
-    drag.pressed({ group, key });
-    return drag.listResponder.onMoveShouldSetPanResponderCapture(null, { dx: 0, dy });
-  };
-  return { drag, group, layout, press, saved, moved };
+    blocks, rootOf: (key) => "root:" + key, pinnedProjectRoots: pinned,
+    baseOrder: ["root:a", "root:p2", "root:hidden", "root:b", "root:p1"], hiddenRoots: new Set(["root:hidden"]),
+  });
+  const channels = createSidebarChannels(input);
+  const harness = mountDrag(channels.resolveChannel, { globals: { setInterval: () => 1, clearInterval() {} } });
+  const pinnedGroup = projectBandGroup(null, true);
+  const normalGroup = projectBandGroup(null, false);
+  harness.layout(pinnedGroup, ["p1", "p2"]);
+  harness.layout(normalGroup, ["a", "b"], 60);
+  const index = perf.computeProjectIndex(blocks, () => null, (key) => pinned.has("root:" + key));
+  return { ...harness, channels, writes, pinnedGroup, normalGroup, index };
 }
 
 test("pinned projects drag among themselves only, also outside manual project order", () => {
-  const { drag, group, layout, press, saved, moved } = dragSetup({ canDragProjects: false });
-  layout(["p1", "p2", "a", "b"]);
-  assert.equal(press("a", 40), false, "unpinned projects follow the time order");
-  assert.equal(press("p1", 40), true);
-  drag.listResponder.onPanResponderGrant(event(100));
+  const { drag, responder, press, pinnedGroup, normalGroup, writes } = dragSetup({ canDragProjects: false });
+  assert.equal(press(normalGroup, "a", 40), false, "unpinned projects follow the time order");
+  assert.equal(press(pinnedGroup, "p1", 80), true);
+  responder.onPanResponderGrant(dragEvent(100));
   // Far past the unpinned rows: the drop mark stays on the last pinned project.
-  assert.deepEqual(plain(drag.dragItemsStore.get(group + "\0p2")), { dy: null, mark: "bottom" });
-  assert.equal(drag.dragItemsStore.get(group + "\0b"), undefined);
-  drag.listResponder.onPanResponderRelease();
-  assert.deepEqual(moved, [["root:p1", "root:p2", true]]);
-  assert.deepEqual(saved, [], "the manual project order is untouched");
+  assert.deepEqual(plain(drag.dragItemsStore.get(pinnedGroup + "\0p2")), { dy: null, mark: "bottom" });
+  assert.equal(drag.dragItemsStore.get(normalGroup + "\0b"), undefined);
+  responder.onPanResponderRelease();
+  assert.deepEqual(writes, [["moveProjectPin", "root:p1", "root:p2", true]], "the manual project order is untouched");
 });
 
-test("without a pin mover a pinned project stays put", () => {
-  const { layout, press } = dragSetup({ moveProjectPin: false });
-  layout(["p1", "p2", "a", "b"]);
-  assert.equal(press("p2", -40), false);
+test("without pin reordering a pinned project stays put", () => {
+  const { press, pinnedGroup } = dragSetup({ canReorderPins: false });
+  assert.equal(press(pinnedGroup, "p2", -40), false);
 });
 
 test("dragging an unpinned project keeps pinned and hidden projects in their manual slots", () => {
-  const { drag, layout, press, saved, moved } = dragSetup();
-  layout(["p1", "p2", "a", "b"]);
-  assert.equal(press("a", 40), true);
-  drag.listResponder.onPanResponderGrant(event(40));
-  drag.listResponder.onPanResponderRelease();
-  assert.deepEqual(saved, [["root:b", "root:p2", "root:hidden", "root:a", "root:p1"]]);
-  assert.deepEqual(moved, []);
+  const { drop, normalGroup, writes } = dragSetup();
+  assert.equal(drop(normalGroup, "a", 40), true);
+  assert.deepEqual(writes, [["saveProjectOrder", ["root:b", "root:p2", "root:hidden", "root:a", "root:p1"]]]);
 });
 
 test("Move up and Move down stay within the pinned or unpinned projects", () => {
-  const { drag, saved, moved } = dragSetup();
-  drag.moveProject("p2", -1);
-  drag.moveProject("p1", 1);
-  drag.moveProject("p1", -1);
-  assert.deepEqual(moved, [["root:p2", "root:p1", false], ["root:p1", "root:p2", true]]);
-  drag.moveProject("b", -1);
-  drag.moveProject("a", -1);
-  assert.deepEqual(saved, [["root:b", "root:p2", "root:hidden", "root:a", "root:p1"], ["root:a", "root:p2", "root:hidden", "root:b", "root:p1"]]);
-  assert.deepEqual(plain(drag.projectIndexStore.get("p2")), { index: 1, last: 1 });
-  assert.deepEqual(plain(drag.projectIndexStore.get("a")), { index: 0, last: 1 });
+  const { channels, pinnedGroup, normalGroup, writes, index } = dragSetup();
+  channels.moveItem(pinnedGroup, "p2", -1);
+  channels.moveItem(pinnedGroup, "p1", 1);
+  channels.moveItem(pinnedGroup, "p1", -1);
+  channels.moveItem(normalGroup, "b", -1);
+  channels.moveItem(normalGroup, "a", -1);
+  assert.deepEqual(writes, [
+    ["moveProjectPin", "root:p2", "root:p1", false], ["moveProjectPin", "root:p1", "root:p2", true],
+    ["saveProjectOrder", ["root:b", "root:p2", "root:hidden", "root:a", "root:p1"]],
+  ]);
+  assert.deepEqual(plain(index.get("p2")), { index: 1, last: 1 });
+  assert.deepEqual(plain(index.get("a")), { index: 0, last: 1 });
+  assert.equal(channels.canMove(normalGroup), true);
+  assert.equal(dragSetup({ canDragProjects: false }).channels.canMove(normalGroup), false);
 });
 
 // ── Order editor ───────────────────────────────────────────────────────
@@ -348,6 +320,8 @@ function header(options: {
   const toggled: string[] = [];
   const menus: ContextMenuItem[][] = [];
   const context = loadClient("client/tree/context.ts");
+  const row = { SOLID_PIN_SVG: PIN_SVG, useDragSource: () => ({}) };
+  const heading = loadClient("client/tree/section-heading.tsx", [], { react, modules: { "./row": row } });
   const { ProjectRow } = loadClient("client/tree/project.tsx", [], {
     react,
     modules: {
@@ -362,11 +336,8 @@ function header(options: {
         HideProjectModal: () => null, DeleteProjectModal: () => null,
       },
       "./context": context,
-      "./row": {
-        SOLID_PIN_SVG: PIN_SVG,
-        useRowHover: () => ({ hovered: !!options.hovered, onPointerEnter() {}, onPointerLeave() {} }),
-        useDragSource: () => ({}),
-      },
+      "./row": { ...row, useRowHover: () => ({ hovered: !!options.hovered, onPointerEnter() {}, onPointerLeave() {} }) },
+      "./section-heading": { ...heading, SectionHeading: function SectionHeading() { return null; } },
     },
   });
   const ref = { key: "p1", hostId: "h", id: "1" };
@@ -381,12 +352,18 @@ function header(options: {
     toggleProjectPin: (key: string) => toggled.push(key), toggleProject() {}, moveProject() {}, startReorder() {},
     openContextMenu: (_title: string, _x: number, _y: number, items: ContextMenuItem[]) => menus.push(items),
     unreadInProject: () => [], beginNavigation() {}, workspaceProject: new Map(), ownHost: null,
-    canDragProjects: options.canDragProjects ?? true, canReorderPinnedProjects: options.canReorderPinnedProjects ?? true,
+    canDragProjects: options.canDragProjects ?? true,
+    // Pinned and unpinned projects are separate bands with their own permissions.
+    projectsGroup: (_key: string, pinned: boolean) => pinned ? "pinned" : "normal",
+    canMoveItem: (group: string) => group === "pinned"
+      ? options.canReorderPinnedProjects ?? true : options.canDragProjects ?? true,
   };
   const tree = base.mount(ProjectRow, { reference: ref, open: options.open ?? true, ctx }).tree();
   const title = findAll(tree, (el) => el.type === "Pressable" && el.props.accessibilityLabel === "Alpha")[0]!;
-  const titleChildren = title.props.children as unknown[];
-  const pin = findAll(tree, (el) => el.type === "Pressable" &&
+  // The shared heading pin renders in place of its element.
+  const titleChildren = (title.props.children as El[]).map((child) =>
+    child && typeName(child) === "HeadingPin" ? (child.type as (props: El["props"]) => unknown)(child.props) : child);
+  const pin = findAll(titleChildren, (el) => el.type === "Pressable" &&
     (el.props.accessibilityLabel === "pinProject" || el.props.accessibilityLabel === "unpinProject"))[0];
   const glyph = (hovered: boolean) => findAll(pin!.props.children({ pressed: false, hovered }), (el) => typeName(el) === "Icon")[0]!.props;
   const menu = () => {

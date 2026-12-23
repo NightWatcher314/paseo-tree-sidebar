@@ -189,6 +189,7 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
       activeRow: makeStore(),
       groupOpen,
       focusedSubagentEntry,
+      levelPinned: makeStore(),
       toggleGroup: (key: string) => {
         toggledGroups.push(key);
         const next = new Map(groupOpen.entries());

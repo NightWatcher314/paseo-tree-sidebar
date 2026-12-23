@@ -21,6 +21,7 @@ import type { AgentStatusEntry } from "../shared/sidebar-perf.ts";
 import type { ProjectTree, TreeNode } from "../shared/tree.ts";
 import * as workspaceNaming from "../client/workspace-naming.ts";
 import { createReact, findAll, loadClient, plain, textOf } from "./helpers/client-sandbox.ts";
+import * as orderedList from "../shared/ordered-list.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -276,6 +277,7 @@ describe("useSidebarIndex and useSidebarSearchIndex lazy subscription invariants
         "../../shared/sidebar-perf": {
           quantizeActivityMs: (ms: number) => ms,
         },
+        "../../shared/ordered-list": orderedList,
         "../workspace-naming": workspaceNaming,
       },
     });

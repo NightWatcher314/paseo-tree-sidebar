@@ -6,13 +6,13 @@ import {
   collectOrderChanges, draftKeys, orderProjects, orderRows,
   type OrderChanges, type OrderDraft, type OrderGroup, type OrderSource, type RowSection,
 } from "../../shared/order-draft";
-import { mergeVisibleOrder, move } from "../../shared/project-order";
+import { mergeVisibleOrder, move, placeAt } from "../../shared/project-order";
 import type { HostIcon } from "../../shared/sidebar-settings";
 import { useKeyed } from "../keyed-store";
 import type { Palette } from "../look";
 import { HostMark, ProviderMark } from "../marks";
 import { sidebarText } from "../sidebar-strings";
-import { dragItemKey, EMPTY_KEYS } from "../tree/context";
+import { dragItemKey } from "../tree/context";
 import { SOLID_PIN_SVG } from "../tree/row";
 import { orderText } from "./order-strings";
 import { useSidebarDrag } from "./use-sidebar-drag";
@@ -153,10 +153,10 @@ export function OrderEditor({ type, p, compact, filtering, manual, data, onCance
     const merged = mergeVisibleOrder(group.keys, keys);
     if (merged) setDraft((prev) => new Map(prev).set(id, merged));
   };
+  const canReorder = !saving && !picker;
   const drag = useSidebarDrag({
-    compact, canDragSessions: !saving && !picker, canDragProjects: false,
-    blocks: [], hostOf: data.hostOf, rootOf: data.rootOf, baseOrder: data.baseOrder,
-    hiddenRoots: EMPTY_KEYS, order: { save: () => {}, saveNodes: stage },
+    compact,
+    resolveChannel: (id) => ({ canReorder, onDrop: ({ key, visibleKeys, toIndex }) => stage(id, placeAt(visibleKeys, [], key, toIndex)) }),
   });
   const { scroll, frameRef, scrollRef, listResponder } = drag;
 

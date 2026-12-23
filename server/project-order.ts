@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { adoptLegacyFile, dataFile, legacyDataFiles } from "./core/data-dir.ts";
 import { replaceStateFile } from "./core/replace-state-file.ts";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { capNodeOrders, getProjectOrder, mergeNodeOrders, pruneNodeOrders, saveNodeOrders, setNodeOrder, setProjectOrder } from "../shared/project-order";
+import { capNodeOrders, getProjectOrder, mergeNodeOrders, pruneNodeOrders, saveNodeOrders, setHostOrder, setNodeOrder, setProjectOrder } from "../shared/project-order";
 import { hiddenProjectKey, hiddenProjectSchema, type HiddenProject } from "../shared/project-rpc";
 
 /** Beside the daemon's own data, so a second daemon home keeps its own order. */
@@ -13,6 +13,8 @@ interface Stored {
   order: string[];
   nodes: Record<string, string[]>;
   hiddenProjects: HiddenProject[];
+  /** Host server ids in manual order. */
+  hosts: string[];
 }
 
 const strings = (value: unknown): string[] =>
@@ -31,7 +33,7 @@ async function read(): Promise<Stored> {
   });
   await migration;
   try {
-    const value = JSON.parse(await readFile(FILE, "utf8")) as { order?: unknown; nodes?: unknown; hiddenProjects?: unknown };
+    const value = JSON.parse(await readFile(FILE, "utf8")) as { order?: unknown; nodes?: unknown; hiddenProjects?: unknown; hosts?: unknown };
     const rawNodes: Record<string, string[]> = {};
     if (value.nodes && typeof value.nodes === "object") {
       for (const [group, list] of Object.entries(value.nodes)) {
@@ -44,10 +46,12 @@ async function read(): Promise<Stored> {
       const parsed = hiddenProjectSchema.safeParse(entry);
       if (parsed.success) hidden.set(hiddenProjectKey(parsed.data.hostId, parsed.data.projectId), parsed.data);
     }
-    return { order: strings(value.order), nodes: capNodeOrders(rawNodes), hiddenProjects: [...hidden.values()] };
+    return {
+      order: strings(value.order), nodes: capNodeOrders(rawNodes), hiddenProjects: [...hidden.values()], hosts: strings(value.hosts),
+    };
   } catch {
     // No file yet, or a broken one: the default order.
-    return { order: [], nodes: {}, hiddenProjects: [] };
+    return { order: [], nodes: {}, hiddenProjects: [], hosts: [] };
   }
 }
 
@@ -56,7 +60,9 @@ async function write(stored: Stored) {
   await mkdir(dirname(FILE), { recursive: true });
   // Written whole, then renamed over, so a crash never leaves half a file.
   const tmp = `${FILE}.${process.pid}.${++writes}.tmp`;
-  await writeFile(tmp, JSON.stringify(stored, null, 2));
+  // An empty host order stays off disk, so files without host ordering keep their old shape.
+  const { hosts, ...rest } = stored;
+  await writeFile(tmp, JSON.stringify(hosts.length ? stored : rest, null, 2));
   await replaceStateFile(tmp, FILE);
 }
 
@@ -96,6 +102,12 @@ export function registerProjectOrder(server: PluginServerContext) {
       stored.order = order;
     });
     return { order };
+  });
+  server.handle(setHostOrder, async ({ hosts }) => {
+    await update((stored) => {
+      stored.hosts = hosts;
+    });
+    return { hosts };
   });
   server.handle(setNodeOrder, async ({ group, order }) => {
     await saveGroups({ [group]: order });

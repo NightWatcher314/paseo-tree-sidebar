@@ -1,6 +1,7 @@
 // Pure sidebar performance helpers: coarse activity bucketing and O(N) tree status aggregation.
 import type { Lane, ProjectTree, TreeNode } from "./tree";
 import type { WorktreeInfo } from "./project-rpc";
+import { computeBandIndex } from "./ordered-list";
 export {
   computeDescendantSummaries,
   sameDescendantSummary,
@@ -28,24 +29,8 @@ export function computeProjectIndex(
   hostOf: (projectKey: string) => string | null,
   isPinned?: (projectKey: string) => boolean,
 ): ReadonlyMap<string, { index: number; last: number }> {
-  const sections = new Map<string, string[]>();
-  for (const block of blocks) {
-    const section = JSON.stringify([hostOf(block.projectKey), Boolean(isPinned?.(block.projectKey))]);
-    let list = sections.get(section);
-    if (!list) {
-      list = [];
-      sections.set(section, list);
-    }
-    list.push(block.projectKey);
-  }
-  const map = new Map<string, { index: number; last: number }>();
-  for (const keys of sections.values()) {
-    const last = keys.length - 1;
-    for (let index = 0; index < keys.length; index += 1) {
-      map.set(keys[index]!, { index, last });
-    }
-  }
-  return map;
+  return computeBandIndex(blocks, (block) => block.projectKey,
+    (block) => JSON.stringify([hostOf(block.projectKey), Boolean(isPinned?.(block.projectKey))]));
 }
 
 /** An updated timestamp need not change the ordered forest. Preserve downstream

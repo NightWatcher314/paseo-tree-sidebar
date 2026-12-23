@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { defineRpc } from "@getpaseo/plugin";
+import { moveOrderedItem, moveOrderedItemReversed, toggleOrderedPin } from "./ordered-list";
 import { editGroups, isProjectPin, isWorkspacePin, normalizePinGroups, projectPinKey, projectPinWorkspace, pinGroupActionSchema, pinGroupSchema, workspacePinKey } from "./pin-groups";
 
 export const MAX_SAVED_NODE_OVERRIDES = 500;
@@ -21,6 +22,8 @@ export const SidebarCollapseStateSchema = z.object({
   mainChats: z.record(z.string().min(1), z.string().min(1)).optional().catch(undefined),
   /** Project order keys (host + root) pinned above the other projects, oldest first, shown in this order. */
   pinnedProjects: z.array(z.string()).optional().catch(undefined),
+  /** Host server ids pinned above the other hosts, stored and shown in this order. */
+  pinnedHosts: z.array(z.string()).optional().catch(undefined),
   /** Set once the server moved pins saved in agent metadata (before 0.8.2) into `topPins`. */
   agentPinsMigrated: z.boolean().default(false),
 });
@@ -60,12 +63,23 @@ const sidebarActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("set-main-chat"), workspaceKey: z.string().min(1), agentKey: z.string().min(1).nullable() }),
   z.object({ type: z.literal("set-top-pins"), keys: z.array(z.string()), pinned: z.boolean() }),
   z.object({ type: z.literal("set-pins"), keys: z.array(z.string()), pinned: z.boolean() }),
-  z.object({ type: z.literal("move-scoped-pin"), key: z.string().min(1), neighbor: z.string().min(1), after: z.boolean() }),
+  z.object({
+    type: z.literal("move-scoped-pin"), key: z.string().min(1), neighbor: z.string().min(1), after: z.boolean(),
+    /** Loose top pins as displayed. Native pins missing from `topPins` are saved before the move. */
+    visibleOrder: z.array(z.string().min(1)).optional(),
+  }),
   z.object({ type: z.literal("resolve-pins"), entries: z.array(z.tuple([z.string(), z.string()])) }),
   z.object({ type: z.literal("pin-group"), action: pinGroupActionSchema }),
   z.object({ type: z.literal("toggle-project-pin"), key: z.string() }),
   z.object({ type: z.literal("move-project-pin"), key: z.string().min(1), neighbor: z.string().min(1), after: z.boolean() }),
   z.object({ type: z.literal("set-project-pins"), keys: z.array(z.string()) }),
+  z.object({ type: z.literal("toggle-host-pin"), hostId: z.string().min(1) }),
+  z.object({ type: z.literal("move-host-pin"), hostId: z.string().min(1), neighbor: z.string().min(1), after: z.boolean() }),
+  z.object({ type: z.literal("set-host-pins"), hostIds: z.array(z.string().min(1)) }),
+  /** Replaces the saved level pins, oldest first, as an order editor commits them. */
+  z.object({ type: z.literal("set-level-pins"), keys: z.array(z.string()) }),
+  /** Reorders the saved top pins, oldest first. Keys that are not saved pins are ignored. */
+  z.object({ type: z.literal("set-top-pin-order"), keys: z.array(z.string()) }),
 ]);
 
 export type SidebarAction = z.infer<typeof sidebarActionSchema>;
@@ -93,7 +107,7 @@ export function applySidebarAction(state: SidebarCollapseState, change: SidebarA
     }
     case "set-top-pins": return setTopPins(state, change.keys, change.pinned);
     case "set-pins": return setScopedPins(state, change.keys, change.pinned);
-    case "move-scoped-pin": return moveScopedPin(state, change.key, change.neighbor, change.after);
+    case "move-scoped-pin": return moveScopedPin(state, change.key, change.neighbor, change.after, change.visibleOrder);
     case "resolve-pins": return resolveWorkspacePins(state, new Map(change.entries));
     case "pin-group": {
       const { action } = change;
@@ -108,6 +122,15 @@ export function applySidebarAction(state: SidebarCollapseState, change: SidebarA
     case "toggle-project-pin": return toggleProjectPin(state, change.key);
     case "move-project-pin": return moveProjectPin(state, change.key, change.neighbor, change.after);
     case "set-project-pins": return normalizeCollapseState({ ...state, pinnedProjects: change.keys });
+    case "toggle-host-pin": return normalizeCollapseState({ ...state, pinnedHosts: toggleOrderedPin(state.pinnedHosts ?? [], change.hostId) });
+    case "move-host-pin": {
+      const pins = state.pinnedHosts ?? [];
+      const pinnedHosts = moveOrderedItem(pins, change.hostId, change.neighbor, change.after);
+      return pinnedHosts === pins ? state : { ...state, pinnedHosts: [...pinnedHosts] };
+    }
+    case "set-host-pins": return normalizeCollapseState({ ...state, pinnedHosts: change.hostIds });
+    case "set-level-pins": return normalizeCollapseState({ ...state, levelPins: change.keys });
+    case "set-top-pin-order": return normalizeCollapseState({ ...state, topPins: reorderSaved(state.topPins, change.keys) });
   }
 }
 
@@ -115,11 +138,22 @@ export function isProjectPinned(state: SidebarCollapseState, projectKey: string)
   return state.pinnedProjects?.includes(projectKey) ?? false;
 }
 
+export function isHostPinned(state: SidebarCollapseState, hostId: string): boolean {
+  return state.pinnedHosts?.includes(hostId) ?? false;
+}
+
+/** The saved keys named in `order` take their slots in that order. Others keep theirs. */
+function reorderSaved(saved: readonly string[], order: readonly string[]): string[] {
+  const kept = new Set(saved);
+  const named = [...new Set(order)].filter((key) => kept.has(key));
+  const moving = new Set(named);
+  let i = 0;
+  return saved.map((key) => moving.has(key) ? named[i++]! : key);
+}
+
 /** Pins a project after the existing pins, or unpins it. The manual project order is untouched. */
 export function toggleProjectPin(state: SidebarCollapseState, projectKey: string): SidebarCollapseState {
-  const pins = state.pinnedProjects ?? [];
-  const pinnedProjects = pins.includes(projectKey) ? pins.filter((k) => k !== projectKey) : [...pins, projectKey];
-  return normalizeCollapseState({ ...state, pinnedProjects });
+  return normalizeCollapseState({ ...state, pinnedProjects: toggleOrderedPin(state.pinnedProjects ?? [], projectKey) });
 }
 
 /**
@@ -128,28 +162,34 @@ export function toggleProjectPin(state: SidebarCollapseState, projectKey: string
  */
 export function moveProjectPin(state: SidebarCollapseState, key: string, neighbor: string, after: boolean): SidebarCollapseState {
   const pins = state.pinnedProjects ?? [];
-  if (key === neighbor || !pins.includes(key) || !pins.includes(neighbor)) return state;
-  const next = pins.filter((k) => k !== key);
-  next.splice(next.indexOf(neighbor) + (after ? 1 : 0), 0, key);
-  return { ...state, pinnedProjects: next };
+  const pinnedProjects = moveOrderedItem(pins, key, neighbor, after);
+  return pinnedProjects === pins ? state : { ...state, pinnedProjects: [...pinnedProjects] };
 }
 
-/** Rebase a drag on the latest state. Both pin lists are stored oldest first, shown newest first. */
-function moveScopedPin(state: SidebarCollapseState, key: string, neighbor: string, after: boolean): SidebarCollapseState {
+/**
+ * Rebase a drag on the latest state. Both pin lists are stored oldest first, shown newest first.
+ * Loose top pins shown after the saved ones are native Paseo pins. `visibleOrder` saves them at
+ * the oldest end in their displayed order first, so every loose pin can move.
+ */
+export function moveScopedPin(
+  state: SidebarCollapseState, key: string, neighbor: string, after: boolean, visibleOrder?: readonly string[],
+): SidebarCollapseState {
   const top = isWorkspacePin(key);
   if (key === neighbor || top !== isWorkspacePin(neighbor)) return state;
-  if (top && state.pinGroups?.some((g) => g.keys.includes(key) || g.keys.includes(neighbor))) return state;
+  const grouped = (k: string) => state.pinGroups?.some((g) => g.keys.includes(k)) ?? false;
+  if (top && (grouped(key) || grouped(neighbor))) return state;
   const field = top ? "topPins" : "levelPins";
-  const list = state[field];
+  let list = state[field];
   if (!top) {
     if (list.includes(projectPinKey(key))) key = projectPinKey(key);
     if (list.includes(projectPinKey(neighbor))) neighbor = projectPinKey(neighbor);
+  } else if (visibleOrder && (!list.includes(key) || !list.includes(neighbor))) {
+    const native = visibleOrder.filter((k) => isWorkspacePin(k) && !list.includes(k) && !grouped(k));
+    list = [...native.reverse(), ...list];
   }
   // Another client may have unpinned a member while we were dragging.
-  if (!list.includes(key) || !list.includes(neighbor)) return state;
-  const next = list.filter((item) => item !== key);
-  next.splice(next.indexOf(neighbor) + (after ? 0 : 1), 0, key);
-  return { ...state, [field]: next };
+  const next = moveOrderedItemReversed(list, key, neighbor, after);
+  return next === list ? state : { ...state, [field]: [...next] };
 }
 
 /** Resolve only refs the client can see, rebasing against the latest saved pins. */
@@ -208,6 +248,7 @@ export function normalizeCollapseState(state: SidebarCollapseState): SidebarColl
   const collapsedNodes = state.collapsedNodes.filter((k) => !expanded.has(k));
   const topPins = dedupeCap(state.topPins ?? [], MAX_SAVED_NODE_OVERRIDES);
   const pinnedProjects = dedupeCap(state.pinnedProjects ?? [], MAX_SAVED_NODE_OVERRIDES);
+  const pinnedHosts = dedupeCap(state.pinnedHosts ?? [], MAX_SAVED_NODE_OVERRIDES);
   return {
     collapsedProjects: dedupeCap(state.collapsedProjects, MAX_SAVED_NODE_OVERRIDES),
     expandedNodes: dedupeCap(expandedNodes, MAX_SAVED_NODE_OVERRIDES),
@@ -217,15 +258,14 @@ export function normalizeCollapseState(state: SidebarCollapseState): SidebarColl
     ...(state.pinGroups ? { pinGroups: normalizePinGroups(state.pinGroups, topPins) } : {}),
     ...(state.mainChats && Object.keys(state.mainChats).length ? { mainChats: state.mainChats } : {}),
     ...(pinnedProjects.length ? { pinnedProjects } : {}),
+    ...(pinnedHosts.length ? { pinnedHosts } : {}),
     agentPinsMigrated: state.agentPinsMigrated ?? false,
   };
 }
 
 /** Pins a row within its level, or unpins it; a new pin goes after the existing ones. */
 export function toggleLevelPin(state: SidebarCollapseState, nodeKey: string): SidebarCollapseState {
-  const pins = state.levelPins ?? [];
-  const levelPins = pins.includes(nodeKey) ? pins.filter((k) => k !== nodeKey) : [...pins, nodeKey];
-  return normalizeCollapseState({ ...state, levelPins });
+  return normalizeCollapseState({ ...state, levelPins: toggleOrderedPin(state.levelPins ?? [], nodeKey) });
 }
 
 /** Pins agents to the pinned section (as the newest pins), or unpins them. */

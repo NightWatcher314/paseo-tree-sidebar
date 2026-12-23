@@ -1,4 +1,5 @@
 // Workspace tree types and worktree presentation. Keys are entity ref keys.
+import { orderBandList } from "./ordered-list";
 
 export interface TreeInput {
   /** Workspace keys in display order. */
@@ -190,27 +191,21 @@ function trimSlash(path: string): string {
 
 /**
  * Puts rows pinned within their level first among their siblings, at every depth. `pins` gives
- * each key its rank. Manual ordering applies to legacy project priorities. Inside a workspace,
- * chat pins always follow their own order, independent of the ordinary chat sort.
- * Returns the same arrays when no pin applies.
+ * each key its rank. The pinned band always follows its own order, in manual and automatic sorts
+ * alike; the other rows keep the order they arrive in. Returns the same arrays when no pin applies.
  */
 export function hoistLevelPins(
   nodes: readonly TreeNode[],
   pins: ReadonlyMap<string, number>,
-  keepOrder: boolean,
 ): readonly TreeNode[] {
   if (pins.size === 0) return nodes;
   let changed = false;
   const withChildren = nodes.map((node) => {
-    const children = hoistLevelPins(node.children, pins, keepOrder && node.kind !== "workspace");
+    const children = hoistLevelPins(node.children, pins);
     if (children === node.children) return node;
     changed = true;
     return { ...node, children };
   });
-  const pinned = withChildren.filter((node) => pins.has(node.key));
-  if (pinned.length === 0) return changed ? withChildren : nodes;
-  if (!keepOrder) pinned.sort((a, b) => pins.get(a.key)! - pins.get(b.key)!);
-  const rest = withChildren.filter((node) => !pins.has(node.key));
-  const result = [...pinned, ...rest];
-  return changed || result.some((node, i) => node !== nodes[i]) ? result : nodes;
+  const result = orderBandList(withChildren, (node) => node.key, { pins });
+  return changed || result !== withChildren ? result : nodes;
 }

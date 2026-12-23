@@ -36,12 +36,16 @@ export function foldedHostIds(groupKeys: readonly string[], previous: ReadonlySe
   return ids.length === previous.size && ids.every((id) => previous.has(id)) ? previous : new Set(ids);
 }
 
-/** Keep a header for folded hosts, but exclude their projects from both rendering and selection. */
+/**
+ * Keep a header for folded hosts, but exclude their projects from both rendering and selection.
+ * Sections follow `hostOrder` (pinned and manually ordered hosts); hosts it does not list follow.
+ */
 export function projectSections<B extends { projectKey: string }>(
   blocks: readonly B[],
   hostOf: ((projectKey: string) => string | null) | null,
   folded: ReadonlySet<string>,
   generalHost: string | null = null,
+  hostOrder: readonly string[] = [],
 ) {
   if (!hostOf) return { sections: [{ host: null, projects: blocks, collapsed: false }], displayBlocks: blocks };
   const byHost = new Map<string | null, B[]>();
@@ -53,9 +57,11 @@ export function projectSections<B extends { projectKey: string }>(
   }
   // Before the first chat, General belongs to this plugin's host even if it has no other projects.
   if (generalHost && !byHost.has(generalHost)) byHost.set(generalHost, []);
+  const rank = new Map(hostOrder.map((host, i) => [host, i]));
+  const rankOf = (host: string | null) => rank.get(host ?? "") ?? hostOrder.length;
   const sections = Array.from(byHost, ([host, projects]) => ({
     host, projects, collapsed: host !== null && folded.has(host),
-  }));
+  })).sort((a, b) => rankOf(a.host) - rankOf(b.host));
   const displayBlocks = sections.flatMap((s) => s.collapsed ? [] : s.projects);
   return { sections, displayBlocks };
 }

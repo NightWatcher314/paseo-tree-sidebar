@@ -5,7 +5,7 @@ import { Pressable, Text } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
-import { getProjectOrder, pruneNodeOrders, setNodeOrder, setProjectOrder, type NodeOrders } from "../shared/project-order";
+import { getProjectOrder, pruneNodeOrders, setHostOrder, setNodeOrder, setProjectOrder, type NodeOrders } from "../shared/project-order";
 import type { HiddenProject } from "../shared/project-rpc";
 import type { Palette } from "./look";
 import { sidebarText } from "./sidebar-strings";
@@ -21,6 +21,8 @@ export interface Saved {
   nodes: NodeOrders;
   /** Projects hidden from Tree Sidebar, by host and id. Absent from older servers. */
   hiddenProjects?: readonly HiddenProject[];
+  /** Host server ids in manual order. Absent from older servers. */
+  hosts?: readonly string[];
 }
 
 export interface ProjectOrder {
@@ -33,11 +35,15 @@ export interface ProjectOrder {
   pruneNodes(groups: readonly string[]): void;
   /** Projects hidden from this sidebar (project.hide), kept by the daemon with the order. */
   hidden: readonly HiddenProject[];
+  /** Host server ids in the saved manual order; empty for the default order. */
+  hosts: readonly string[];
+  saveHosts(hosts: readonly string[]): void;
 }
 
 export function useProjectOrder(): ProjectOrder {
   const get = useRpc(getProjectOrder);
   const set = useRpc(setProjectOrder);
+  const setHosts = useRpc(setHostOrder);
   const setNodes = useRpc(setNodeOrder);
   const prune = useRpc(pruneNodeOrders);
   const queryClient = useQueryClient();
@@ -74,6 +80,15 @@ export function useProjectOrder(): ProjectOrder {
       ),
     [optimistic, set],
   );
+  const saveHosts = useCallback(
+    (hosts: readonly string[]) =>
+      optimistic(
+        (current) => ({ ...current, hosts: [...hosts] }),
+        (current, previous) => ({ ...current, hosts: previous.hosts }),
+        () => setHosts({ hosts: [...hosts] }),
+      ),
+    [optimistic, setHosts],
+  );
   const saveNodes = useCallback(
     (group: string, order: readonly string[]) =>
       optimistic(
@@ -102,16 +117,19 @@ export function useProjectOrder(): ProjectOrder {
   const saved = query.data?.order ?? NONE;
   const nodes = query.data?.nodes ?? NO_NODES;
   const hidden = query.data?.hiddenProjects ?? NO_HIDDEN;
+  const hosts = query.data?.hosts ?? NONE;
   return useMemo(
     () => ({
       saved,
       nodes,
       hidden,
+      hosts,
       save,
       saveNodes,
+      saveHosts,
       pruneNodes,
     }),
-    [saved, nodes, hidden, save, saveNodes, pruneNodes],
+    [saved, nodes, hidden, hosts, save, saveNodes, saveHosts, pruneNodes],
   );
 }
 

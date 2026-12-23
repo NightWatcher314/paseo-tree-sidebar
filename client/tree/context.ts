@@ -52,14 +52,6 @@ export const EMPTY_LAST_TRAIL: Trail = { continues: [], last: true };
 
 export const TrailContext = createContext<Trail>(EMPTY_LAST_TRAIL);
 
-/** The group projects are dragged in; sessions are dragged among their parent's children. */
-export const PROJECTS = "__projects__";
-
-/** The drag group of the projects in one host's section; all projects share one with a single host. */
-export const projectsGroup = (hostId: string | null) => (hostId === null ? PROJECTS : `${PROJECTS}\u0000${hostId}`);
-
-export const isProjectsGroup = (group: string) => group === PROJECTS || group.startsWith(`${PROJECTS}\u0000`);
-
 export interface DragTarget {
   readonly group: string;
   readonly key: string;
@@ -159,8 +151,8 @@ export interface Ctx {
    * own; absent otherwise. Keyed by `nodeKey`.
    */
   branchesBelow: KeyedStore<readonly BranchBelow[]>;
-  /** The drag group a project header moves in: its host's section, or all projects with one host. */
-  projectsGroup(projectKey: string): string;
+  /** The drag group a project header moves in: the pinned or unpinned projects of its host's section. */
+  projectsGroup(projectKey: string, pinned: boolean): string;
   p: Palette;
   g: SidebarGeometry;
   settings: SidebarSettings;
@@ -211,8 +203,6 @@ export interface Ctx {
   /** Projects pinned above the others, keyed by `projectKey`. */
   projectPinned: KeyedStore<boolean>;
   toggleProjectPin(projectKey: string): void;
-  /** Pinned projects can be reordered among themselves in every project sort mode. */
-  canReorderPinnedProjects?: boolean;
   mainChats: KeyedStore<string | null>;
   setMainChat(workspaceKey: string, agentKey: string | null): void;
   legacyPins: KeyedStore<boolean>;
@@ -249,8 +239,10 @@ export interface Ctx {
   filtering?: boolean;
   /** True while project headers show up/down buttons instead of their rows. */
   startReorder(): void;
-  /** Moves a project one place up (-1) or down (+1). */
+  /** Moves a project one place up (-1) or down (+1) within its band. */
   moveProject(key: string, delta: -1 | 1): void;
+  /** Whether a drag group can be reordered now, by dragging or by Move up / Move down. Read on demand. */
+  canMoveItem(group: string): boolean;
   /** Each project's place among the projects it can move between (its host's section), keyed by `projectKey`. */
   projectIndex: KeyedStore<ProjectIndexEntry>;
   /** `dy`: how far the pointer moved since the press; `pageY`: where it is now on the page. */
@@ -304,7 +296,7 @@ export const IDLE_CONTINUES: readonly boolean[] = [false];
 
 export const EMPTY_MID_TRAIL: Trail = { continues: [], last: false };
 
-export const PINNED_GROUP = "pinned";
+export { PINNED_GROUP } from "../sidebar/drag-channels";
 
 export interface RunningBadge {
   readonly tabCount?: number;

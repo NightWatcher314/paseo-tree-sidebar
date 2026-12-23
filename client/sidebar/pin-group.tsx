@@ -13,7 +13,7 @@ import { DragItem, useDragSource } from "../tree/row";
 import { SessionBatchRow } from "../tree/batch-row";
 import { ContextMenuArea, type ContextMenuItem } from "./context-menu";
 import { extText } from "./ext-strings";
-import { PIN_GROUPS } from "./use-sidebar-drag";
+import { PIN_GROUPS } from "./drag-channels";
 import type { PinDialogState } from "./pin-dialog";
 import { FoldChevron } from "../tree/fold-chevron";
 

@@ -16,7 +16,11 @@ export type NodeOrders = Readonly<Record<string, readonly string[]>>;
 export const getProjectOrder = defineRpc({
   name: "project.order.get",
   input: z.object({}),
-  output: z.object({ order: Order, nodes: NodeOrders, hiddenProjects: z.array(hiddenProjectSchema).default([]) }),
+  output: z.object({
+    order: Order, nodes: NodeOrders, hiddenProjects: z.array(hiddenProjectSchema).default([]),
+    /** Unpinned host server ids in manual order. Hosts it does not name follow in their own order. */
+    hosts: Order.default([]),
+  }),
 });
 
 /** Sets the order of one parent's children; an empty order goes back to the default. */
@@ -102,6 +106,12 @@ export const setProjectOrder = defineRpc({
   name: "project.order.set",
   input: z.object({ order: Order }),
   output: z.object({ order: Order }),
+});
+
+export const setHostOrder = defineRpc({
+  name: "host.order.set",
+  input: z.object({ hosts: Order }),
+  output: z.object({ hosts: Order }),
 });
 
 /**

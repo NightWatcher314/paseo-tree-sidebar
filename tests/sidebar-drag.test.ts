@@ -1,280 +1,317 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createKeyedStore } from "../client/keyed-store.ts";
-import * as visibility from "../client/sidebar-visibility.ts";
-import { editGroups, type PinGroup, type PinGroupAction } from "../shared/pin-groups.ts";
+import {
+  createSidebarChannels, hostBandGroup, parseBandGroup, PIN_GROUPS, PINNED_GROUP, pinMembersGroup, projectBandGroup, rowBandGroup,
+} from "../client/sidebar/drag-channels.ts";
+import type { DragChannel, DragDrop } from "../client/sidebar/use-sidebar-drag.ts";
+import { editGroups, type PinGroup } from "../shared/pin-groups.ts";
 import * as order from "../shared/project-order.ts";
-import * as perf from "../shared/sidebar-perf.ts";
-import { createReact, loadClient, plain } from "./helpers/client-sandbox.ts";
+import { orderBandList } from "../shared/ordered-list.ts";
+import { applySidebarAction, changeSidebarState, EMPTY_COLLAPSE_STATE } from "../shared/sidebar-state.ts";
+import { plain } from "./helpers/client-sandbox.ts";
+import { channelInput, dragEvent, mountDrag } from "./helpers/drag-sandbox.ts";
 
-const event = (pageY: number) => ({ nativeEvent: { pageY } });
+/** A channel that records drops. */
+function recorder(canReorder = true) {
+  const drops: DragDrop[] = [];
+  const channel: DragChannel = { canReorder, onDrop: (drop) => drops.push(drop) };
+  return { channel, drops };
+}
 
-function setup(options: {
-  compact?: boolean;
-  canDragProjects?: boolean;
-  canDragSessions?: boolean;
-  pinGroups?: readonly PinGroup[];
-  editPinGroups?(action: PinGroupAction): void;
-  savedTopPins?: readonly string[];
-  movePin?(key: string, neighbor: string, after: boolean): void;
-  rowKind?(key: string): "chat-pin" | "project-priority" | "ordinary";
-  siblings?(group: string): readonly string[];
-} = {}) {
-  const runtime = createReact();
-  const ctx = loadClient("client/tree/context.ts");
-  const saved: Array<readonly string[]> = [];
-  const measured: string[] = [];
+function timerSetup(resolve: (group: string) => DragChannel | null, compact = false) {
   let tick: (() => void) | null = null;
-  const { useSidebarDrag, PIN_GROUPS, pinMembersGroup } = loadClient("client/sidebar/use-sidebar-drag.ts", [], {
-    react: runtime.react,
+  const harness = mountDrag(resolve, {
+    compact,
     globals: {
       setInterval(fn: () => void) { tick = fn; return 1; },
       clearInterval() { tick = null; },
     },
-    modules: {
-      "react-native": { PanResponder: { create: (panHandlers: unknown) => ({ panHandlers }) } },
-      "../../shared/project-order": order,
-      "../../shared/sidebar-perf": perf,
-      "../tree/context": ctx,
-      "../sidebar-visibility": visibility,
-      "../keyed-store": { createKeyedStore, useKeyedStore: (map: unknown) => map },
-    },
   });
-  const mount = runtime.mount(useSidebarDrag, {
-    compact: false, canDragProjects: true, canDragSessions: true, ...options,
-    blocks: [{ projectKey: "a" }, { projectKey: "b" }],
-    hostOf: () => null,
-    rootOf: (key: string) => key,
-    baseOrder: ["a", "hidden", "b"],
-    hiddenRoots: new Set(["hidden"]),
-    order: {
-      save: (keys: readonly string[]) => saved.push(keys),
-      saveNodes: (group: string, keys: readonly string[]) => saved.push([group, ...keys]),
-    },
-  });
-  const drag = mount.tree();
-  const responder = drag.listResponder;
-  const start = (group: string, keys = ["a", "b"], pressedKey = keys[0]) => {
-    for (const [index, key] of keys.entries()) {
-      drag.register({ group, key }, "item", {
-        measureInWindow(callback: (...args: number[]) => void) {
-          measured.push(key);
-          callback(0, 30 * index, 200, 30);
-        },
-      });
-    }
-    responder.onStartShouldSetPanResponderCapture(event(20));
-    drag.pressed({ group, key: pressedKey });
-    return responder.onMoveShouldSetPanResponderCapture(null, { dy: 35, dx: 0 });
-  };
-  return { start, drag, responder, saved, measured, mount, timer: () => tick, PIN_GROUPS, pinMembersGroup, loose: ctx.PINNED_GROUP };
+  return { ...harness, timer: () => tick };
 }
 
-test("a tap skips measurement, drag frames update keyed rows, release persists the drop", () => {
-  const { start, drag, responder, measured, saved, timer, mount } = setup();
+// ── The generic engine ────────────────────────────────────────────────
+
+test("a tap skips measurement, drag frames update keyed rows, release reports the drop to the channel", () => {
+  const { channel, drops } = recorder();
+  const { drag, responder, layout, press, mount, timer } = timerSetup(() => channel);
+  const measured: string[] = [];
+  layout("list", ["a", "b"], 0, measured);
   const changes: string[] = [];
-  for (const key of ["a", "b", "c"]) {
-    drag.dragItemsStore.subscribe("parent\0" + key, () => changes.push(key));
-  }
-  assert.equal(start("parent"), true);
+  for (const key of ["a", "b", "c"]) drag.dragItemsStore.subscribe("list\0" + key, () => changes.push(key));
+  assert.equal(press("list", "a"), true);
   assert.deepEqual(measured, []);
-  responder.onPanResponderGrant(event(55));
+  responder.onPanResponderGrant(dragEvent(55));
   assert.deepEqual(measured, ["a", "b"]);
-  assert.deepEqual(plain(drag.dragItemsStore.get("parent\0a")), { dy: 35, mark: null });
-  assert.deepEqual(plain(drag.dragItemsStore.get("parent\0b")), { dy: null, mark: "bottom" });
-  responder.onPanResponderMove(event(56));
+  assert.deepEqual(plain(drag.dragItemsStore.get("list\0a")), { dy: 35, mark: null });
+  assert.deepEqual(plain(drag.dragItemsStore.get("list\0b")), { dy: null, mark: "bottom" });
+  responder.onPanResponderMove(dragEvent(56));
   assert.deepEqual(changes, ["a", "b", "a"], "unchanged drop mark does not notify again");
   responder.onPanResponderRelease();
   assert.equal(mount.renders(), 1, "dragging does not invalidate the sidebar");
-  assert.deepEqual(saved, [["parent", "b", "a"]]);
+  assert.deepEqual(plain(drops), [{ key: "a", neighbor: "b", after: true, visibleKeys: ["a", "b"], fromIndex: 0, toIndex: 1 }]);
   assert.equal(drag.dragItemsStore.current().size, 0);
   assert.equal(timer(), null);
 });
 
-test("dragging and moving a project keep the hidden project in place", () => {
-  const { start, drag, responder, saved } = setup();
-  assert.equal(start(drag.projectsGroupOf("a")), true);
-  responder.onPanResponderGrant(event(55));
-  responder.onPanResponderRelease();
-  drag.moveProject("b", -1);
-  assert.deepEqual(saved, [["b", "hidden", "a"], ["b", "hidden", "a"]]);
-});
-
-test("compact or non-manual ordering does not capture drag, cancellation clears auto-scroll", () => {
-  assert.equal(setup({ compact: true }).start("parent"), false);
-  assert.equal(setup({ canDragSessions: false }).start("parent"), false);
-  const { start, drag, responder, saved, timer } = setup();
+test("compact layouts, disabled channels and single rows do not capture a drag; cancel clears auto-scroll", () => {
+  const { channel, drops } = recorder();
+  const compact = timerSetup(() => channel, true);
+  compact.layout("list", ["a", "b"]);
+  assert.equal(compact.press("list", "a"), false);
+  const off = timerSetup(() => recorder(false).channel);
+  off.layout("list", ["a", "b"]);
+  assert.equal(off.press("list", "a"), false);
+  const none = timerSetup(() => null);
+  none.layout("list", ["a", "b"]);
+  assert.equal(none.press("list", "a"), false);
+  const { drag, responder, layout, press, timer } = timerSetup(() => channel);
+  layout("single", ["a"]);
+  assert.equal(press("single", "a"), false, "no gesture for a single sibling");
+  layout("list", ["a", "b"]);
   drag.scroll.current = { y: 0, top: 0, height: 100, content: 400 };
   const offsets: number[] = [];
   drag.scrollRef.current = { scrollTo: ({ y }: { y: number }) => offsets.push(y) };
-  start("parent");
-  responder.onPanResponderGrant(event(100));
+  press("list", "a");
+  responder.onPanResponderGrant(dragEvent(100));
   timer()!();
   assert.deepEqual(offsets, [18]);
-  assert.equal(drag.dragItemsStore.get("parent\0a").dy, 98);
+  assert.equal(drag.dragItemsStore.get("list\0a").dy, 98);
   responder.onPanResponderTerminate();
   assert.equal(timer(), null);
   assert.equal(drag.dragItemsStore.current().size, 0);
-  assert.deepEqual(saved, []);
+  assert.deepEqual(drops, []);
 });
+
+test("an unmounted neighbor or a disabled channel at release writes nothing", () => {
+  let canReorder = true;
+  const drops: DragDrop[] = [];
+  const { drag, responder, layout, press } = timerSetup(() => ({ canReorder, onDrop: (drop) => drops.push(drop) }));
+  layout("list", ["a", "b"]);
+  press("list", "a");
+  responder.onPanResponderGrant(dragEvent(60));
+  drag.register({ group: "list", key: "b" }, "item", null);
+  responder.onPanResponderRelease();
+  layout("list", ["a", "b"]);
+  press("list", "a");
+  responder.onPanResponderGrant(dragEvent(60));
+  canReorder = false;
+  responder.onPanResponderRelease();
+  assert.deepEqual(drops, []);
+  assert.equal(drag.dragItemsStore.current().size, 0);
+});
+
+test("a drag only measures its own band, never another band or a pinned copy", () => {
+  const { channel } = recorder();
+  const { drag, responder, layout, press } = timerSetup(() => channel);
+  const measured: string[] = [];
+  drag.register({ group: pinMembersGroup("g"), key: "a" }, "head", {
+    measureInWindow() { assert.fail("unrelated pinned copy measured"); },
+  });
+  drag.register({ group: rowBandGroup("w", "pinned"), key: "p" }, "item", {
+    measureInWindow() { assert.fail("the pinned band measured"); },
+  });
+  layout(rowBandGroup("w", "normal"), ["a", "b"], 0, measured);
+  assert.equal(press(rowBandGroup("w", "normal"), "a"), true);
+  responder.onPanResponderGrant(dragEvent(60));
+  assert.deepEqual(measured, ["a", "b"]);
+  responder.onPanResponderTerminate();
+});
+
+test("fast web drag reads untransformed rectangles", () => {
+  const { channel, drops } = recorder();
+  const { drag, press, responder } = timerSetup(() => channel);
+  let reads = 0;
+  ["a", "b"].forEach((key, i) => drag.register({ group: "list", key }, "item", {
+    getBoundingClientRect() { reads++; return { top: i * 30, height: 30 }; },
+    measureInWindow() { assert.fail("web geometry must not wait for a delayed measurement"); },
+  }));
+  assert.equal(press("list", "a", 20), true);
+  assert.equal(reads, 0);
+  responder.onPanResponderGrant(dragEvent(50));
+  responder.onPanResponderRelease();
+  assert.equal(reads, 2);
+  assert.deepEqual(plain(drops.map((d) => d.toIndex)), [1]);
+});
+
+// ── Group encoding ────────────────────────────────────────────────────
+
+test("every band has its own group, parsed back from the end so hosts and parents may hold colons", () => {
+  assert.equal(hostBandGroup(true), "hosts:pinned");
+  assert.equal(hostBandGroup(false), "hosts:normal");
+  assert.equal(projectBandGroup("h:1", true), "projects:h:1:pinned");
+  assert.equal(projectBandGroup(null, false), "projects::normal");
+  const parent = 'project:["host","/a:b"]';
+  assert.deepEqual(parseBandGroup(rowBandGroup(parent, "locked")), { scope: "rows:" + parent, band: "locked" });
+  assert.equal(parseBandGroup(PINNED_GROUP), null);
+  assert.equal(parseBandGroup(pinMembersGroup("g:normal-ish")), null);
+});
+
+// ── Pin section channels ──────────────────────────────────────────────
 
 const pinGroup = (id: string, keys: string[] = []): PinGroup => ({ id, name: id, keys, collapsed: false });
 
-test("pin groups reorder independently of project and session sorting without changing tree orders", () => {
-  const edits: PinGroupAction[] = [];
-  const { start, drag, responder, saved, measured, timer, PIN_GROUPS } = setup({
-    pinGroups: [pinGroup("g1"), pinGroup("g2"), pinGroup("g3")],
-    canDragProjects: false, canDragSessions: false, editPinGroups: (action) => edits.push(action),
+test("pin groups reorder independently of project and session sorting", () => {
+  const { input, writes } = channelInput({
+    pinGroups: [pinGroup("g1"), pinGroup("g2"), pinGroup("g3")], canDragProjects: false, canDragSessions: false,
   });
-  assert.equal(start(PIN_GROUPS, ["g1", "g2", "g3"]), true);
-  assert.deepEqual(measured, []);
+  const { drag, responder, press, timer } = timerSetup(createSidebarChannels(input).resolveChannel);
   for (const key of ["g1", "g2", "g3"]) {
     drag.register({ group: PIN_GROUPS, key }, "head", {
       measureInWindow(callback: (...args: number[]) => void) { callback(0, 0, 200, 25); },
     });
   }
+  drag.register({ group: PIN_GROUPS, key: "g1" }, "item", {
+    measureInWindow(callback: (...args: number[]) => void) { callback(0, 0, 200, 30); },
+  });
   drag.register({ group: PIN_GROUPS, key: "g2" }, "item", {
     measureInWindow(callback: (...args: number[]) => void) { callback(0, 30, 200, 240); },
   });
   drag.register({ group: PIN_GROUPS, key: "g3" }, "item", {
     measureInWindow(callback: (...args: number[]) => void) { callback(0, 270, 200, 30); },
   });
-  responder.onPanResponderGrant(event(55));
+  assert.equal(press(PIN_GROUPS, "g1"), true);
+  responder.onPanResponderGrant(dragEvent(55));
   assert.equal(drag.dragItemsStore.get(PIN_GROUPS + "\0g3").mark, "top", "crossing the header moves past its whole expanded group");
   responder.onPanResponderRelease();
   let opened = false;
   drag.guard(() => { opened = true; })();
   assert.equal(opened, false, "release must not also collapse the group");
-  assert.deepEqual(plain(edits), [{ type: "move-group", id: "g1", beforeId: "g3" }]);
-  assert.deepEqual(saved, []);
+  assert.deepEqual(plain(writes), [["editPinGroups", { type: "move-group", id: "g1", beforeId: "g3" }]]);
   assert.equal(timer(), null);
 });
 
-test("members reorder within their own pin group by host-scoped keys, including legacy workspace pins", () => {
-  const edits: PinGroupAction[] = [];
+test("members reorder within their own pin group by host-scoped keys; a batch end keeps hidden members", () => {
   const id = "group/1:2";
   const keys = ['["one","id"]', '["two","id"]', 'ws:["one","ws"]'];
-  const { start, drag, responder, saved, measured, pinMembersGroup } = setup({
-    pinGroups: [pinGroup(id, keys)],
-    canDragSessions: false, editPinGroups: (action) => edits.push(action),
-  });
+  const { input, writes } = channelInput({ pinGroups: [pinGroup(id, keys)], canDragSessions: false });
+  const { layout, press, responder } = mountDrag(createSidebarChannels(input).resolveChannel);
   const group = pinMembersGroup(id);
-  start(pinMembersGroup("other"));
-  assert.equal(start(group, keys, keys[2]), true);
-  responder.onPanResponderGrant(event(-48));
-  assert.deepEqual(measured, keys);
-  assert.equal(drag.dragItemsStore.get(group + "\0" + keys[0]).mark, "top");
+  layout(group, keys);
+  assert.equal(press(group, keys[2]!, -48), true);
+  responder.onPanResponderGrant(dragEvent(-48));
   responder.onPanResponderRelease();
-  start(group, keys);
-  responder.onPanResponderGrant(event(110));
+  assert.equal(press(group, keys[0]!, 70), true);
+  responder.onPanResponderGrant(dragEvent(110));
   responder.onPanResponderRelease();
-  assert.deepEqual(plain(edits), [
-    { type: "move-pin", key: keys[2], groupId: id, beforeKey: keys[0] },
-    { type: "move-pin", key: keys[0], groupId: id, beforeKey: null },
+  assert.deepEqual(plain(writes), [
+    ["editPinGroups", { type: "move-pin", key: keys[2], groupId: id, beforeKey: keys[0] }],
+    ["editPinGroups", { type: "move-pin", key: keys[0], groupId: id, beforeKey: null }],
   ]);
-  assert.deepEqual(saved, []);
-});
 
-test("disabled, compact, cancelled and unmounted pin lists cannot write a reordered tree", () => {
-  const disabled = setup();
-  assert.equal(disabled.start(disabled.PIN_GROUPS), false);
-  assert.equal(disabled.start(disabled.pinMembersGroup("g")), false);
-  const edits: PinGroupAction[] = [];
-  const editPinGroups = (action: PinGroupAction) => edits.push(action);
-  const pinGroups = [pinGroup("g", ["a", "b"])];
-  const compact = setup({ compact: true, pinGroups, editPinGroups });
-  assert.equal(compact.start(compact.PIN_GROUPS), false);
-  const { start, drag, responder, saved, timer, pinMembersGroup } = setup({ pinGroups, editPinGroups });
-  const group = pinMembersGroup("g");
-  assert.equal(start(group, ["a"]), false, "no gesture for a single sibling");
-  start(group);
-  responder.onPanResponderGrant(event(60));
-  responder.onPanResponderTerminate();
-  assert.equal(timer(), null);
-  start(group);
-  responder.onPanResponderGrant(event(60));
-  drag.register({ group, key: "a" }, "item", null);
-  responder.onPanResponderRelease();
-  assert.equal(drag.dragItemsStore.current().size, 0);
-  assert.deepEqual(edits, []);
-  assert.deepEqual(saved, []);
-});
-
-test("dropping at the end of a visible batch keeps hidden and offline members", () => {
   let groups = [pinGroup("g", ["a", "offline", "b", "capped"])];
-  const { start, responder, saved, pinMembersGroup } = setup({
-    pinGroups: groups, editPinGroups: (action) => { groups = editGroups(groups, action); },
-  });
-  assert.equal(start(pinMembersGroup("g"), ["a", "b"]), true);
-  responder.onPanResponderGrant(event(100));
-  responder.onPanResponderRelease();
+  const batch = channelInput({ editPinGroups: (action) => { groups = editGroups(groups, action); } });
+  batch.input = { ...batch.input, get pinGroups() { return groups; } };
+  const channels = createSidebarChannels(batch.input);
+  channels.resolveChannel(pinMembersGroup("g"))!.onDrop({ key: "a", neighbor: "b", after: true, visibleKeys: ["a", "b"], fromIndex: 0, toIndex: 1 });
   assert.deepEqual(groups[0]!.keys, ["offline", "b", "a", "capped"]);
-  assert.deepEqual(saved, []);
 });
 
-test("a drag only measures its own list when the workspace also has a pinned copy", () => {
-  const { drag, start, responder, measured, pinMembersGroup } = setup();
-  drag.register({ group: pinMembersGroup("g"), key: "a" }, "head", {
-    measureInWindow() { assert.fail("unrelated pinned copy measured"); },
-  });
-  assert.equal(start("parent"), true);
-  responder.onPanResponderGrant(event(60));
-  assert.deepEqual(measured, ["a", "b"]);
-  responder.onPanResponderTerminate();
+test("pin lists are disabled outside the pinned section, in compact layouts, and for unknown members", () => {
+  const off = createSidebarChannels(channelInput({ pinGroups: [pinGroup("g", ["a", "b"])], showPinnedSection: false }).input);
+  assert.equal(off.canMove(PIN_GROUPS), false);
+  assert.equal(off.canMove(pinMembersGroup("g")), false);
+  const none = createSidebarChannels(channelInput().input);
+  assert.equal(none.canMove(PIN_GROUPS), false, "no groups loaded");
+  const { input, writes } = channelInput({ pinGroups: [pinGroup("g", ["a", "b"])] });
+  const compact = mountDrag(createSidebarChannels(input).resolveChannel, { compact: true });
+  compact.layout(pinMembersGroup("g"), ["a", "b"]);
+  assert.equal(compact.press(pinMembersGroup("g"), "a"), false);
+  createSidebarChannels(input).resolveChannel(pinMembersGroup("g"))!
+    .onDrop({ key: "stranger", neighbor: "a", after: false, visibleKeys: ["stranger", "a"], fromIndex: 0, toIndex: 0 });
+  assert.deepEqual(writes, []);
 });
 
-test("loose workspace pins and local chats drag only among their own kind even when ordinary rows sort by time", () => {
-  const moves: unknown[] = [];
-  const { start, responder, loose, saved } = setup({
-    canDragProjects: false, canDragSessions: false, savedTopPins: ["ws:w", "ws:v"],
-    movePin: (...args) => moves.push(args),
-    rowKind: (key) => key.startsWith("chat") ? "chat-pin" : "ordinary",
-  });
-  assert.equal(start(loose, ["ws:w", "ws:v"]), true);
-  responder.onPanResponderGrant(event(50));
-  responder.onPanResponderRelease();
-  assert.equal(start("w", ["chat-b", "chat-a", "ordinary"], "ordinary"), false);
-  assert.equal(start("w", ["chat-b", "chat-a", "ordinary"]), true);
-  responder.onPanResponderGrant(event(120));
-  responder.onPanResponderRelease();
-  assert.deepEqual(moves, [["ws:w", "ws:v", true], ["chat-b", "chat-a", true]]);
-  assert.deepEqual(saved, []);
+test("every loose top pin drags, native pins included, and the drop carries the displayed order", () => {
+  const loosePins = ["ws:new", "ws:old", "ws:native"];
+  const { input, writes } = channelInput({ loosePins, canDragProjects: false, canDragSessions: false });
+  const { layout, drop } = mountDrag(createSidebarChannels(input).resolveChannel);
+  layout(PINNED_GROUP, loosePins);
+  assert.equal(drop(PINNED_GROUP, "ws:native", -70), true);
+  assert.deepEqual(plain(writes), [["moveTopPin", "ws:native", "ws:new", false, loosePins]]);
+  // The daemon saves native pins at the oldest end in displayed order, then moves.
+  const state = { ...EMPTY_COLLAPSE_STATE, topPins: ["ws:old", "ws:new"] };
+  const action = changeSidebarState.input.parse({ type: "move-scoped-pin", key: "ws:native", neighbor: "ws:new", after: false, visibleOrder: loosePins });
+  const moved = applySidebarAction(state, action);
+  assert.deepEqual(moved.topPins, ["ws:old", "ws:new", "ws:native"], "shown newest first: native, new, old");
+  const unseeded = applySidebarAction(state, { type: "move-scoped-pin", key: "ws:native", neighbor: "ws:new", after: false });
+  assert.equal(unseeded, state, "without the visible order an unknown pin stays put");
+  const grouped = { ...state, pinGroups: [pinGroup("g", ["ws:native"])] };
+  assert.equal(applySidebarAction(grouped, { type: "move-scoped-pin", key: "ws:native", neighbor: "ws:new", after: false, visibleOrder: loosePins }), grouped);
 });
 
-test("fast web drag reads untransformed rectangles and preserves gaps for paged, priority and hidden rows", () => {
-  const full = ["priority", "a", "offscreen", "b", "moved", "capped"];
-  const { start, responder, drag, saved } = setup({
-    rowKind: (key) => key === "priority" ? "project-priority" : "ordinary",
-    siblings: () => full,
+// ── Hosts ────────────────────────────────────────────────────────────
+
+test("hosts drag and move within their band; unpinned moves keep pinned and offline slots", () => {
+  // Displayed: pins in their own order, then the saved order, then a new host.
+  const hosts = ["pin-b", "pin-a", "h2", "h1", "fresh"];
+  const { input, writes } = channelInput({
+    hosts, pinnedHosts: ["pin-b", "pin-a"], savedHosts: ["h2", "pin-a", "offline", "h1"],
   });
-  const group = "project:demo";
-  const keys = ["priority", "a", "b"];
-  assert.equal(start(group, keys, "priority"), false);
-  assert.equal(start(group, keys, "a"), true);
-  let reads = 0;
-  keys.forEach((key, i) => drag.register({ group, key }, "item", {
-    getBoundingClientRect() { reads++; return { top: i * 30, height: 30 }; },
-    measureInWindow() { assert.fail("web geometry must not wait for a delayed measurement"); },
-  }));
-  assert.equal(reads, 0);
-  responder.onPanResponderGrant(event(50));
-  responder.onPanResponderRelease();
-  assert.deepEqual(saved, [[group, "priority", "b", "offscreen", "a", "moved", "capped"]]);
+  const channels = createSidebarChannels(input);
+  const { layout, drop, press } = mountDrag(channels.resolveChannel);
+  layout(hostBandGroup(true), ["pin-b", "pin-a"]);
+  layout(hostBandGroup(false), ["h2", "h1", "fresh"], 60);
+  assert.equal(drop(hostBandGroup(true), "pin-b", 40), true);
+  assert.equal(drop(hostBandGroup(false), "fresh", -70), true);
+  channels.moveItem(hostBandGroup(false), "h1", 1);
+  channels.moveItem(hostBandGroup(true), "pin-a", -1);
+  channels.moveItem(hostBandGroup(true), "pin-b", -1);
+  assert.deepEqual(plain(writes), [
+    ["moveHostPin", "pin-b", "pin-a", true],
+    ["saveHosts", ["fresh", "pin-a", "offline", "h2", "h1"]],
+    ["saveHosts", ["h2", "pin-a", "offline", "fresh", "h1"]],
+    ["moveHostPin", "pin-a", "pin-b", false],
+  ]);
+  const off = createSidebarChannels({ ...input, canReorderHosts: false });
+  assert.equal(off.canMove(hostBandGroup(false)), false);
+  assert.equal(mountDrag(off.resolveChannel).press(hostBandGroup(false), "h1"), false);
+  assert.equal(press(hostBandGroup(false), "h2"), true);
+});
+
+// ── Rows ─────────────────────────────────────────────────────────────
+
+test("a manual drag of an ordinary row keeps the slots of pinned, paged and hidden rows", () => {
+  const parent = 'project:["h","/demo"]';
+  // The saved manual order: the pinned workspace keeps its original slot.
+  const full = ["a", "priority", "offscreen", "b", "moved", "capped"];
+  const { input, writes } = channelInput({ rowSiblings: (group) => group === parent ? full : [] });
+  const channels = createSidebarChannels(input);
+  const { layout, drop, press } = mountDrag(channels.resolveChannel);
+  layout(rowBandGroup(parent, "pinned"), ["priority"]);
+  layout(rowBandGroup(parent, "normal"), ["a", "b"], 30);
+  assert.equal(press(rowBandGroup(parent, "pinned"), "priority"), false, "a single pinned row has nothing to cross");
+  assert.equal(drop(rowBandGroup(parent, "normal"), "a", 40), true);
+  assert.deepEqual(plain(writes), [["saveRowOrder", parent, ["b", "priority", "offscreen", "a", "moved", "capped"]]]);
+  // The sidebar rebuilds that base from the lifted display and the saved order.
+  assert.deepEqual(orderBandList(["priority", "a", "offscreen", "b"], (k) => k,
+    { normal: { order: ["a", "priority", "offscreen", "b"], fresh: "first" } }), ["a", "priority", "offscreen", "b"]);
   assert.equal(order.mergeVisibleOrder(["a"], ["b", "a"]), null);
   assert.equal(order.mergeVisibleOrder(["a", "b"], ["a", "a"]), null);
 });
 
-test("project pin drag in a time-sorted project moves only the visible priority slots", () => {
-  const moves: unknown[][] = [];
-  const { start, responder, saved } = setup({
-    canDragSessions: false, movePin: (...args) => moves.push(args),
-    rowKind: key => key.startsWith("priority") ? "project-priority" : "ordinary",
-  });
-  const rows = ["priority-a", "priority-b", "chat"];
-  assert.equal(start("project:1", rows, "chat"), false);
-  assert.equal(start("project:1", rows), true);
-  responder.onPanResponderGrant(event(100));
-  responder.onPanResponderRelease();
-  assert.deepEqual(moves, [["priority-a", "priority-b", false]]);
-  assert.deepEqual(saved, []);
+test("pinned workspaces and chats reorder through their pins in manual and automatic sorts alike", () => {
+  for (const canDragSessions of [true, false]) {
+    const { input, writes } = channelInput({ canDragSessions, isChatPin: (key) => key.startsWith("chat") });
+    const channels = createSidebarChannels(input);
+    const { layout, drop } = mountDrag(channels.resolveChannel);
+    const project = rowBandGroup("project:1", "pinned");
+    const workspace = rowBandGroup("w", "pinned");
+    layout(project, ["priority-a", "priority-b"]);
+    layout(workspace, ["chat-b", "chat-a"], 100);
+    layout(rowBandGroup("project:1", "normal"), ["x", "y"], 200);
+    assert.equal(drop(project, "priority-a", 40), true);
+    assert.equal(drop(workspace, "chat-b", 40), true);
+    // Workspace priorities show oldest first, chats newest first; the move addresses the reversed display.
+    assert.deepEqual(plain(writes), [["moveLevelPin", "priority-a", "priority-b", false], ["moveLevelPin", "chat-b", "chat-a", true]]);
+    assert.equal(channels.canMove(rowBandGroup("project:1", "normal")), canDragSessions);
+  }
+});
+
+test("the primary chat, closed groups and focus frames never move", () => {
+  const channels = createSidebarChannels(channelInput().input);
+  assert.equal(channels.resolveChannel(rowBandGroup("w", "locked")), null);
+  assert.equal(channels.resolveChannel(rowBandGroup("closed:w", "normal")), null);
+  assert.equal(channels.resolveChannel(rowBandGroup("focus", "normal")), null);
+  assert.equal(channels.resolveChannel("unknown"), null);
 });

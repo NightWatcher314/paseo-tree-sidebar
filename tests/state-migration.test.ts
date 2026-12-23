@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getProjectOrder, setProjectOrder } from "../shared/project-order.ts";
+import { getProjectOrder, setHostOrder, setProjectOrder } from "../shared/project-order.ts";
 
 const oldData = '{"order":["old"],"nodes":{"group":["child"]}}';
 const newData = '{"order":["new"],"nodes":{}}';
@@ -29,7 +29,8 @@ for (const scenario of ["migrate", "existing", "empty"] as const) {
       const handlers = new Map();
       registerProjectOrder({ handle: (rpc: unknown, handler: unknown) => handlers.set(rpc, handler) } as never);
       const result = await handlers.get(getProjectOrder)({});
-      assert.deepEqual(result, scenario === "migrate" ? { ...JSON.parse(oldData), hiddenProjects: [] } : scenario === "existing" ? { ...JSON.parse(newData), hiddenProjects: [] } : { order: [], nodes: {}, hiddenProjects: [] });
+      const loaded = { hiddenProjects: [], hosts: [] };
+      assert.deepEqual(result, scenario === "migrate" ? { ...JSON.parse(oldData), ...loaded } : scenario === "existing" ? { ...JSON.parse(newData), ...loaded } : { order: [], nodes: {}, ...loaded });
       if (scenario === "empty") {
         await assert.rejects(readFile(current), { code: "ENOENT" });
         await handlers.get(setProjectOrder)({ order: ["first"] });
@@ -58,11 +59,17 @@ test("project order: a file with hiddenProjects keeps it through reads and order
     const { registerProjectOrder } = await import(`../server/project-order.ts?scenario=${"hidden"}`);
     const handlers = new Map();
     registerProjectOrder({ handle: (rpc: unknown, handler: unknown) => handlers.set(rpc, handler) } as never);
-    assert.deepEqual(await handlers.get(getProjectOrder)({}), { order: ["o"], nodes: {}, hiddenProjects: hidden });
+    assert.deepEqual(await handlers.get(getProjectOrder)({}), { order: ["o"], nodes: {}, hiddenProjects: hidden, hosts: [] });
     await handlers.get(setProjectOrder)({ order: ["n"] });
     assert.deepEqual(JSON.parse(await readFile(current, "utf8")), { order: ["n"], nodes: {}, hiddenProjects: hidden });
-    // An older client's schema default: output parsing fills in [] when the field is absent.
-    assert.deepEqual(getProjectOrder.output.parse({ order: [], nodes: {} }).hiddenProjects, []);
+    // Host order is saved beside the project order and kept through other edits.
+    assert.deepEqual(await handlers.get(setHostOrder)({ hosts: ["h2", "h1"] }), { hosts: ["h2", "h1"] });
+    await handlers.get(setProjectOrder)({ order: ["m"] });
+    assert.deepEqual(JSON.parse(await readFile(current, "utf8")), { order: ["m"], nodes: {}, hiddenProjects: hidden, hosts: ["h2", "h1"] });
+    // An older server's output: parsing fills in [] when a field is absent.
+    const older = getProjectOrder.output.parse({ order: [], nodes: {} });
+    assert.deepEqual(older.hiddenProjects, []);
+    assert.deepEqual(older.hosts, []);
   } finally {
     if (previous === undefined) delete process.env.PASEO_HOME;
     else process.env.PASEO_HOME = previous;

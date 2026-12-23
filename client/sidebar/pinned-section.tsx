@@ -4,7 +4,7 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { PINNED_GUTTER } from "../../shared/sidebar-settings";
 import type { buildPinLayout, PinItem } from "../../shared/pin-layout";
 import { PinGroupBlock, type PinGroupControls } from "./pin-group";
-import { pinMembersGroup } from "./use-sidebar-drag";
+import { pinMembersGroup } from "./drag-channels";
 import { PinnedTreeRow } from "../tree/node";
 import { PINNED_GROUP, type Ctx } from "../tree/context";
 import { extText } from "./ext-strings";

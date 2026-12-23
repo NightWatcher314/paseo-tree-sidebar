@@ -156,7 +156,7 @@ test("automatic order keeps local pins newest first, then the main chat, without
   const projected = view(...pins);
   const order = levelPinRanks(pins, input.agentWorkspace);
   const meta = new Map([["c", { createdMs: 2, lastPromptMs: 2, lastActivityMs: 2 }]]);
-  const nodes = hoistLevelPins(sortTreeNodesByMode(projected[0]!.roots, "last_prompt", meta), order, false);
+  const nodes = hoistLevelPins(sortTreeNodesByMode(projected[0]!.roots, "last_prompt", meta), order);
   assert.deepEqual(keys(nodes), ["solo", "w"]);
   assert.deepEqual(keys(nodes[1]!.children), ["d", "b", "a", "c"]);
   assert.deepEqual(keys(projected[0]!.roots[0]!.children), ["d", "b", "a", "c"]);
@@ -169,7 +169,7 @@ test("last activity ranks independent chats by their own branches without changi
     const meta = new Map([...times, ["w", Math.max(...times.values())] as const].map(([key, n]) =>
       [key, { lastActivityMs: n, lastPromptMs: 0, createdMs: 1 }]));
     const roots = hoistLevelPins(sortTreeNodesByMode(base[0]!.roots, "last_activity", meta),
-      levelPinRanks(pinned, input.agentWorkspace), false);
+      levelPinRanks(pinned, input.agentWorkspace));
     const workspace = roots[0]!;
     assert.ok(workspace.kind === "workspace" && workspace.key === "w" && workspace.primaryAgentKey === "a");
     const projection = workspaceRows([{ projectKey: "p", roots }], new Map(), key => pinned.includes(key),
@@ -193,7 +193,7 @@ test("an unrelated resume preserves the rendered order of a sorted multi-chat pr
   const stamp = (n: number) => ({ createdMs: n, lastPromptMs: n, lastActivityMs: n });
   const meta = new Map([["b", stamp(1)], ["c", stamp(2)]]);
   const render = (source = base[0]!, pins: string[] = []) => reuse(source, hoistLevelPins(
-    sortTreeNodesByMode(source.roots, "last_prompt", meta), levelPinRanks(pins, input.agentWorkspace), false,
+    sortTreeNodesByMode(source.roots, "last_prompt", meta), levelPinRanks(pins, input.agentWorkspace),
   ));
   const before = render();
   assert.deepEqual(keys(before.roots[0]!.children), ["main", "c", "b"]);
@@ -235,9 +235,7 @@ test("pin gestures retain hidden entries and cannot revive removed rows or move 
   assert.equal(inside.topPins, state.topPins);
   const { base, input } = tree([["a", "w"], ["x", "w", "a"], ["y", "w", "a"]]);
   const order = levelPinRanks(inside.levelPins, input.agentWorkspace);
-  for (const manual of [true, false]) {
-    assert.deepEqual(keys(hoistLevelPins(base[0]!.roots, order, manual)[0]!.children), ["x", "y", "a"]);
-  }
+  assert.deepEqual(keys(hoistLevelPins(base[0]!.roots, order)[0]!.children), ["x", "y", "a"]);
 });
 
 test("project pin and sidebar pin are independent for blank, compact and grouped workspaces", () => {

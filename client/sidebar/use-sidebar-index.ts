@@ -10,6 +10,7 @@ import {
   type SearchRowMeta,
 } from "../../shared/sidebar-logic";
 import { quantizeActivityMs } from "../../shared/sidebar-perf";
+import { sortNeeds } from "../../shared/ordered-list";
 import { workspaceCustomTitle, workspaceRowLabel } from "../workspace-naming";
 
 const SEP = "\u001f";
@@ -35,8 +36,7 @@ export function useSidebarIndex({
   projectSortMode?: SidebarSortMode;
   agentStatus?: ReadonlyMap<string, { readonly historySortMs?: number }>;
 }): ReadonlyMap<string, NodeMeta> {
-  const needTimestamps = sortMode !== "manual" || projectSortMode !== "manual";
-  const needActivity = sortMode === "last_activity" || projectSortMode === "last_activity";
+  const { timestamps: needTimestamps, activity: needActivity } = sortNeeds([sortMode, projectSortMode]);
 
   // Manual mode never subscribes to timestamps (where returns false -> constant []).
   const workspaceGroups = useWorkspaces({

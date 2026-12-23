@@ -146,7 +146,7 @@ test("closed groups are lazy, capped, shared with pins, and bypassed during sear
     pinnedScope: false, groupOpen, groupCaps,
     closedPartitions: new Map([["parent", { closed: list, regular: [] }]]),
     nodeOpen: new Map([["parent", true]]), agentWorkspace: new Map(), agentRefs: new Map(),
-    lanes: new Map(), activeNodeChild: new Map(), workspaceTerminals: new Map(), settings: {},
+    lanes: new Map(), activeNodeChild: new Map(), workspaceTerminals: new Map(), settings: {}, levelPinned: new Map(),
     g: { slotX: () => 0 }, expandGroupBatch: (key: string) => batches.push(key),
   };
   const root = (pinnedScope = false, filtering = false) =>

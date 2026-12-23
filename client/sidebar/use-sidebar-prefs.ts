@@ -252,13 +252,20 @@ export interface SidebarCollapseController {
   /** Workspace pins carry the sidebar or project scope. Agent refs stay in their workspace. */
   setPins(keys: readonly string[], pinned: boolean): void;
   setMainChat(workspaceKey: string, agentKey: string | null): void;
-  movePin(key: string, neighbor: string, after: boolean): void;
+  /** `after` refers to the displayed order. `visibleOrder` lists the loose top pins as shown. */
+  movePin(key: string, neighbor: string, after: boolean, visibleOrder?: readonly string[]): void;
   editPinGroups(action: PinGroupAction): void;
   /** Project pins use the project order key. They never change the manual project order. */
   isProjectPinned(projectKey: string): boolean;
   toggleProjectPin(projectKey: string): void;
   moveProjectPin(key: string, neighbor: string, after: boolean): void;
   setProjectPins(keys: readonly string[]): void;
+  /** Host pins use server ids, stored and shown in the same order. */
+  toggleHostPin(hostId: string): void;
+  moveHostPin(hostId: string, neighbor: string, after: boolean): void;
+  setHostPins(hostIds: readonly string[]): void;
+  setLevelPins(keys: readonly string[]): void;
+  setTopPinOrder(keys: readonly string[]): void;
 }
 
 /** A new search starts expanded. Only explicit pin actions go back to the saved controller. */
@@ -409,7 +416,8 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean, agentWorks
     [commit],
   );
   const movePin = useCallback(
-    (key: string, neighbor: string, after: boolean) => commit({ type: "move-scoped-pin", key, neighbor, after }),
+    (key: string, neighbor: string, after: boolean, visibleOrder?: readonly string[]) =>
+      commit({ type: "move-scoped-pin", key, neighbor, after, ...(visibleOrder ? { visibleOrder: [...visibleOrder] } : {}) }),
     [commit],
   );
   const editPinGroups = useCallback((action: PinGroupAction) => {
@@ -428,10 +436,19 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean, agentWorks
     [commit],
   );
 
+  const toggleHostPin = useCallback((hostId: string) => commit({ type: "toggle-host-pin", hostId }), [commit]);
+  const moveHostPin = useCallback(
+    (hostId: string, neighbor: string, after: boolean) => commit({ type: "move-host-pin", hostId, neighbor, after }),
+    [commit],
+  );
+  const setHostPins = useCallback((hostIds: readonly string[]) => commit({ type: "set-host-pins", hostIds: [...hostIds] }), [commit]);
+  const setLevelPins = useCallback((keys: readonly string[]) => commit({ type: "set-level-pins", keys: [...keys] }), [commit]);
+  const setTopPinOrder = useCallback((keys: readonly string[]) => commit({ type: "set-top-pin-order", keys: [...keys] }), [commit]);
+
   return useMemo(
     () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
-      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins }),
+      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder }),
     [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
-      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins],
+      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder],
   );
 }

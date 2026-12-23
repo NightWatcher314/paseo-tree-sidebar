@@ -20,10 +20,10 @@ import {
   IDLE_CONTINUES,
   EMPTY_MID_TRAIL,
 } from "./context";
-import { DragItem, Row, titleStyle, FoldGlyph, Glyph, HoverButton, SOLID_PIN_SVG, useDragSource, useRowHover } from "./row";
+import { DragItem, Row, titleStyle, FoldGlyph, Glyph, HoverButton, useDragSource, useRowHover } from "./row";
 import { SessionBatchRow } from "./batch-row";
 import { Node } from "./node";
-import { headingIconSize, SectionHeading } from "./section-heading";
+import { HeadingPin, headingIconSize, SectionHeading } from "./section-heading";
 
 const DEFAULT_PROJECT_INDEX = { index: 0, last: 0 } as const;
 
@@ -73,7 +73,9 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
   const showInactiveBatchRow =
     open && inactiveOpen && cappedInactive !== null && (cappedInactive.hiddenCount > 0 || cappedInactive.canCollapse);
   const hasVisibleBody = visibleRoots.length > 0 || showBatchRow || inactive.length > 0 || (open && empty);
-  const projectsGroup = ctx.projectsGroup(project.projectKey);
+  // Pinned and unpinned projects are separate drag bands.
+  const pinned = useKeyed(ctx.projectPinned, ctx.compact ? "" : project.projectKey) === true;
+  const projectsGroup = ctx.projectsGroup(project.projectKey, pinned);
   const target = useMemo(() => ({ group: projectsGroup, key: project.projectKey }), [projectsGroup, project.projectKey]);
   const group = ctx.rootGroup(project.projectKey);
   const railStart = g.rowMinHeight / 2 + (ctx.settings.showProjectIcons && !chat ? headingIconSize(g) / 2 + 2 : 8);
@@ -308,7 +310,7 @@ export const ProjectRow = memo(function ProjectRow({
       },
     },
     // Pinned projects reorder among themselves in every sort mode.
-    ...(ctx.canDragProjects !== false || (pinned && ctx.canReorderPinnedProjects !== false)
+    ...(ctx.canMoveItem(ctx.projectsGroup(reference.key, pinned))
       ? [
           {
             id: "move-up",
@@ -403,33 +405,8 @@ export const ProjectRow = memo(function ProjectRow({
           g={g} p={p}
         />
         {/* Follows the title, so the trailing marks and buttons keep their slots. */}
-        {ctx.compact || ctx.selectionActive ? (
-          pinned ? (
-            <View pointerEvents="none">
-              <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={p.accent} />
-            </View>
-          ) : null
-        ) : pinned || (hovered && !hide.confirming) ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={pinned ? t("unpinProject") : t("pinProject")}
-            accessibilityState={{ selected: pinned }}
-            hitSlop={4}
-            onPress={(e) => { e?.stopPropagation?.(); ctx.guard(() => ctx.toggleProjectPin(reference.key))(); }}
-            style={({ pressed, hovered: over }: { pressed: boolean; hovered?: boolean }) => ({
-              width: 20, height: g.titleLine, borderRadius: 5, alignItems: "center", justifyContent: "center",
-              backgroundColor: pressed || over ? p.pressed : "transparent",
-            })}
-          >
-            {({ hovered: over }: { pressed: boolean; hovered?: boolean }) => (
-              // Keep the pointer target stable while the glyph changes.
-              <View pointerEvents="none">
-                {pinned && !over ? <Icon icon={{ svg: SOLID_PIN_SVG }} size={12} color={p.accent} />
-                  : <Icon name={pinned ? "PinOff" : "Pin"} size={12} color={pinned || over ? p.foreground : p.muted} />}
-              </View>
-            )}
-          </Pressable>
-        ) : null}
+        <HeadingPin pinned={pinned} hovered={hovered && !hide.confirming} label={pinned ? t("unpinProject") : t("pinProject")}
+          onPress={ctx.compact || ctx.selectionActive ? undefined : ctx.guard(() => ctx.toggleProjectPin(reference.key))} g={g} p={p} />
       </Pressable>
       <Pressable
         accessibilityRole="button"

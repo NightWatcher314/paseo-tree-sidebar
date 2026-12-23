@@ -258,14 +258,26 @@ See [sidebar benchmarks](sidebar-benchmark.md) for the built-in comparison and l
   Apply the corresponding manual sort mode after acknowledgement. If this second operation
   fails, keep the order and explain how to activate it. Pin placement updates both fields in
   one settings revision. No settings migration is required.
+- Every sibling list (hosts, projects, workspaces, chats) is ordered by `orderBandList` in
+  `shared/ordered-list.ts`: Locked anchors, then Pinned items in their explicit order, then Normal
+  items in a manual or strategy order. A pinned band ignores the sort mode and never takes a manual
+  slot. `SORT_STRATEGIES` declares the data each sort mode needs.
+- `useSidebarDrag` knows geometry and gestures only. Each drag group is one band, encoded in
+  `client/sidebar/drag-channels.ts` (`hosts:<band>`, `projects:<host>:<band>`,
+  `rows:<parent group>:<band>`, `pinned`, `pin-groups`, `pin-members:<id>`), and
+  `createSidebarChannels` resolves it to a channel with `canReorder` and `onDrop`. Move up / Move
+  down go through the same channel, so both share permissions and slot rules. A view change that
+  disables the active channel cancels the drag.
 - On desktop, take the original web rectangles at drag grant before applying transforms.
-  `mergeVisibleOrder` preserves the slots for rows outside the visible page. An Inactive
-  group reads its own `idle:<projectKey>` order before capping. Loose workspace pins and
-  local chat pins move relative to a neighbor in the same list. The daemon applies
-  `move-scoped-pin` to the latest saved list and skips a stale gesture after an unpin.
-  Native-only workspace pins retain their native order. Compact layouts use menus.
-- Project pins (`pinnedProjects` in `sidebar-state.json`) are separate from `project-order.json`.
-  `hoistPinnedProjects` lifts them after the sort mode and before host sections. Its input is
-  stabilized by value, so a fold never reorders the forest. Drags and Move up/down stay within the
-  pinned or unpinned projects of a host. Unpinned moves treat pinned slots like hidden ones. The
-  order editor shows pins as their own group and Reset leaves them alone.
+  `mergeVisibleOrder` preserves the slots for rows outside the visible page. Normal rows merge into
+  their manual order rebuilt before pins are lifted, so pinned rows keep their saved slots. An
+  Inactive group reads its own `idle:<projectKey>` order before capping. Pinned workspaces, chats
+  and loose top pins move relative to a neighbor in their band through `move-scoped-pin`, in every
+  sort mode. The daemon applies it to the latest saved list and skips a stale gesture after an
+  unpin. Native-only top pins are saved at the oldest end in displayed order (`visibleOrder`) before
+  they move. The primary chat is a locked band. Compact layouts use menus.
+- Project pins (`pinnedProjects`) and host pins (`pinnedHosts`) in `sidebar-state.json` are separate
+  from `project-order.json`, which keeps the manual project order and, under `hosts`, the manual host
+  order. Pinned lists are stabilized by value, so a fold never reorders the forest. Drags and Move
+  up/down stay within the pinned or unpinned band of a host. Unpinned moves treat pinned slots like
+  hidden ones. The order editor shows project pins as their own group and Reset leaves them alone.
