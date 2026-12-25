@@ -169,7 +169,10 @@ Before merging any client change:
   change or unmount invalidates pending checks. A new snapshot of the same target stays valid.
 - `ranksWorkspaceChats` gives independent roots their own positions in Last activity order.
   Count roots before promoting workers or pins. A workspace title keeps its original destination.
-  The main row owns its task subscription while visible, and the folded title takes it back.
+  A separately listed main chat owns its task subscription while visible. `MainWorkBridge`
+  shares its entries with the title through a keyed store local to that workspace copy.
+  The title takes over when the chat is folded or paged out. Only the title capsule
+  subtracts the main chat from descendant counts. Keep the full summary for all other consumers.
 - Outside search and that activity order, `workspaceRows` merges an unpinned direct main chat
   without children into its workspace title. Resolve the main chat for `useRunning` even when folded. Derive
   counts and the calendar from all entries before limiting the visible rows. Dispatch shortcuts

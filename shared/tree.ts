@@ -69,6 +69,7 @@ export interface ProjectTree {
 /** Workspaces a root dispatched into, following chained dispatches once each. */
 export function linkedTargets(root: TreeNode, resolve: (key: string) => TreeNode | undefined): TreeNode[] {
   const seen = new Set([root.key]);
+  if (root.kind === "agent" && root.panelWorkspace) seen.add(root.panelWorkspace);
   const out: TreeNode[] = [];
   const pending = [...(root.linkedWorkspaces ?? [])];
   while (pending.length) {

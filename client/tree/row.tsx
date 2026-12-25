@@ -11,9 +11,9 @@ import { HOVER_ACTIONS, type HoverAction, type SidebarGeometry } from "../../sha
 import { type NodeDescendantSummary } from "../../shared/sidebar-perf";
 import { CountedMark, StatusGlyph, StatusRing } from "../marks";
 import { selectionColors, type Palette } from "../look";
-import { capsuleCounts } from "../../shared/session-status";
+import { capsuleCounts, capsuleSummaryForNode } from "../../shared/session-status";
 import { leadingActivity } from "../../shared/workspace-activity";
-import { useKeyed } from "../keyed-store";
+import { EMPTY_KEYED_STORE, useKeyed } from "../keyed-store";
 import { ContextMenuArea, type ContextMenuItem } from "../sidebar/context-menu";
 import { extText } from "../sidebar/ext-strings";
 import { sidebarText } from "../sidebar-strings";
@@ -539,7 +539,7 @@ export function RowCapsule({
   node,
   open,
   mainVisible,
-  summary,
+  summary: descendants,
   running,
   ctx,
 }: {
@@ -550,11 +550,15 @@ export function RowCapsule({
   running: RunningBadge | null;
   ctx: Ctx;
 }) {
-  const nested = summary?.totalCount ?? 0;
+  const nested = node.children.length > 0;
+  const primary = node.kind === "workspace" ? node.primaryAgentKey : undefined;
+  const bucket = useKeyed(ctx.agentBuckets ?? EMPTY_KEYED_STORE, primary ?? "");
+  const summary = useMemo(() => capsuleSummaryForNode(node, descendants, bucket), [node, descendants, bucket]);
   const linkOwner = node.kind === "agent" ? node.panelWorkspace : undefined;
   const linked = useKeyed(ctx.linkedActivity, ctx.filtering ? "" : linkOwner ?? node.key);
   const counted = summary && linked ? {
     ...summary,
+    totalCount: summary.totalCount + linked.runningCount + linked.needsCount + linked.failedCount,
     runningCount: summary.runningCount + linked.runningCount,
     needsCount: summary.needsCount + linked.needsCount,
     failedCount: summary.failedCount + linked.failedCount,
@@ -608,10 +612,11 @@ export function SessionCapsule({
   const { t } = useTranslation(extText);
   const { total, busy, needs, failed, waiting, unread } = capsuleCounts(summary, running);
   const workspace = source?.node.kind === "workspace" && !!source.node.primaryAgentKey;
-  // A separate chat can have only shortcuts below it. They open with the row but never count as work.
-  const foldCount = total + (source?.running?.tabCount ?? 0) || source?.node.linkedWorkspaces?.length || 0;
-  const details = useCapsulePopover(total ? source : undefined, () => workspace
-    ? t("workspaceActivityTitle", { n: summary?.totalCount ?? 0 })
+  // A pinned main chat or dispatch shortcuts can be the only rows left to unfold.
+  const foldCount = total + (source?.running?.tabCount ?? 0) || source?.node.children.length || source?.node.linkedWorkspaces?.length;
+  const chats = workspace ? summary?.totalCount : undefined;
+  const details = useCapsulePopover(total ? source : undefined, () => chats
+    ? t("workspaceActivityTitle", { n: chats })
     : t("capsuleDetailsTitle", { n: total }));
   if (!foldCount) return null;
   const marks = leadingActivity({ needs_input: needs, failed, attention: unread, running: busy, waiting });
@@ -652,7 +657,7 @@ export function SessionCapsule({
   for (const mark of marks ?? []) {
     const status = t(mark.bucket === "needs_input" ? "workspaceWaiting" : mark.bucket === "failed" ? "workspaceFailed" :
       mark.bucket === "attention" ? "filterStatusUnread" : mark.bucket === "running" ? "filterStatusRunning" : "filterStatusWaiting");
-    labels.push(t(workspace ? "chatActivityCount" : "itemActivityCount", { n: mark.count, status }));
+    labels.push(t(chats ? "chatActivityCount" : "itemActivityCount", { n: mark.count, status }));
   }
   if (scheduled) labels.push(t("scheduledCount", { n: scheduled }));
   const button = (
@@ -660,7 +665,7 @@ export function SessionCapsule({
       {...details?.trigger}
       accessibilityRole="button"
       accessibilityLabel={labels.filter(Boolean).join(" · ")}
-      accessibilityHint={workspace ? t("viewActivity") : undefined}
+      accessibilityHint={workspace && total ? t("viewActivity") : undefined}
       aria-expanded={open}
       accessibilityState={{ expanded: open }}
       hitSlop={compact ? 10 : 6}

@@ -12,8 +12,22 @@ export interface ScheduledDetail extends ScheduledTask {
   readonly entry?: Extract<RunningEntry, { type: "background" }>;
 }
 
-/** The same population as capsuleCounts: every descendant, this agent's own work, and urgent
- * sessions in the workspaces it dispatched into. */
+/** The detail list and its subscriptions skip the title chat but follow its children. */
+export function visitCapsuleChats(
+  parent: TreeNode,
+  resolve: (key: string) => TreeNode | undefined,
+  visit: (node: TreeNode, linked: boolean) => void,
+) {
+  const primary = parent.kind === "workspace" ? parent.primaryAgentKey : undefined;
+  function walk(node: TreeNode, linked: boolean) {
+    if (!node.contextOnly && !(node.kind === "agent" && node.key === primary)) visit(node, linked);
+    for (const child of node.children) walk(child, linked);
+  }
+  for (const child of parent.children) walk(child, false);
+  for (const target of linkedTargets(parent, resolve)) walk(target, true);
+}
+
+/** Other chats, the title chat's own work and urgent sessions in dispatch targets. */
 export function groupCapsuleItems(
   parent: TreeNode,
   bucket: (agentKey: string) => SidebarBucket | undefined,
@@ -28,10 +42,10 @@ export function groupCapsuleItems(
   let idle = 0;
   let ended = 0;
 
-  function visit(node: TreeNode) {
-    if (node.contextOnly) return node.children.forEach(visit);
+  visitCapsuleChats(parent, resolve, (node, linked) => {
     const agentKey = node.kind === "agent" ? node.key : node.agentKey;
     const status = agentKey ? bucket(agentKey) : undefined;
+    if (linked && status !== "running" && status !== "needs_input" && status !== "failed") return;
     if (agentKey && status && status !== "done") {
       groups[status].push({ kind: "session", key: node.key, node, agentKey });
     } else if (agentKey && closed(agentKey)) {
@@ -39,19 +53,7 @@ export function groupCapsuleItems(
     } else {
       idle++;
     }
-    node.children.forEach(visit);
-  }
-  parent.children.forEach(visit);
-  // Dispatched workspaces belong to their own project. List only what needs a look.
-  function visitLinked(node: TreeNode) {
-    const agentKey = node.contextOnly ? null : node.kind === "agent" ? node.key : node.agentKey;
-    const status = agentKey ? bucket(agentKey) : undefined;
-    if (agentKey && (status === "running" || status === "needs_input" || status === "failed")) {
-      groups[status].push({ kind: "session", key: node.key, node, agentKey });
-    }
-    node.children.forEach(visitLinked);
-  }
-  linkedTargets(parent, resolve).forEach(visitLinked);
+  });
   // Folded chats have directory data only. An expanded chat can also supply the live task.
   const parentKey = parent.kind === "agent" ? parent.key : parent.agentKey ?? parent.primaryAgentKey;
   const scheduled: ScheduledDetail[] = [];

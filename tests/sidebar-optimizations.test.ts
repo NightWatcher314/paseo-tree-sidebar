@@ -1277,6 +1277,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
 
   test("AgentRow skips useWorkspace and WorkspaceRow without rootAgent skips useAgent", () => {
     let indicator = "running";
+    let confirmingWorkspace = false;
     let useWorkspaceCalls = 0;
     let useAgentCalls = 0;
     const { AgentRow, WorkspaceRow } = loadClient<Any>("client/tree/session-rows.tsx", [], {
@@ -1297,7 +1298,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
         },
         "@getpaseo/plugin/client/ui": { Icon: "Icon", copyText: async () => {}, useToast: () => ({ show() {}, error() {} }) },
         "../workspace-naming": { workspaceCustomTitle: () => null, workspaceRowLabel: () => "Workspace" },
-        "../archive": { ArchiveModal: "ArchiveModal", useArchive: () => ({ confirming: false, pending: false, begin() {}, cancel() {}, confirm() {} }) },
+        "../archive": { ArchiveModal: "ArchiveModal", useArchive: (target: Any) => ({ confirming: confirmingWorkspace && target?.kind === "workspace", pending: false, begin() {}, cancel() {}, confirm() {} }) },
         "../rename": { RenameModal: "RenameModal", renameFallback: () => ({ kind: "folder", name: "repo" }), useAgentRename: () => ({ available: true, editing: false, begin() {} }), useCarrierRename: () => ({ available: true, editing: false, begin() {} }) },
         "../keyed-store": { useKeyed: (store: Any, key: string) => store.get(key) },
         "../marks": { ProviderMark: "ProviderMark", StatusMark: "StatusMark", WorktreeBadge: "WorktreeBadge", WorktreeBar: "WorktreeBar", WorktreeBranchText: "WorktreeBranchText", WorktreeMark: "WorktreeMark", isAgentTurnActive: () => false },
@@ -1494,6 +1495,9 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     };
     assert.equal(unreadAction(grouped), undefined, "busy workspace");
     indicator = "done";
+    ctx.agentBuckets = new Map([[agentKey, "waiting"]]);
+    assert.equal(unreadAction(grouped), undefined, "the main chat is still waiting");
+    ctx.agentBuckets = EMPTY_KEYED_STORE;
     unreadAction(grouped).onPress();
     unreadAction({ ...empty, agentKey }).onPress();
     assert.deepEqual(marked, ["ws1", "ws1"]);
@@ -1511,17 +1515,40 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     assert.equal(unreadAction(grouped), undefined);
     indicator = "running";
 
+    const marks = (node: Any) => findAll(header(node).children(false), el => el.type === "StatusMark").map(el => el.props.bucket);
+    assert.deepEqual(marks(grouped), [], "a cold main chat cannot borrow a child's running state");
+    assert.deepEqual(marks(empty), ["running"]);
+    assert.deepEqual(marks({ ...empty, agentKey }), ["running"]);
+    confirmingWorkspace = true;
+    ctx.descendantSummary = new Map([[wsKey, { totalCount: 2 }]]);
+    ctx.filtering = true;
+    ctx.searchSummary = new Map([[wsKey, { totalCount: 1 }]]);
+    const modal = findAll(unwrap(WorkspaceRow({ ...props, node: grouped, ctx })), el => el.type === "ArchiveModal")[0]!;
+    assert.equal(modal.props.descendants, 2);
+    ctx.filtering = false;
+    confirmingWorkspace = false;
+
     // A busy workspace and hidden descendants never replace a session's own mark.
     ctx.descendantSummary = { get: () => ({ totalCount: 2, runningCount: 1 }) };
     for (const open of [true, false]) {
-      for (const own of ["done", "waiting", "running", "needs_input", "failed"]) {
+      for (const own of ["done", "waiting", "running", "needs_input", "failed", "attention"]) {
         ctx.agentBuckets = { get: (key: string) => key === agentKey ? own : undefined };
-        const props = { open, depth: 0, lane: null, runningBadge: null, ctx };
+        const props = { open, depth: 0, lane: null, runningBadge: null, ctx, dragTarget: { group: "rows:w:normal", key: "row" } };
         for (const row of [
+          WorkspaceRow({ ...props, node: grouped, mergedMain: agentKey }),
+          WorkspaceRow({ ...props, node: { ...grouped, multipleRoots: true } }),
+          WorkspaceRow({ ...props, node: grouped, ctx: { ...ctx, pinnedScope: true } }),
+          WorkspaceRow({ ...props, node: { ...grouped, children: [main] } }),
           WorkspaceRow({ ...props, node: { kind: "workspace", key: wsKey, agentKey, children: [] } }),
           AgentRow({ ...props, node: { kind: "agent", key: agentKey, children: [] } }),
         ]) {
-          const body = findAll(unwrap(row), (el) => el.type === "Row")[0]!.props.children(false);
+          const content = rowProps(row).children;
+          const body = content(false);
+          if (own === "needs_input" || own === "failed") {
+            const hovered = findAll(content(true), el => ["HoverActions", "StatusMark", "RowCapsule"].includes(typeName(el)));
+            assert.deepEqual(hovered.map(typeName), ["HoverActions", "StatusMark", "RowCapsule"]);
+            assert.equal(hovered[1]!.props.bucket, own);
+          }
           const marks = findAll(body, (el) => typeName(el) === "StatusMark");
           if (own === "done") assert.equal(marks.length, 0, "idle rows leave the status slot empty");
           else assert.equal(marks[0]!.props.bucket, own);
