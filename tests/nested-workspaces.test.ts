@@ -69,21 +69,19 @@ function sidebar() {
   };
   const config = { ...settings.DEFAULT_SIDEBAR_SETTINGS, sortMode: "last_activity" as settings.SidebarSortMode,
     pinnedLeaveProject: true, showPinnedSection: true, groupClosedSessions: true, defaultCollapseSubagents: true };
-  const saved: state.SidebarCollapseState = { ...state.EMPTY_COLLAPSE_STATE, nestedWorkspaces: [] };
+  let saved: state.SidebarCollapseState = { ...state.EMPTY_COLLAPSE_STATE, nestedWorkspaces: [] };
   const nodes: Record<string, readonly string[]> = {};
   const writes: [string, readonly string[]][] = [];
   let focusKey: string | undefined;
   let resolve: ReturnType<typeof channels.createSidebarChannels>["resolveChannel"];
   let visible: string[] = [];
   const handle = {
-    state: saved, isGroupOpen: () => false, isProjectOpen: () => true,
+    get state() { return saved; }, isGroupOpen: () => false, isProjectOpen: () => true,
     isNodeOpen: (key: string) => saved.expandedNodes.includes(key),
-    setPins: (keys: string[], pinned: boolean) => Object.assign(saved, state.applySidebarAction(saved, { type: "set-pins", keys, pinned })),
-    setWorkspaceNesting: (key: string, nested: boolean) => {
-      saved.nestedWorkspaces = state.applySidebarAction(saved, {
-        type: "set-workspace-nesting", workspaceKey: key, nested,
-      }).nestedWorkspaces;
+    setPins: (keys: string[], pinned: boolean) => {
+      saved = state.applySidebarAction(saved, { type: "set-pins", keys, pinned });
     },
+    setWorkspaceLayout: (action: state.SidebarAction) => { saved = state.applySidebarAction(saved, action); },
   };
   const keyed = loadClient("client/keyed-store.ts", [], { react, modules: { "../shared/sidebar-perf": perf } });
   const context = loadClient("client/tree/context.ts");
@@ -144,7 +142,7 @@ function sidebar() {
   const ui = mount(NestedSidebar, view);
   const props = (name: string) => findAll(ui.tree(), el => el.type === name)[0]!.props;
   return {
-    config, saved, nodes, writes, agents, spaces, tabs, live, terminals, props, update: () => ui.update(view),
+    config, get saved() { return saved; }, nodes, writes, agents, spaces, tabs, live, terminals, props, update: () => ui.update(view),
     header: () => props("Header"), rows: () => props("Project").project.roots as tree.TreeNode[],
     ctx: () => props("Project").ctx, visible: () => plain(visible), focus: (key?: string) => { focusKey = key; ui.update(view); },
     drag: () => mountDrag(group => resolve(group)),
@@ -188,6 +186,50 @@ test("folded sidebar follows actual activity, distinct workspace refs sharing a 
   assert.deepEqual(keys(main().children), ["Notes", "Plan"]);
   assert.equal(app.ctx().nodeOpen.get("Plan"), false);
 });
+
+// The two layout options can ship independently. Exercise their composition
+// whenever the workspace tree also supports showing chats separately.
+if ("separateChatRows" in workspaces) {
+  test("nesting and separating the initiating workspace commute and preserve pin scope", () => {
+    for (const separateFirst of [true, false]) {
+      const app = sidebar();
+      const patch = app.agents.find(a => a.ref.key === "Patch")!;
+      patch.lastActivityAt = time(95);
+      patch.status = "running";
+      app.saved.levelPins = ["Notes", "Review"];
+      app.agents.find(a => a.ref.key === "Review")!.parentAgent = chatRef("Test");
+      const separate = () => app.ctx().setWorkspaceChats("Main", true);
+      const nest = () => app.ctx().setWorkspaceNesting("Fix", true);
+      for (const change of separateFirst ? [separate, nest] : [nest, separate]) {
+        change();
+        app.update();
+      }
+      assert.deepEqual(keys(app.rows()), ["Plan", "Other", "Notes"]);
+      assert.equal(app.ctx().activeProjectRoot.get("p"), "Plan");
+      assert.equal(app.ctx().nodeOpen.get("Plan"), false);
+      assert.equal(app.ctx().displaySummary.get("Plan").runningCount, 1);
+      assert.equal(app.ctx().archiveStore.get("Plan").hasActiveDescendants, false);
+      assert.equal(app.ctx().linkedActivity.get("Main"), undefined);
+      assert.equal(app.header().matchedWorkspaces, 3);
+      assert.equal(app.header().matchedChats, 7);
+      for (const mode of ["manual", "last_prompt", "last_activity"] as const) {
+        app.config.sortMode = mode;
+        app.update();
+        const plan = app.rows().find(row => row.key === "Plan")!;
+        const fix = plan.children.find(row => row.key === "Fix")!;
+        assert.equal(fix.children[0]!.key, "Review");
+        assert.equal(app.ctx().levelPinned.get("Notes"), false);
+      }
+      app.ctx().setWorkspaceNesting("Fix", false);
+      app.update();
+      assert.deepEqual(keys(app.rows()), ["Fix", "Other", "Notes", "Plan"]);
+      app.ctx().setWorkspaceChats("Main", false);
+      app.update();
+      assert.deepEqual(keys(app.rows()), ["Fix", "Other", "Main"]);
+      assert.equal(app.ctx().levelPinned.get("Notes"), true);
+    }
+  });
+}
 
 test("nesting is reversible across top-only, mirrored, project pins, filtering, focus and Inactive", () => {
   const app = sidebar();

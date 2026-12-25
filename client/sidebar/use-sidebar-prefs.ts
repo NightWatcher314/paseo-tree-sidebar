@@ -252,7 +252,7 @@ export interface SidebarCollapseController {
   /** Workspace pins carry the sidebar or project scope. Agent refs stay in their workspace. */
   setPins(keys: readonly string[], pinned: boolean): void;
   setMainChat(workspaceKey: string, agentKey: string | null): void;
-  setWorkspaceNesting(workspaceKey: string, nested: boolean): void;
+  setWorkspaceLayout(action: Extract<SidebarAction, { type: `set-workspace-${string}` }>): void;
   /** `after` refers to the displayed order. `visibleOrder` lists the loose top pins as shown. */
   movePin(key: string, neighbor: string, after: boolean, visibleOrder?: readonly string[]): void;
   editPinGroups(action: PinGroupAction): void;
@@ -418,10 +418,6 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean, agentWorks
     (workspaceKey: string, agentKey: string | null) => commit({ type: "set-main-chat", workspaceKey, agentKey }),
     [commit],
   );
-  const setWorkspaceNesting = useCallback(
-    (workspaceKey: string, nested: boolean) => commit({ type: "set-workspace-nesting", workspaceKey, nested }),
-    [commit],
-  );
   const movePin = useCallback(
     (key: string, neighbor: string, after: boolean, visibleOrder?: readonly string[]) =>
       commit({ type: "move-scoped-pin", key, neighbor, after, ...(visibleOrder ? { visibleOrder: [...visibleOrder] } : {}) }),
@@ -457,9 +453,9 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean, agentWorks
   );
 
   return useMemo(
-    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
-      setWorkspaceNesting, isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder, setPinGroups }),
-    [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
-      setWorkspaceNesting, isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder, setPinGroups],
+    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, setWorkspaceLayout: commit, movePin, editPinGroups,
+      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder, setPinGroups }),
+    [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, commit, movePin, editPinGroups,
+      isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder, setPinGroups],
   );
 }

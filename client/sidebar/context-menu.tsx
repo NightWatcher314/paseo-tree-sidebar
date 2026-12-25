@@ -10,15 +10,16 @@ export interface ContextMenuItem {
   readonly id: string;
   readonly label: string;
   readonly description?: string;
+  /** Full action description even when the visible name is shortened. */
   readonly accessibilityHint?: string;
+  readonly icon?: PluginSerializableIcon;
+  readonly disabled?: boolean;
+  readonly disabledReason?: string;
   /** Only the open menu subscribes to the referenced chat's title. */
   readonly agentTitle?: {
     ref: AgentRef;
     format(title: string): { label: string; accessibilityHint: string };
   };
-  readonly icon?: PluginSerializableIcon;
-  readonly disabled?: boolean;
-  readonly disabledReason?: string;
   readonly danger?: boolean;
   readonly separatorBefore?: boolean;
   onPress(): void;
@@ -162,17 +163,21 @@ export function ContextMenuHost({
 
   const sheet = compact || Platform.OS !== "web";
   const items = pages ? (inMore ? pages.more : pages.main) : menu.items;
-  const separator = <View style={{ height: 1, backgroundColor: p.guide, marginVertical: 4, marginHorizontal: sheet ? 0 : 4 }} />;
-  const rows = items.map((item, i) => typeof item === "string" ? (
-    <MenuNavigationRow key={item} direction={item} buttonRef={navigation} compact={sheet} p={p}
-      onPress={() => setMoreFor(inMore ? null : menu)} />
+  const divider = <View style={{ height: 1, backgroundColor: p.guide, marginVertical: 4, marginHorizontal: sheet ? 0 : 4 }} />;
+  const rows = items.map((item) => typeof item === "string" ? (
+    <Fragment key={item}>
+      {item === "more" && items.some(entry => typeof entry !== "string" && entry.description) ? divider : null}
+      <MenuNavigationRow direction={item} buttonRef={navigation} compact={sheet} p={p}
+        onPress={() => setMoreFor(inMore ? null : menu)} />
+    </Fragment>
   ) : (
     <Fragment key={item.id}>
-      {item.separatorBefore ? separator : null}
+      {item.separatorBefore ? (
+        <View style={{ height: 1, backgroundColor: p.guide, marginVertical: 4, marginHorizontal: sheet ? 0 : 4 }} />
+      ) : null}
       {item.agentTitle
         ? <AgentTitleRow item={item} title={item.agentTitle} compact={sheet} onClose={onClose} p={p} />
         : <MenuItemRow item={item} compact={sheet} onClose={onClose} p={p} />}
-      {item.description && items[i + 1] === "more" ? separator : null}
     </Fragment>
   ));
 
@@ -197,11 +202,11 @@ export function ContextMenuHost({
   }
 
   const showWebDetails = Boolean(menu.details && menu.showDetailsOnWeb);
-  const described = menu.items.some(item => item.description);
+  const described = menu.items.filter(item => item.description).length;
   const width = showWebDetails || described ? DETAIL_MENU_WIDTH : MENU_WIDTH;
   // Keep the same anchor when switching pages, including near the viewport edge.
   const rowCount = pages ? Math.max(pages.main.length, pages.more.length) : items.length;
-  const pos = clampMenuPosition(menu.x, menu.y, rowCount, width, (showWebDetails ? 72 : 0) + (described ? 60 : 0));
+  const pos = clampMenuPosition(menu.x, menu.y, rowCount, width, (showWebDetails ? 72 : 0) + described * 60);
   const rootStyle = {
     flex: 1,
     width: "100%",

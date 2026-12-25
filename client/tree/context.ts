@@ -204,10 +204,10 @@ export interface Ctx {
   /** Projects pinned above the others, keyed by `projectKey`. */
   projectPinned: KeyedStore<boolean>;
   toggleProjectPin(projectKey: string): void;
-  mainChats: KeyedStore<string | null>;
-  setMainChat(workspaceKey: string, agentKey: string | null): void;
   workspaceNesting: KeyedStore<WorkspaceNesting>;
   setWorkspaceNesting(workspaceKey: string, nested: boolean): void;
+  mainChats: KeyedStore<string | null>;
+  setMainChat(workspaceKey: string, agentKey: string | null): void;
   legacyPins: KeyedStore<boolean>;
   /** The chat folder's project, drawn as "General". */
   isChatProject(projectKey: string): boolean;

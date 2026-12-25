@@ -28,6 +28,8 @@ export interface TreeInput {
 export type TreeNode = {
   /** Search kept this row only to show the path to a matching conversation. */
   readonly contextOnly?: boolean;
+  /** Dispatch shortcuts stay with the workspace, or its main chat when shown separately. */
+  readonly linkedWorkspaces?: readonly string[];
 } & (
   | {
       readonly kind: "workspace";
@@ -38,8 +40,6 @@ export type TreeNode = {
       readonly primaryAgentKey?: string;
       /** Independent root chats, excluding workers lifted for a single initiator. */
       readonly multipleRoots?: boolean;
-      /** Dispatch links never own the other workspace or its selection. */
-      readonly linkedWorkspaces?: readonly string[];
       /** Shallow display row only. Never register a second owner or selection. */
       readonly shortcut?: true;
       readonly children: readonly TreeNode[];
@@ -54,6 +54,11 @@ export type TreeNode = {
       readonly children: readonly TreeNode[];
     }
 );
+
+/** Shortcuts share the page but have no draggable slot in the sending chat. */
+export function sessionRowKeys(rows: readonly TreeNode[] = []): string[] {
+  return rows.filter(node => node.kind !== "workspace" || !node.shortcut).map(node => node.key);
+}
 
 export interface ProjectTree {
   readonly projectKey: string;

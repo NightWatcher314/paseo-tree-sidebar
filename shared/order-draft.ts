@@ -207,12 +207,12 @@ export function orderRows(source: OrderSource, project: ProjectTree): RowLevel[]
     const slotsFor = kind === "roots" ? source.rootSlots?.(projectKey) ?? siblings : siblings;
     const all = manualRowSlots(slotsFor, orders[id], kind === "roots");
     const regular = parent && source.regularRows?.(parent.key);
-    const shown = regular && new Set(regular.map(row => row.key));
+    const visible = regular && new Set(regular.map(row => row.key));
     const movable = new Set<string>();
     let primary: string | undefined;
     for (const node of siblings) {
+      if (visible && !visible.has(node.key)) continue;
       if (pinned(node.key) || source.movedPins.has(node.key)) continue;
-      if (shown && !shown.has(node.key)) continue;
       if (kind === "roots" && inactive.has(node.key)) continue;
       if (node.kind === "agent" && node.primary) primary = node.key;
       else movable.add(node.key);

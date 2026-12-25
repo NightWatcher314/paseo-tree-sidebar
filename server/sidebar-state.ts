@@ -65,15 +65,15 @@ export function createSidebarStateStore(
     return next;
   }
 
-  // Older clients omit newer per-workspace choices and pin settings.
+  // Preserve newer preferences omitted by a legacy whole-state save.
   const write = (next: SidebarCollapseState) =>
     queued(async () => {
       const current = await read();
       return writeNow({
         ...next,
         pinGroups: next.pinGroups ?? current.pinGroups,
-        mainChats: next.mainChats ?? current.mainChats,
         nestedWorkspaces: next.nestedWorkspaces ?? current.nestedWorkspaces,
+        mainChats: next.mainChats ?? current.mainChats,
         pinnedProjects: next.pinnedProjects ?? current.pinnedProjects,
         pinnedHosts: next.pinnedHosts ?? current.pinnedHosts,
         agentPinsMigrated: next.agentPinsMigrated || current.agentPinsMigrated,

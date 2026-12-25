@@ -56,7 +56,6 @@ export interface ViewOptionsProps {
 }
 
 const row = { flexDirection: "row", alignItems: "center" } as const;
-const sortHints = { last_prompt: "inputHint", last_activity: "activityHint", manual: "manualHint" } as const;
 const pinHints = { top: "topHint", both: "bothHint", local: "localHint" } as const;
 const dayPresets = [1, 3, 7, 14] as const;
 type PressState = { pressed: boolean; hovered?: boolean };
@@ -243,13 +242,19 @@ export function ViewOptions(props: ViewOptionsProps) {
   function sortGroup(kind: "row" | "project") {
     const projects = kind === "project";
     const selected = projects ? settings.projectSortMode : settings.sortMode;
+    const sortHints = {
+      last_prompt: "inputHint", last_activity: projects ? "activityHint" : "rowActivityHint", manual: "manualHint",
+    } as const;
     return (
       <View style={{ marginTop: projects ? (short ? 4 : 7) : 0 }}>
         <View style={subline}><Text style={subtitle}>{t(kind)}</Text></View>
         {segments<SidebarSortMode>(`sidebar-sort-${kind}`, t(projects ? "projectSort" : "rowSort"), LEVEL_SORT_MODES[kind],
-          selected, (v) => t(v), (v) => onPatch(projects ? { projectSortMode: v } : { sortMode: v }),
-          (v) => t(!projects && v === "last_activity" ? "rowActivityHint" : sortHints[v]), true)}
-        {!projects && !focusedSubtree ? <Text style={note}>{t(compact ? "nestingMobile" : "nestingDesktop")}</Text> : null}
+          selected, (v) => t(v), (v) => onPatch(projects ? { projectSortMode: v } : { sortMode: v }), (v) => t(sortHints[v]), true)}
+        {!projects && !focusedSubtree ? (
+          <Text style={{ ...note, marginTop: 6, marginHorizontal: 1, lineHeight: 17 }}>
+            {t(compact ? "nestingMobile" : "nestingDesktop")}
+          </Text>
+        ) : null}
       </View>
     );
   }

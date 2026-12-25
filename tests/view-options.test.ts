@@ -87,8 +87,8 @@ test("only row activity describes nesting and the entry hint follows the input s
       assert.ok(text.includes(String(extText.resources[locale].showUnderProject)));
     }
   }
-  assert.match(String(extText.resources["zh-CN"].resetDefaultsHint), /显示位置、置顶、折叠状态和已保存的项目顺序会保留/);
-  assert.match(extText.resources.en.resetConfirmMessage, /{{n}}.*workspace’s nesting, pins, collapsed rows and saved project order/);
+  assert.match(String(extText.resources["zh-CN"].resetDefaultsHint), /显示方式、置顶、折叠状态和已保存的项目顺序会保留/);
+  assert.match(extText.resources.en.resetConfirmMessage, /{{n}}.*workspace’s layout, pins, collapsed rows and saved project order/);
 });
 
 test("three sort strategies share one bar; more wrap into a two-column grid with the same radio semantics", () => {
