@@ -53,6 +53,29 @@ function panel(
   return { events, find, press, text, radios, tree };
 }
 
+test("workspace grouping hints follow the input device and only row activity mentions folded branches", () => {
+  for (const locale of ["en", "zh-CN", "ko"] as const) {
+    const labels = viewOptionsText.resources[locale] as Record<string, string>;
+    const actions = extText.resources[locale] as Record<string, string>;
+    for (const compact of [false, true]) {
+      const { text, find } = panel({ compact }, {}, locale);
+      assert.ok(text.includes(compact ? labels.workspaceChatsMobile : labels.workspaceChatsDesktop));
+      assert.ok(text.includes(actions.separateChats) && text.includes(actions.groupChats));
+      assert.equal(find("sidebar-sort-row-last_activity").props.accessibilityHint, labels.rowActivityHint);
+      assert.equal(find("sidebar-sort-project-last_activity").props.accessibilityHint, labels.activityHint);
+      assert.notEqual(labels.activityHint, labels.rowActivityHint);
+      assert.equal(find("sidebar-sort-row-last_prompt").props.accessibilityState.checked, true);
+      assert.equal(find("sidebar-sort-project-manual").props.accessibilityState.checked, true);
+    }
+    assert.ok(actions.resetConfirmMessage.includes("{{n}}"));
+  }
+  assert.match(panel({ compact: true }).text, /长按工作区/);
+  assert.match(panel({ compact: false }).text, /右键工作区/);
+  assert.match(String(extText.resources.zh.resetConfirmMessage), /显示方式、置顶、折叠状态和已保存的项目顺序/);
+  assert.match(String(extText.resources.zh.terminalDisplayHint), /拆开工作区分组后，在主会话/);
+  assert.equal(viewOptionsText.resources.en.activityHint, "Replies and subtask progress also update the order.");
+});
+
 test("sort controls use the same order and change only one level, without navigating away", () => {
   const { radios, press, events } = panel();
   const choices = ["最近输入", "最近活动", "手动"];

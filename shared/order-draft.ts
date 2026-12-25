@@ -1,8 +1,10 @@
 // The order editor's model: every sibling list as a Pinned and a Normal band, drafts by band,
 // and the changes a draft commits. Pure: no React or Node APIs.
 import { projectPinWorkspace, type PinGroup } from "./pin-groups";
-import { mergeVisibleOrder, type NodeOrders } from "./project-order";
+import { manualRowSlots, mergeVisibleOrder, type NodeOrders } from "./project-order";
 import type { ProjectTree, TreeNode } from "./tree";
+import { sessionBand } from "./tree";
+import { workspaceChatSlots } from "./workspace-chats";
 
 export type OrderTab = "pins" | "host" | "project" | "row";
 
@@ -29,8 +31,12 @@ export interface HostSource {
 export interface OrderSource {
   /** Before search, focus and pagination. Only these projects may be edited. */
   forest: readonly ProjectTree[];
-  /** Before chat pins lift descendants out of their actual sibling lists. */
+  /** Projected sibling lists before chat pins lift descendants. */
   originalTree: readonly ProjectTree[];
+  /** Reserve the project slots of nested workspaces, even on the first edit. */
+  rootSlots?(projectKey: string): readonly TreeNode[] | undefined;
+  /** Omit merged and Closed rows from a regular sibling band. */
+  regularRows?(parent: string): readonly TreeNode[] | undefined;
   /** Stable host + root keys, including hidden projects and offline hosts. */
   baseOrder: readonly string[];
   /** The project order without a saved one. Present only when there is a saved order to reset. */
@@ -188,35 +194,43 @@ export function orderProjects({ forest, baseOrder, rootOf, hostOf, pinnedProject
 }
 
 /**
- * The selected project's levels. Normal bands follow the actual tree: a pin changes presentation,
- * never parentage. Pinned bands follow the display, where chat pins are lifted into their workspace.
+ * Normal bands usually start from the saved manual order. When a workspace header is
+ * replaced, use the same displayed siblings for the editor and its final commit.
  */
-export function orderRows(source: OrderSource, project: ProjectTree): RowLevel[] {
-  const { projectKey, roots, idle = [] } = project;
-  const orders = source.nodeOrders(projectKey);
+export function orderRows(
+  source: OrderSource, project: ProjectTree,
+  shown = source.forest.find(block => block.projectKey === project.projectKey),
+): RowLevel[] {
+  const { projectKey } = project;
+  const projected = shown?.roots.some(node => node.kind === "agent" && node.separateWorkspace) ? shown : undefined;
+  const { roots, idle = [] } = projected ?? project;
+  const saved = source.nodeOrders(projectKey);
+  const rootId = source.rootGroup(projectKey);
+  const orders = projected ? { ...saved, [rootId]: workspaceChatSlots(roots, saved[rootId]) } : saved;
   const inactive = new Set(source.inactiveKeys?.(projectKey) ?? idle.map((node) => node.key));
   const pinned = (key: string) => source.levelPinOrder.has(key) && !source.movedPins.has(key);
   const levels = new Map<string, RowLevel>();
   const add = (id: string, kind: RowLevel["kind"], siblings: readonly TreeNode[], parent?: TreeNode) => {
     // Retain temporarily absent keys in their saved positions, following orderTree's
     // default placement for fresh roots (first) and fresh children (last).
-    const saved = new Set(orders[id]);
-    const fresh = siblings.map((n) => n.key).filter((key) => !saved.has(key));
-    const all = kind === "roots" ? [...fresh, ...saved] : [...saved, ...fresh];
+    const slotsFor = kind === "roots" ? source.rootSlots?.(projectKey) ?? siblings : siblings;
+    const all = manualRowSlots(slotsFor, orders[id], kind === "roots");
+    const regular = parent && source.regularRows?.(parent.key);
+    const visible = regular && new Set(regular.map(row => row.key));
     const movable = new Set<string>();
     let primary: string | undefined;
     for (const node of siblings) {
+      if (visible && !visible.has(node.key)) continue;
       if (pinned(node.key) || source.movedPins.has(node.key)) continue;
       if (kind === "roots" && inactive.has(node.key)) continue;
-      if (node.kind === "agent" && node.primary) primary = node.key;
+      if (sessionBand(node, false) === "locked") primary = node.key;
       else movable.add(node.key);
     }
-    const keys = all.filter((key) => movable.has(key));
+    const keys = projected && kind !== "inactive" ? [...movable] : all.filter((key) => movable.has(key));
     // Older orders can put the primary chat after a peer. Keep pins and absent slots intact.
     const slots = primary ? mergeVisibleOrder(all, [primary, ...keys]) ?? all : all;
     levels.set(id, { id, kind, parent, normal: { id, keys, all: slots } });
   };
-  const rootId = source.rootGroup(projectKey);
   add(rootId, "roots", roots);
   if (inactive.size) {
     const byKey = new Map([...roots, ...idle].map((node) => [node.key, node]));
@@ -229,16 +243,15 @@ export function orderRows(source: OrderSource, project: ProjectTree): RowLevel[]
   };
   roots.forEach(collect);
 
-  const shown = source.levelPinOrder.size ? source.forest.find((block) => block.projectKey === projectKey) : undefined;
   const lift = (id: string, siblings: readonly TreeNode[], parent?: TreeNode) => {
-    const keys = siblings.filter((node) => pinned(node.key)).map((node) => node.key);
+    const keys = siblings.filter(node => sessionBand(node, pinned(node.key)) === "pinned").map(node => node.key);
     if (keys.length) {
       const level = levels.get(id) ?? { id, kind: "chats" as const, parent, normal: { id, keys: [], all: [] } };
       levels.set(id, { ...level, pinned: { id: LEVEL_PINS + id, pinned: true, keys } });
     }
     for (const node of siblings) if (node.children.length) lift(node.key, node.children, node);
   };
-  if (shown) lift(rootId, shown.roots);
+  if (shown && source.levelPinOrder.size) lift(rootId, shown.roots);
   // A level is worth listing when it has two rows to move in either band. Top rows are always listed.
   return [...levels.values()].filter((level) =>
     level.kind === "roots" || level.normal.keys.length > 1 || (level.pinned?.keys.length ?? 0) > 1);
@@ -334,10 +347,11 @@ export function collectAllOrderChanges(source: OrderSource, draft: OrderDraft, r
   const nodes: Record<string, readonly string[]> = {};
   const savedLevelPins = src.levelPins ?? [];
   let levelPins = savedLevelPins;
-  const shown = new Set(src.forest.map((block) => block.projectKey));
+  const shown = new Map(src.forest.map(block => [block.projectKey, block]));
   for (const project of src.originalTree) {
-    if (!shown.has(project.projectKey)) continue;
-    for (const level of orderRows(src, project)) {
+    const displayed = shown.get(project.projectKey);
+    if (!displayed) continue;
+    for (const level of orderRows(src, project, displayed)) {
       const pins = level.pinned && edited(level.pinned, draft);
       if (pins) levelPins = reorderLevelPins(levelPins, pins, src.isChatPin);
       const keys = edited(level.normal, draft);

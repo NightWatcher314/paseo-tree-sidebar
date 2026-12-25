@@ -7,6 +7,7 @@ import * as runningItems from "../shared/running-items.ts";
 import { createReact, findAll, loadClient, textOf, typeName } from "./helpers/client-sandbox.ts";
 import * as tree from "../shared/tree.ts";
 import type { TreeNode } from "../shared/tree.ts";
+import { separateChatRows } from "../shared/workspace-chats.ts";
 
 const agent = (key: string, ...children: TreeNode[]): TreeNode => ({ key, kind: "agent", children });
 const start = "2026-12-12T20:00:00Z";
@@ -90,6 +91,30 @@ test("an opened, filtered capsule tracks the complete subtree and updates on equ
   stops[0]!();
   ctx.agentBuckets.setMap(new Map());
   assert.equal(stores[0]!(), next);
+});
+
+test("a separate main chat shows its restored workers and urgent dispatches once", () => {
+  const { useDetailGroups } = loadClient("client/tree/capsule-details.tsx", ["useDetailGroups"], {
+    modules, react: {
+      ...createReact().react,
+      useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
+    },
+  });
+  const main: TreeNode = { kind: "agent", key: "main", primary: true, children: [] };
+  const source: TreeNode = { kind: "workspace", key: "source", agentKey: null,
+    primaryAgentKey: "main", children: [main, agent("worker")], linkedWorkspaces: ["other"] };
+  const other: TreeNode = { kind: "workspace", key: "other", agentKey: null, primaryAgentKey: "remote",
+    children: [agent("remote")], linkedWorkspaces: ["source"] };
+  const blocks = [{ projectKey: "p", roots: [source, other] }];
+  const projected = separateChatRows(blocks, new Set(["source"])).get("source")![0]!;
+  const ctx = {
+    fullNodes: tree.indexNodes(blocks), schedules: new Map(),
+    agentBuckets: new Map([["main", "running"], ["worker", "waiting"], ["remote", "running"]]),
+    agentClosed: new Map(),
+  };
+  const { groups } = useDetailGroups(projected, null, ctx);
+  assert.deepEqual(groups.waiting.map((item: capsule.DetailItem) => item.key), ["worker"]);
+  assert.deepEqual(groups.running.map((item: capsule.DetailItem) => item.key), ["remote"]);
 });
 
 test("open workspace details subscribe below the chosen main chat and to dispatched chats", () => {

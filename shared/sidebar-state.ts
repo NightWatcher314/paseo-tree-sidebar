@@ -20,6 +20,8 @@ export const SidebarCollapseStateSchema = z.object({
   pinGroups: z.array(pinGroupSchema).optional().catch(undefined),
   /** Workspace ref key -> explicit chat ref key, scoped by host. Missing means automatic. */
   mainChats: z.record(z.string().min(1), z.string().min(1)).optional().catch(undefined),
+  /** Host-scoped workspace ref keys. Only an explicit choice to separate chats is saved. */
+  separateWorkspaces: z.array(z.string().min(1)).optional().catch(undefined),
   /** Project order keys (host + root) pinned above the other projects, oldest first, shown in this order. */
   pinnedProjects: z.array(z.string()).optional().catch(undefined),
   /** Host server ids pinned above the other hosts, stored and shown in this order. */
@@ -61,6 +63,7 @@ const sidebarActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("toggle-group"), key: z.string() }),
   z.object({ type: z.literal("toggle-level-pin"), key: z.string() }),
   z.object({ type: z.literal("set-main-chat"), workspaceKey: z.string().min(1), agentKey: z.string().min(1).nullable() }),
+  z.object({ type: z.literal("set-workspace-chats"), workspaceKey: z.string().min(1), separate: z.boolean() }),
   z.object({ type: z.literal("set-top-pins"), keys: z.array(z.string()), pinned: z.boolean() }),
   z.object({ type: z.literal("set-pins"), keys: z.array(z.string()), pinned: z.boolean() }),
   z.object({
@@ -103,6 +106,12 @@ export function applySidebarAction(state: SidebarCollapseState, change: SidebarA
     case "set-node": return setNodeOpenState(state, change.key, change.open, change.defaultClosed);
     case "toggle-group": return toggleGroupOpen(state, change.key);
     case "toggle-level-pin": return toggleLevelPin(state, change.key);
+    case "set-workspace-chats": {
+      const keys = new Set(state.separateWorkspaces);
+      if (change.separate) keys.add(change.workspaceKey);
+      else keys.delete(change.workspaceKey);
+      return normalizeCollapseState({ ...state, separateWorkspaces: [...keys] });
+    }
     case "set-main-chat": {
       const { workspaceKey, agentKey } = change;
       const mainChats = { ...state.mainChats };
@@ -285,6 +294,7 @@ export function normalizeCollapseState(state: SidebarCollapseState): SidebarColl
     topPins,
     ...(state.pinGroups ? { pinGroups: normalizePinGroups(state.pinGroups, topPins) } : {}),
     ...(state.mainChats && Object.keys(state.mainChats).length ? { mainChats: state.mainChats } : {}),
+    ...(state.separateWorkspaces?.length ? { separateWorkspaces: [...new Set(state.separateWorkspaces)] } : {}),
     ...(pinnedProjects.length ? { pinnedProjects } : {}),
     ...(pinnedHosts.length ? { pinnedHosts } : {}),
     agentPinsMigrated: state.agentPinsMigrated ?? false,

@@ -29,7 +29,9 @@ const PAGE_SIZE = 6;
 
 /** Open details also need to notice two agents switching buckets with no change in the totals. */
 function useDetailGroups(node: TreeNode, running: RunningBadge | null, ctx: Ctx) {
-  const full = useKeyed(ctx.fullNodes, ctx.filtering ? "" : node.key) ?? node;
+  // The original tree keeps a lone initiator's workers and dispatch links on its workspace.
+  const separate = node.kind === "agent" && (node.separateWorkspace || node.panelWorkspace);
+  const full = useKeyed(ctx.fullNodes, ctx.filtering || separate ? "" : node.key) ?? node;
   const { agentBuckets, agentClosed, fullNodes, filtering } = ctx;
   const timers = useKeyed(ctx.schedules, node.key);
   const source = useMemo(() => {

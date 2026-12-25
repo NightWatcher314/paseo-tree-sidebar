@@ -73,6 +73,7 @@ export function useSidebarSelection({
         descriptor !== null &&
         (prev.label !== descriptor.label ||
           prev.pinned !== descriptor.pinned ||
+          prev.pinDisabled !== descriptor.pinDisabled ||
           prev.nativePinned !== descriptor.nativePinned ||
           prev.canArchive !== descriptor.canArchive ||
           prev.worktree !== descriptor.worktree ||

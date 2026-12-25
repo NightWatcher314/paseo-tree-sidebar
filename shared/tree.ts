@@ -1,5 +1,5 @@
 // Workspace tree types and worktree presentation. Keys are entity ref keys.
-import { orderBandList } from "./ordered-list";
+import { orderBandList, type Band } from "./ordered-list";
 
 const NO_PROJECT_PREFIX = "no-project:";
 
@@ -28,6 +28,8 @@ export interface TreeInput {
 export type TreeNode = {
   /** Search kept this row only to show the path to a matching conversation. */
   readonly contextOnly?: boolean;
+  /** Dispatch shortcuts stay with the workspace, or its main chat when shown separately. */
+  readonly linkedWorkspaces?: readonly string[];
 } & (
   | {
       readonly kind: "workspace";
@@ -38,8 +40,6 @@ export type TreeNode = {
       readonly primaryAgentKey?: string;
       /** Independent root chats, excluding workers lifted for a single initiator. */
       readonly multipleRoots?: boolean;
-      /** Dispatch links never own the other workspace or its selection. */
-      readonly linkedWorkspaces?: readonly string[];
       /** Shallow display row only. Never register a second owner or selection. */
       readonly shortcut?: true;
       readonly children: readonly TreeNode[];
@@ -51,9 +51,18 @@ export type TreeNode = {
       readonly sourceParent?: string;
       /** The original initiator stays independent of the chosen navigation target. */
       readonly primary?: boolean;
+      /** Only independent chats promoted in place of their workspace header. */
+      readonly separateWorkspace?: string;
+      /** Exactly one chat carries the workspace panels, possibly below another chat. */
+      readonly panelWorkspace?: string;
       readonly children: readonly TreeNode[];
     }
 );
+
+/** Shortcuts share the page but have no draggable slot in the sending chat. */
+export function sessionRowKeys(rows: readonly TreeNode[] = []): string[] {
+  return rows.filter(node => node.kind !== "workspace" || !node.shortcut).map(node => node.key);
+}
 
 export interface ProjectTree {
   readonly projectKey: string;
@@ -62,11 +71,18 @@ export interface ProjectTree {
   readonly idle?: readonly TreeNode[];
 }
 
+export function sessionBand(node: TreeNode | undefined, pinned: boolean): Band {
+  if (node?.kind === "agent" && node.separateWorkspace) return "normal";
+  if (pinned) return "pinned";
+  return node?.kind === "agent" && node.primary ? "locked" : "normal";
+}
+
 /** Workspaces a root dispatched into, following chained dispatches once each. */
 export function linkedTargets(root: TreeNode, resolve: (key: string) => TreeNode | undefined): TreeNode[] {
   const seen = new Set([root.key]);
+  if (root.kind === "agent" && root.panelWorkspace) seen.add(root.panelWorkspace);
   const out: TreeNode[] = [];
-  const pending = root.kind === "workspace" ? [...(root.linkedWorkspaces ?? [])] : [];
+  const pending = [...(root.linkedWorkspaces ?? [])];
   while (pending.length) {
     const target = resolve(pending.shift()!);
     if (!target || seen.has(target.key)) continue;

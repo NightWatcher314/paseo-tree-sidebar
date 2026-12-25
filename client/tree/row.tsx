@@ -554,7 +554,8 @@ export function RowCapsule({
   const primary = node.kind === "workspace" ? node.primaryAgentKey : undefined;
   const bucket = useKeyed(ctx.agentBuckets ?? EMPTY_KEYED_STORE, primary ?? "");
   const summary = useMemo(() => capsuleSummaryForNode(node, descendants, bucket), [node, descendants, bucket]);
-  const linked = useKeyed(ctx.linkedActivity, ctx.filtering ? "" : node.key);
+  const linkOwner = node.kind === "agent" ? node.panelWorkspace : undefined;
+  const linked = useKeyed(ctx.linkedActivity, ctx.filtering ? "" : linkOwner ?? node.key);
   const counted = summary && linked ? {
     ...summary,
     totalCount: summary.totalCount + linked.runningCount + linked.needsCount + linked.failedCount,
@@ -564,8 +565,9 @@ export function RowCapsule({
   } : summary;
   const entries = useKeyed(ctx.schedules, nested || running?.count ? node.key : "");
   const scheduled = Math.max(entries?.length ?? 0, running?.scheduledCount ?? 0);
-  if (!nested && !running?.count && !running?.tabCount) return null;
-  const toggle = nested ? () => ctx.toggleNode(node.key, true) : running?.toggle;
+  const branch = nested || !!node.linkedWorkspaces?.length;
+  if (!branch && !running?.count && !running?.tabCount) return null;
+  const toggle = branch ? () => ctx.toggleNode(node.key, true) : running?.toggle;
   return (
     <SessionCapsule
       source={{ node, ctx, running }}
@@ -574,7 +576,7 @@ export function RowCapsule({
         entries[0]!.agentKey === node.primaryAgentKey}
       summary={counted}
       running={running}
-      open={nested ? open : (running?.open ?? false)}
+      open={branch ? open : (running?.open ?? false)}
       p={ctx.p}
       fontSize={ctx.g.subFontSize}
       compact={ctx.compact}
@@ -610,8 +612,8 @@ export function SessionCapsule({
   const { t } = useTranslation(extText);
   const { total, busy, needs, failed, waiting, unread } = capsuleCounts(summary, running);
   const workspace = source?.node.kind === "workspace" && !!source.node.primaryAgentKey;
-  // A separately pinned main chat can be the only child left to unfold.
-  const foldCount = total + (source?.running?.tabCount ?? 0) || source?.node.children.length;
+  // A pinned main chat or dispatch shortcuts can be the only rows left to unfold.
+  const foldCount = total + (source?.running?.tabCount ?? 0) || source?.node.children.length || source?.node.linkedWorkspaces?.length;
   const chats = workspace ? summary?.totalCount : undefined;
   const details = useCapsulePopover(total ? source : undefined, () => chats
     ? t("workspaceActivityTitle", { n: chats })

@@ -80,16 +80,17 @@ export function workspaceRows(
   sortMode?: SidebarSortMode,
 ): ReadonlyMap<string, ClosedPartition> {
   const rows = new Map(partitions);
-  for (const block of blocks) for (const root of block.roots) {
-    if (root.kind !== "workspace" || !root.primaryAgentKey) continue;
+  function visit(root: TreeNode) {
+    root.children.forEach(visit);
+    if (root.kind === "workspace" ? !root.primaryAgentKey : !root.linkedWorkspaces?.length) return;
     const partition = partitions.get(root.key);
     const children = partition?.regular ?? root.children;
     // Keep an explicit pin or a separate branch accessible in its original place.
     // A merged chat cannot occupy its own position in an activity-sorted list.
-    const main = ranksWorkspaceChats(root, sortMode)
+    const main = root.kind !== "workspace" || ranksWorkspaceChats(root, sortMode)
       ? undefined : children.find(child => child.key === root.primaryAgentKey);
     const mergedMain = main && !main.children.length && !isPinned(main.key) ? main.key : undefined;
-    if (!mergedMain && !root.linkedWorkspaces?.length) continue;
+    if (!mergedMain && !root.linkedWorkspaces?.length) return;
     const regular = children.filter(child => child.key !== mergedMain);
     const closed = [...(partition?.closed ?? [])];
     const lastActivityMs = [...(partition?.lastActivityMs ?? [])];
@@ -102,6 +103,7 @@ export function workspaceRows(
     }
     rows.set(root.key, { mergedMain, regular, closed, lastActivityMs });
   }
+  for (const block of blocks) block.roots.forEach(visit);
   return rows;
 }
 

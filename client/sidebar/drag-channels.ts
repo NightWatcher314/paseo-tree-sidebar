@@ -68,7 +68,7 @@ export interface SidebarChannelInput {
   moveProjectPin(key: string, neighbor: string, after: boolean): void;
 
   /** Every sibling of a row group in its manual order, before pins are lifted. */
-  rowSiblings(parentGroup: string): readonly string[];
+  rowSiblings(parentGroup: string, moving: readonly string[]): readonly string[];
   /** The rows a parent group shows now, in display order, for menu moves. */
   visibleRows(parentGroup: string): readonly string[];
   /** A row's band among its siblings. */
@@ -160,7 +160,7 @@ export function createSidebarChannels(input: SidebarChannelInput): SidebarChanne
       canReorder: input.canDragSessions,
       // Pinned, paged and inactive rows keep their manual slots.
       onDrop({ key, visibleKeys, toIndex }) {
-        const next = mergeVisibleOrder(input.rowSiblings(parentGroup), placeAt(visibleKeys, [], key, toIndex));
+        const next = mergeVisibleOrder(input.rowSiblings(parentGroup, visibleKeys), placeAt(visibleKeys, [], key, toIndex));
         if (next) input.saveRowOrder(parentGroup, next);
       },
     };

@@ -137,12 +137,15 @@ test("a failed edit restores confirmed groups while later gestures remain optimi
   ui.tree().editPinGroups({ type: "create", id: "lost", name: "Lost", key: "a" });
   ui.tree().editPinGroups({ type: "create", id: "saved", name: "Saved", key: "b" });
   ui.tree().toggleGroup("pin:b");
+  ui.tree().setWorkspaceLayout({ type: "set-workspace-chats", workspaceKey: "workspace", separate: true });
+  assert.deepEqual(cached.separateWorkspaces, ["workspace"]);
   assert.deepEqual(cached.topPins, ["a", "b"]);
   assert.deepEqual(cached.expandedNodes, ["pin:b"]);
   assert.equal(calls.length, 1);
   fail();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls.map((a) => a.type), ["pin-group", "pin-group", "toggle-group"]);
+  assert.deepEqual(calls.map((a) => a.type), ["pin-group", "pin-group", "toggle-group", "set-workspace-chats"]);
+  assert.deepEqual(confirmed.separateWorkspaces, ["workspace"]);
   assert.deepEqual(failures, ["stateSaveFailed"]);
   assert.deepEqual(cached.topPins, ["b"]);
   assert.deepEqual(cached.expandedNodes, ["pin:b"]);

@@ -174,8 +174,8 @@ export interface Ctx {
   descendantSummary: KeyedStore<NodeDescendantSummary>;
   /** Running, needs-input and failed sessions in the workspaces a root dispatched into. */
   linkedActivity: KeyedStore<LinkedActivity>;
-  /** Only matching descendants, for the fold button during search. */
-  searchSummary: KeyedStore<NodeDescendantSummary>;
+  /** Descendants in the current layout, before folding or paging. */
+  displaySummary: KeyedStore<NodeDescendantSummary>;
   /** Alert and progress counts in workspaces, by project. */
   projectActivity: KeyedStore<Activity>;
   workspaceActivity: KeyedStore<Activity>;
@@ -205,6 +205,9 @@ export interface Ctx {
   toggleProjectPin(projectKey: string): void;
   mainChats: KeyedStore<string | null>;
   setMainChat(workspaceKey: string, agentKey: string | null): void;
+  setWorkspaceChats(workspaceKey: string, separate: boolean): void;
+  /** Metadata otherwise supplied by the workspace row, keyed by workspace ref. */
+  separateWorkspaceInfo: KeyedStore<{ name: string; branch: string | null }>;
   legacyPins: KeyedStore<boolean>;
   /** The chat folder's project, drawn as "General". */
   isChatProject(projectKey: string): boolean;

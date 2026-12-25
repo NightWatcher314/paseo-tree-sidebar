@@ -10,6 +10,17 @@ const actions = (...ids: string[]): ContextMenuItem[] => ids.map((id) => ({
 }));
 const ids = (entries: (string | ContextMenuItem)[]) => entries.map((entry) => typeof entry === "string" ? entry : entry.id);
 
+test("workspace grouping is its own first-page section after rename/read and before More", () => {
+  for (const scope of ["project-pin", "main-chat"]) {
+    const { main, more } = contextMenuPages(actions("pin", scope, "mark-read", "rename", "workspace-chats",
+      "select", "archive", "move-up"))!;
+    assert.deepEqual(ids(main).slice(-5), ["rename", "mark-read", "workspace-chats", "more", "archive"]);
+    const toggle = main.at(-3)!;
+    assert.ok(typeof toggle !== "string" && toggle.separatorBefore);
+    assert.ok(!ids(more).includes("workspace-chats"));
+  }
+});
+
 test("workspace primary actions stay direct and the two archive scopes remain separate", () => {
   const items = actions("focus-session", "resume-workspace", "select", "pin", "project-pin", "pin-chat", "pin-group",
     "mark-read", "rename", "ai-retitle", "move-up", "move-down", "toggle-children", "copy-path", "copy-ref", "archive",
@@ -85,7 +96,10 @@ for (const compact of [false, true]) {
       title: "Session A", x: 266, y: 300, details: "feat/branch",
       items: [
         ...actions("pin", "project-pin", "rename", "archive", "select"),
+        { id: "workspace-chats", label: "Group workspace chats", description: "Groups all chats in “Repo…” together again.",
+          accessibilityHint: "Groups all chats in “Repository with a very long name” together again.", onPress() {} },
         { id: "archive-chat", label: "archive-chat", disabled: true, disabledReason: "Busy", danger: true,
+          description: "Hidden description", accessibilityHint: "Hidden hint",
           onPress: () => calls.push("disabled") },
         { id: "copy-ref", label: "copy-ref", onPress: () => calls.push("copied") },
       ],
@@ -110,6 +124,9 @@ for (const compact of [false, true]) {
       assert.equal(stopped, true);
     }
     flush("more");
+    const grouping = button("workspace-chats");
+    assert.match(textOf(grouping), /Group workspace chatsGroups all chats in “Repo…” together again/);
+    assert.match(grouping.props.accessibilityHint, /Repository with a very long name/);
     assert.equal(textOf(host.tree()).includes("feat/branch"), false);
     const bounds = () => findAll(host.tree(), (el) => el.props.style?.maxHeight)[0]?.props.style;
     const initialBounds = bounds();
@@ -118,6 +135,8 @@ for (const compact of [false, true]) {
     assert.deepEqual(bounds(), initialBounds);
     assert.equal(textOf(host.tree()).includes("feat/branch"), compact);
     assert.match(textOf(button("archive-chat")), /Busy/);
+    assert.doesNotMatch(textOf(button("archive-chat")), /Hidden/);
+    assert.equal(button("archive-chat").props.accessibilityHint, "Busy");
     button("archive-chat").props.onPress();
     escape("keydown");
     flush("more");

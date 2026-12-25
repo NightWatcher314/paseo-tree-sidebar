@@ -310,6 +310,9 @@ test("range selection follows regular and closed caps, restores protected rows a
   assert.ok(chosen.visibleRowKeys.includes("f"), "the chosen main chat is visible even when its runtime is closed");
   assert.equal(chosen.closedStore.get("p").closed.some((row: TreeNode) => row.key === "f"), false,
     "the chosen main chat cannot be archived by the Closed group");
+  const dormant = useSessionVisibility({ ...options, isSavedLevelPinned: (key: string) => key === "f" });
+  assert.equal(closedArchiveKeys(dormant.closedStore.get("p")).includes("f"), false,
+    "a saved workspace pin still protects a closed branch while its display priority is suspended");
   const folded = useSessionVisibility(options);
   const visible = ["p", "top", "withTask"];
   assert.deepEqual(folded.visibleRowKeys, visible);
