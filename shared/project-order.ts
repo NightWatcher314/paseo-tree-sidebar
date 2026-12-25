@@ -161,6 +161,14 @@ export function placeAt(shown: readonly string[], saved: readonly string[], key:
   return [...list, ...saved.filter((k) => !kept.has(k) && kept.add(k))];
 }
 
+/** Include temporarily absent keys, e.g. a workspace shown under its creator.
+ * Fresh roots lead the list, fresh children follow their older siblings. */
+export function manualRowSlots(rows: readonly TreeNode[], saved: readonly string[] | undefined, roots: boolean) {
+  const slots = new Set(saved);
+  const fresh = rows.map(row => row.key).filter(key => !slots.has(key));
+  return roots ? [...fresh, ...slots] : [...slots, ...fresh];
+}
+
 /** Reorder only the drawn sibling slots. Inactive, paged and moved-out rows keep their positions. */
 export function mergeVisibleOrder(all: readonly string[], visible: readonly string[]): string[] | null {
   const moved = new Set(visible);

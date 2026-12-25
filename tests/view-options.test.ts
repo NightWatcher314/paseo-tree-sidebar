@@ -71,7 +71,7 @@ test("workspace grouping hints follow the input device and only row activity men
   }
   assert.match(panel({ compact: true }).text, /长按工作区/);
   assert.match(panel({ compact: false }).text, /右键工作区/);
-  assert.match(String(extText.resources.zh.resetConfirmMessage), /分组方式、置顶、折叠状态和已保存的项目顺序/);
+  assert.match(String(extText.resources.zh.resetConfirmMessage), /显示方式、置顶、折叠状态和已保存的项目顺序/);
   assert.match(String(extText.resources.zh.terminalDisplayHint), /拆开工作区分组后，在主会话/);
   assert.equal(viewOptionsText.resources.en.activityHint, "Replies and subtask progress also update the order.");
 });

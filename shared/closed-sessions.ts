@@ -80,7 +80,8 @@ export function workspaceRows(
   sortMode?: SidebarSortMode,
 ): ReadonlyMap<string, ClosedPartition> {
   const rows = new Map(partitions);
-  function addRows(root: TreeNode) {
+  function visit(root: TreeNode) {
+    root.children.forEach(visit);
     if (root.kind === "workspace" ? !root.primaryAgentKey : !root.linkedWorkspaces?.length) return;
     const partition = partitions.get(root.key);
     const children = partition?.regular ?? root.children;
@@ -102,11 +103,7 @@ export function workspaceRows(
     }
     rows.set(root.key, { mergedMain, regular, closed, lastActivityMs });
   }
-  function visit(node: TreeNode) {
-    addRows(node);
-    if (node.kind === "agent" && !node.panelWorkspace) node.children.forEach(visit);
-  }
-  for (const block of blocks) for (const root of block.roots) visit(root);
+  for (const block of blocks) block.roots.forEach(visit);
   return rows;
 }
 

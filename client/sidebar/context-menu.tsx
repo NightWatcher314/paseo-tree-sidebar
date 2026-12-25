@@ -10,7 +10,7 @@ export interface ContextMenuItem {
   readonly id: string;
   readonly label: string;
   readonly description?: string;
-  /** The unabridged action description when the visible name is shortened. */
+  /** Full action description even when the visible name is shortened. */
   readonly accessibilityHint?: string;
   readonly icon?: PluginSerializableIcon;
   readonly disabled?: boolean;
@@ -161,13 +161,15 @@ export function ContextMenuHost({
   const divider = <View style={{ height: 1, backgroundColor: p.guide, marginVertical: 4, marginHorizontal: sheet ? 0 : 4 }} />;
   const rows = items.map((item) => typeof item === "string" ? (
     <Fragment key={item}>
-      {item === "more" && items.some(entry => typeof entry !== "string" && entry.id === "workspace-chats") ? divider : null}
+      {item === "more" && items.some(entry => typeof entry !== "string" && entry.description) ? divider : null}
       <MenuNavigationRow direction={item} buttonRef={navigation} compact={sheet} p={p}
         onPress={() => setMoreFor(inMore ? null : menu)} />
     </Fragment>
   ) : (
     <Fragment key={item.id}>
-      {item.separatorBefore ? divider : null}
+      {item.separatorBefore ? (
+        <View style={{ height: 1, backgroundColor: p.guide, marginVertical: 4, marginHorizontal: sheet ? 0 : 4 }} />
+      ) : null}
       <MenuItemRow item={item} compact={sheet} onClose={onClose} p={p} />
     </Fragment>
   ));
@@ -193,11 +195,11 @@ export function ContextMenuHost({
   }
 
   const showWebDetails = Boolean(menu.details && menu.showDetailsOnWeb);
-  const hasDescriptions = menu.items.some(item => item.description);
-  const width = showWebDetails || hasDescriptions ? DETAIL_MENU_WIDTH : MENU_WIDTH;
+  const described = menu.items.filter(item => item.description).length;
+  const width = showWebDetails || described ? DETAIL_MENU_WIDTH : MENU_WIDTH;
   // Keep the same anchor when switching pages, including near the viewport edge.
   const rowCount = pages ? Math.max(pages.main.length, pages.more.length) : items.length;
-  const pos = clampMenuPosition(menu.x, menu.y, rowCount, width, (showWebDetails ? 72 : 0) + (hasDescriptions ? 48 : 0));
+  const pos = clampMenuPosition(menu.x, menu.y, rowCount, width, (showWebDetails ? 72 : 0) + described * 60);
   const rootStyle = {
     flex: 1,
     width: "100%",
@@ -294,13 +296,13 @@ function MenuItemRow({
   const [hovered, setHovered] = useState(false);
   const color = item.disabled ? p.muted : item.danger ? p.danger : p.foreground;
   const reason = item.disabled ? item.disabledReason : undefined;
-  const description = reason ?? item.description;
+  const subtitle = reason || item.description;
   return (
     <Pressable
       ref={buttonRef}
       accessibilityRole="button"
       accessibilityLabel={item.label}
-      accessibilityHint={reason ?? item.accessibilityHint ?? description}
+      accessibilityHint={reason || item.accessibilityHint || item.description}
       accessibilityState={{ disabled: !!item.disabled }}
       disabled={item.disabled}
       onPress={() => {
@@ -328,12 +330,12 @@ function MenuItemRow({
     >
       {item.icon ? <Icon icon={item.icon} size={14} color={item.danger && !item.disabled ? p.danger : p.muted} /> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ color, fontSize: compact ? 14 : 13 }}>
+        <Text numberOfLines={item.description ? undefined : 1} style={{ color, fontSize: compact ? 14 : 13 }}>
           {item.label}
         </Text>
-        {description ? (
-          <Text style={{ color: p.muted, fontSize: compact ? 12 : 11, marginTop: 2 }}>
-            {description}
+        {subtitle ? (
+          <Text style={{ color: p.muted, fontSize: compact ? 12 : 11, marginTop: 1 }}>
+            {subtitle}
           </Text>
         ) : null}
       </View>

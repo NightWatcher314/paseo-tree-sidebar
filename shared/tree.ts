@@ -1,5 +1,5 @@
 // Workspace tree types and worktree presentation. Keys are entity ref keys.
-import { orderBandList } from "./ordered-list";
+import { orderBandList, type Band } from "./ordered-list";
 
 const NO_PROJECT_PREFIX = "no-project:";
 
@@ -59,11 +59,22 @@ export type TreeNode = {
     }
 );
 
+/** Shortcuts share the page but have no draggable slot in the sending chat. */
+export function sessionRowKeys(rows: readonly TreeNode[] = []): string[] {
+  return rows.filter(node => node.kind !== "workspace" || !node.shortcut).map(node => node.key);
+}
+
 export interface ProjectTree {
   readonly projectKey: string;
   readonly roots: readonly TreeNode[];
   /** Empty workspace rows no agent claims, drawn in a collapsible group after the rest. */
   readonly idle?: readonly TreeNode[];
+}
+
+export function sessionBand(node: TreeNode | undefined, pinned: boolean): Band {
+  if (node?.kind === "agent" && node.separateWorkspace) return "normal";
+  if (pinned) return "pinned";
+  return node?.kind === "agent" && node.primary ? "locked" : "normal";
 }
 
 /** Workspaces a root dispatched into, following chained dispatches once each. */

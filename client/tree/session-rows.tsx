@@ -143,8 +143,7 @@ function WorkspaceRowBody({
   const { t: te } = useTranslation(extText);
   const time = useKeyed(ctx.times, ctx.settings.showSessionTime ? node.key : "");
   const fullSummary = useKeyed(ctx.descendantSummary, node.key);
-  const matched = useKeyed(ctx.searchSummary ?? ctx.descendantSummary, ctx.filtering ? node.key : "");
-  const summary = ctx.filtering ? matched : fullSummary;
+  const summary = useKeyed(ctx.displaySummary ?? ctx.descendantSummary, node.key);
   const hasActiveDescendants = fullSummary?.hasActiveDescendants ?? false;
   const activeSelf = useKeyed(ctx.activeRow, node.key) === true;
   const activeRoot = useKeyed(ctx.activeRow, rootAgent?.key ?? mergedMain ?? "") === true;
@@ -553,7 +552,7 @@ export const AgentRow = memo(function AgentRow({
   const toast = useToast();
   const { t } = useTranslation(sidebarText);
   const { t: te } = useTranslation(extText);
-  const summary = useKeyed(ctx.filtering ? ctx.searchSummary : ctx.descendantSummary, node.key);
+  const summary = useKeyed(ctx.displaySummary ?? ctx.descendantSummary, node.key);
   const archiveScope = useKeyed(ctx.archiveStore ?? ctx.descendantSummary, node.key);
   const hasActiveDescendants = archiveScope?.hasActiveDescendants ?? false;
   const target: ArchiveTarget | null = useMemo(

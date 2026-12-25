@@ -137,7 +137,7 @@ test("a failed edit restores confirmed groups while later gestures remain optimi
   ui.tree().editPinGroups({ type: "create", id: "lost", name: "Lost", key: "a" });
   ui.tree().editPinGroups({ type: "create", id: "saved", name: "Saved", key: "b" });
   ui.tree().toggleGroup("pin:b");
-  ui.tree().setWorkspaceChats("workspace", true);
+  ui.tree().setWorkspaceLayout({ type: "set-workspace-chats", workspaceKey: "workspace", separate: true });
   assert.deepEqual(cached.separateWorkspaces, ["workspace"]);
   assert.deepEqual(cached.topPins, ["a", "b"]);
   assert.deepEqual(cached.expandedNodes, ["pin:b"]);

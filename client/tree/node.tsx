@@ -2,8 +2,7 @@
 import { memo, useCallback, useLayoutEffect, useMemo } from "react";
 import { closedGroupKey, type ClosedPartition } from "../../shared/closed-sessions";
 import type { CappedSessionsResult } from "../../shared/sidebar-logic";
-import { type TreeNode } from "../../shared/tree";
-import { sessionBand } from "../../shared/workspace-chats";
+import { sessionBand, type TreeNode } from "../../shared/tree";
 import { capEntries, entryTrails, isWaitingEntry, runningOpenByDefault, type RunningEntry } from "../../shared/running-items";
 import { createKeyedStore, useKeyed, EMPTY_KEYED_STORE, type MutableKeyedStore } from "../keyed-store";
 import {

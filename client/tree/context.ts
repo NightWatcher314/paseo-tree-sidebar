@@ -174,8 +174,8 @@ export interface Ctx {
   descendantSummary: KeyedStore<NodeDescendantSummary>;
   /** Running, needs-input and failed sessions in the workspaces a root dispatched into. */
   linkedActivity: KeyedStore<LinkedActivity>;
-  /** Only matching descendants, for the fold button during search. */
-  searchSummary: KeyedStore<NodeDescendantSummary>;
+  /** Descendants in the current layout, before folding or paging. */
+  displaySummary: KeyedStore<NodeDescendantSummary>;
   /** Alert and progress counts in workspaces, by project. */
   projectActivity: KeyedStore<Activity>;
   workspaceActivity: KeyedStore<Activity>;

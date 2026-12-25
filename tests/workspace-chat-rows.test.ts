@@ -14,7 +14,7 @@ import * as selection from "../shared/sidebar-selection.ts";
 import * as chats from "../shared/workspace-chats.ts";
 import { computeGeometry, DEFAULT_SIDEBAR_SETTINGS } from "../shared/sidebar-settings.ts";
 import { buildWorkspaceTree, withWorkspacePanels } from "../shared/workspace-tree.ts";
-import { indexNodes, type TreeNode } from "../shared/tree.ts";
+import { indexNodes, sessionBand, type TreeNode } from "../shared/tree.ts";
 import { createReact, findAll, loadClient, plain, textOf, typeName } from "./helpers/client-sandbox.ts";
 import { sessionContent } from "./helpers/session-presentation.ts";
 
@@ -62,7 +62,7 @@ function harness(locale: string, compact: boolean) {
     react: { ...react, useEffect: (effect: () => void) => effect() }, modules,
   });
   const { Node } = loadClient("client/tree/node.tsx", [], { modules: {
-    ...modules, "../../shared/running-items": running, "../../shared/workspace-chats": chats,
+    ...modules, "../../shared/running-items": running, "../../shared/tree": { sessionBand },
     "../sidebar/drag-channels": { rowBandGroup },
     "./context": { NO_NODES: [], TrailContext: { Provider: "Trail" }, DragTargetContext: { Provider: "Drag" } },
     "./running": { useRunning: () => [], runningFoldKeys: () => ({ closed: "c", opened: "o" }) },

@@ -1,6 +1,10 @@
 import { isProjectPin, projectPinWorkspace } from "./pin-groups";
 import type { ProjectTree, TreeInput, TreeNode } from "./tree";
 
+export {
+  displayedLevelPins, projectWorkspaceChats, separateChatRows, separateWorkspaceKeys, workspaceChatSlots,
+} from "./workspace-chats";
+
 type AgentNode = Extract<TreeNode, { kind: "agent" }>;
 
 /** Keep one root per workspace. A cross-workspace dispatch creates a shortcut,

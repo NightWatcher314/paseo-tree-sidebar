@@ -1,8 +1,8 @@
-import { orderBandList, type Band } from "./ordered-list";
+import { orderBandList } from "./ordered-list";
 import { orderTree, type NodeOrders } from "./project-order";
 import { partitionWorkspaceRoots, sortTreeNodesByMode, type NodeMeta, type WorkspaceGrouping } from "./sidebar-logic";
 import type { SidebarSortMode } from "./sidebar-settings";
-import { hoistLevelPins, type ProjectTree, type TreeNode } from "./tree";
+import { hoistLevelPins, indexNodes, type ProjectTree, type TreeNode } from "./tree";
 
 type Workspace = Extract<TreeNode, { kind: "workspace" }>;
 
@@ -31,34 +31,33 @@ export function displayedLevelPins(
   return new Map([...pins].filter(([key]) => !separate.has(owners.get(key) ?? "")));
 }
 
-export function sessionBand(node: TreeNode | undefined, pinned: boolean): Band {
-  if (node?.kind === "agent" && node.separateWorkspace) return "normal";
-  if (pinned) return "pinned";
-  return node?.kind === "agent" && node.primary ? "locked" : "normal";
-}
-
-/** Shortcuts share the page but have no draggable slot in the sending chat. */
-export function sessionRowKeys(rows: readonly TreeNode[] = []): string[] {
-  return rows.filter(node => node.kind !== "workspace" || !node.shortcut).map(node => node.key);
-}
-
 /** Start before placeConversationPins. With a single initiator buildWorkspaceTree places
  * direct workers alongside it for the first expansion. Restore that one edge here. */
 function independentChats(root: Workspace): readonly TreeNode[] {
   if (root.agentKey) return [{ kind: "agent", key: root.agentKey, children: [] }];
   if (root.multipleRoots || root.children.length < 2) return root.children;
   const first = root.children.find(node => node.kind === "agent" && node.primary);
-  return first ? [{ ...first, children: root.children.filter(node => node !== first) }] : root.children;
+  return first ? [{ ...first, children: [...first.children, ...root.children.filter(node => node !== first)] }] : root.children;
 }
 
 /** Project only chosen workspace branches. Keep the true owner, agent keys and archive graph intact. */
-export function separateChatRows(blocks: readonly ProjectTree[], separate: ReadonlySet<string>) {
+export function separateChatRows(
+  blocks: readonly ProjectTree[], separate: ReadonlySet<string>, withPins = blocks,
+) {
+  let pinnedNodes: ReadonlyMap<string, TreeNode> | undefined;
   const rows = new Map<string, readonly TreeNode[]>();
   if (!separate.size) return rows;
   for (const block of blocks) for (const root of block.roots) {
     if (root.kind !== "workspace" || !separate.has(root.key)) continue;
     const main = root.agentKey ?? root.primaryAgentKey;
     function attach(node: TreeNode, top: boolean): TreeNode {
+      // Only the chosen workspace loses its local pins. A child workspace
+      // still owns its whole row, including chats lifted out of a subtask.
+      if (node.kind === "workspace") {
+        if (withPins === blocks) return node;
+        pinnedNodes ??= indexNodes(withPins);
+        return pinnedNodes.get(node.key) ?? node;
+      }
       const children = node.children.length ? node.children.map(child => attach(child, false)) : node.children;
       const panels = node.key === main;
       if (!top && !panels && children.every((child, i) => child === node.children[i])) return node;
@@ -76,26 +75,24 @@ export function separateChatRows(blocks: readonly ProjectTree[], separate: Reado
 
 /** Keep hidden slots across grouping changes. New independent chats start at the header's
  * position. Once moved they have their own saved slots in the same project order. */
-export function manualRowSlots(rows: readonly TreeNode[], saved: readonly string[] = [], roots = false): string[] {
+export function workspaceChatSlots(rows: readonly TreeNode[], saved: readonly string[] = []): string[] {
   const known = new Set(saved);
   const fresh: string[] = [];
   const additions = new Map<string, string[]>();
   for (const node of rows) {
-    const owner = roots && node.kind === "agent" && node.separateWorkspace;
-    if (owner) {
-      if (!known.has(owner)) {
-        known.add(owner);
-        fresh.push(owner);
-      }
-      if (!known.has(node.key)) {
-        const group = additions.get(owner) ?? [];
-        group.push(node.key);
-        additions.set(owner, group);
-      }
-    } else if (!known.has(node.key)) fresh.push(node.key);
+    const owner = node.kind === "agent" && node.separateWorkspace;
+    const anchor = owner || node.key;
+    if (!known.has(anchor)) {
+      known.add(anchor);
+      fresh.push(anchor);
+    }
+    if (owner && !known.has(node.key)) {
+      const group = additions.get(owner) ?? [];
+      group.push(node.key);
+      additions.set(owner, group);
+    }
   }
-  const slots = roots ? [...fresh, ...saved] : [...saved, ...fresh];
-  return additions.size ? slots.flatMap(key => [key, ...(additions.get(key) ?? [])]) : slots;
+  return [...fresh, ...saved].flatMap(key => [key, ...(additions.get(key) ?? [])]);
 }
 
 /** The input is the sorted workspace forest. Last input keeps the workspace's position
@@ -109,11 +106,11 @@ export function projectWorkspaceChats(
   const rows = block.roots.flatMap(root => {
     const branch = chats.get(root.key);
     if (!branch) return [root];
-    if (mode === "last_prompt") return sortTreeNodesByMode(branch, mode, meta);
-    if (mode === "manual") return orderTree(branch, root.key, orders);
+    if (mode === "last_prompt") return hoistLevelPins(sortTreeNodesByMode(branch, mode, meta), pins);
+    if (mode === "manual") return hoistLevelPins(orderTree(branch, root.key, orders), pins);
     return branch;
   });
   if (mode === "last_activity") return { ...block, roots: hoistLevelPins(sortTreeNodesByMode(rows, mode, meta), pins) };
-  const normal = mode === "manual" ? { order: manualRowSlots(rows, orders[group], true) } : undefined;
+  const normal = mode === "manual" ? { order: workspaceChatSlots(rows, orders[group]) } : undefined;
   return { ...block, roots: orderBandList(rows, node => node.key, { pins, normal }) };
 }

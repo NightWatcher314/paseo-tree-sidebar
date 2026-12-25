@@ -19,9 +19,8 @@ import { flattenVisibleRowKeys } from "../shared/sidebar-selection.ts";
 import { countCustomizedSettings, DEFAULT_SIDEBAR_SETTINGS, type SidebarSortMode } from "../shared/sidebar-settings.ts";
 import { applySidebarAction, changeSidebarState, EMPTY_COLLAPSE_STATE, setSidebarState } from "../shared/sidebar-state.ts";
 import { focusSubtree } from "../shared/subtree-focus.ts";
-import { hoistLevelPins, indexNodes, noProjectKey, type TreeInput, type TreeNode } from "../shared/tree.ts";
-import { displayedLevelPins, manualRowSlots, projectWorkspaceChats, separateChatRows, separateWorkspaceKeys,
-  sessionBand, sessionRowKeys } from "../shared/workspace-chats.ts";
+import { hoistLevelPins, indexNodes, noProjectKey, sessionBand, sessionRowKeys, type ProjectTree, type TreeInput, type TreeNode } from "../shared/tree.ts";
+import { displayedLevelPins, workspaceChatSlots, projectWorkspaceChats, separateChatRows, separateWorkspaceKeys } from "../shared/workspace-chats.ts";
 import { buildWorkspaceTree, levelPinRanks, placeConversationPins, resolveMainChats, withWorkspacePanels } from "../shared/workspace-tree.ts";
 import { channelInput, mountDrag } from "./helpers/drag-sandbox.ts";
 import { createReact, loadClient, plain } from "./helpers/client-sandbox.ts";
@@ -195,6 +194,30 @@ test("a local pin neither outranks Review nor escapes pagination, and returns un
   assert.deepEqual(keys(show({ saved: [], pins: unpinned.levelPins }).nodes.get("Main")!.children), ["child", "Notes", "Plan"]);
 });
 
+test("separating one workspace keeps a child workspace's own pins and workers", () => {
+  const agent = (key: string, children: TreeNode[] = []) => ({ kind: "agent" as const, key, children });
+  const group = (children: TreeNode[]): TreeNode => ({
+    kind: "workspace", key: "Fix", agentKey: null, primaryAgentKey: "Test", children,
+  });
+  const block = (child: TreeNode): ProjectTree => ({ projectKey: "p", roots: [{
+    kind: "workspace", key: "Main", agentKey: null, primaryAgentKey: "Plan",
+    children: [{ ...agent("Plan", [child]), primary: true }, agent("Outline")],
+  }] });
+  const unpinned = block(group([agent("Test", [agent("Review")])]));
+  const lifted = block(group([agent("Review"), agent("Test")]));
+  const chats = separateChatRows([unpinned], new Set(["Main"]), [lifted]);
+  for (const mode of ["last_activity", "last_prompt", "manual"] as const) {
+    const result = projectWorkspaceChats(lifted, chats, mode, new Map([["Test", meta(42)]]),
+      new Map([["Review", 1]]), "project:p", { Fix: ["Test", "Review"] });
+    const nodes = indexNodes([result]);
+    assert.deepEqual(keys(result.roots), ["Plan"]);
+    assert.deepEqual(keys(nodes.get("Plan")!.children).sort(), ["Fix", "Outline"]);
+    assert.deepEqual(keys(nodes.get("Fix")!.children), ["Review", "Test"]);
+    assert.equal(nodes.get("Test")!.children.length, 0);
+    assert.equal(nodes.get("Fix")!.kind, "workspace");
+  }
+});
+
 test("editor, menu moves and desktop drags use the same normal band and retain hidden slots on regroup", () => {
   const orders = { [group]: ["Review", "missing", "Main", "pinned"] };
   const data = { ...input, workspaces: [...input.workspaces, "pinned"], agents: [...input.agents, "pinned-chat"],
@@ -213,7 +236,7 @@ test("editor, menu moves and desktop drags use the same normal band and retain h
   const automatic = show(options);
   assert.deepEqual(orderRows({ ...source, forest: [automatic.block] }, original)[0]!.normal.keys, ["Notes", "Review", "Plan"]);
   const { input: channels, writes } = channelInput({
-    rowSiblings: () => manualRowSlots(block.roots, orders[group], true),
+    rowSiblings: () => workspaceChatSlots(block.roots, orders[group]),
     visibleRows: () => sessionRowKeys(block.roots), rowBand: k => sessionBand(nodes.get(k), effective.has(k)),
   });
   const controls = createSidebarChannels(channels);
@@ -231,7 +254,7 @@ test("editor, menu moves and desktop drags use the same normal band and retain h
   assert.deepEqual(keys(show({ ...options, orders: edited.nodes, mode: "manual" }).block.roots), ["pinned", "Plan", "Review", "Notes"]);
   const regrouped = show({ ...options, orders: edited.nodes, mode: "manual", saved: [] });
   assert.deepEqual(keys(regrouped.block.roots), ["pinned", "Main", "Review"]);
-  assert.deepEqual(manualRowSlots(original.roots, expected, true), expected);
+  assert.deepEqual(workspaceChatSlots(original.roots, expected), expected);
   assert.equal(createSidebarChannels({ ...channels, canDragSessions: false }).canMove(normal), false);
 });
 
