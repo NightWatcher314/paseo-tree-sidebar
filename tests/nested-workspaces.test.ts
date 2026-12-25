@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
+import { createKeyedStore } from "../client/keyed-store.ts";
 import { extText } from "../client/sidebar/ext-strings.ts";
 import { workspaceTabText } from "../client/sidebar/workspace-tab-strings.ts";
 import { sidebarText } from "../client/sidebar-strings.ts";
@@ -289,7 +290,7 @@ function rowComponents(app: ReturnType<typeof sidebar>) {
   let menu: Any[] = [];
   const archived: Any[] = [], opened: string[] = [];
   const modules = {
-    "../keyed-store": { useKeyed: (store: Any, key: string) => key ? store?.get(key) : undefined },
+    "../keyed-store": { createKeyedStore, useKeyed: (store: Any, key: string) => key ? store?.get(key) : undefined },
     "./context": loadClient("client/tree/context.ts"), "../sidebar/drag-channels": channels,
     "../../shared/sidebar-logic": logic, "../../shared/running-items": running, "../../shared/project-rpc": projects,
     "../../shared/tree": tree, "../../shared/pin-groups": pinGroups, "../workspace-naming": naming, "../look": look,

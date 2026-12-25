@@ -4,10 +4,10 @@ import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useAgent, useTerminal, useTranslation, useWorkspace, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { groupCapsuleItems, type DetailBucket, type DetailItem, type ScheduledDetail } from "../../shared/capsule-details";
+import { groupCapsuleItems, visitCapsuleChats, type DetailBucket, type DetailItem, type ScheduledDetail } from "../../shared/capsule-details";
 import { nextRunText, scheduledItem } from "../../shared/heartbeat-index";
 import { URGENT_BUCKETS } from "../../shared/session-status";
-import { linkedTargets, type TreeNode } from "../../shared/tree";
+import type { TreeNode } from "../../shared/tree";
 import { useKeyed } from "../keyed-store";
 import { StatusGlyph } from "../marks";
 import { extText } from "../sidebar/ext-strings";
@@ -30,33 +30,31 @@ const PAGE_SIZE = 6;
 /** Open details also need to notice two agents switching buckets with no change in the totals. */
 function useDetailGroups(node: TreeNode, running: RunningBadge | null, ctx: Ctx) {
   const full = useKeyed(ctx.fullNodes, ctx.filtering ? "" : node.key) ?? node;
-  const { agentBuckets, agentClosed, fullNodes } = ctx;
+  const { agentBuckets, agentClosed, fullNodes, filtering } = ctx;
   const timers = useKeyed(ctx.schedules, node.key);
   const source = useMemo(() => {
+    const resolve = (key: string) => filtering ? undefined : fullNodes.get(key);
     let snapshot: ReturnType<typeof groupCapsuleItems> | undefined;
     function read() {
       return snapshot ??= groupCapsuleItems(
         full, (key) => agentBuckets.get(key), (key) => agentClosed.get(key), running?.entries ?? [], timers,
-        (key) => fullNodes.get(key),
+        resolve,
       );
     }
     function subscribe(listener: () => void) {
       const release: (() => void)[] = [];
       const changed = () => { snapshot = undefined; listener(); };
-      function watch(child: TreeNode) {
+      visitCapsuleChats(full, resolve, (child) => {
         const key = child.kind === "agent" ? child.key : child.agentKey;
         if (key) {
           release.push(agentBuckets.subscribe(key, changed), agentClosed.subscribe(key, changed));
         }
-        child.children.forEach(watch);
-      }
-      full.children.forEach(watch);
-      linkedTargets(full, (key) => fullNodes.get(key)).forEach(watch);
+      });
       snapshot = undefined;
       return () => release.forEach((stop) => stop());
     }
     return { read, subscribe };
-  }, [full, agentBuckets, agentClosed, fullNodes, running?.entries, timers]);
+  }, [full, agentBuckets, agentClosed, fullNodes, filtering, running?.entries, timers]);
   return useSyncExternalStore(source.subscribe, source.read, source.read);
 }
 

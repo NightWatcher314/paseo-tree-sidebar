@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createReact, findAll, loadClient } from "./helpers/client-sandbox.ts";
+import { createKeyedStore } from "../client/keyed-store.ts";
+import { createReact, findAll, loadClient, typeName, type El } from "./helpers/client-sandbox.ts";
 import { DEFAULT_SIDEBAR_SETTINGS } from "../shared/sidebar-settings.ts";
 import { withWorkspacePanels } from "../shared/workspace-tree.ts";
 import * as groups from "../shared/closed-sessions.ts";
@@ -18,14 +19,21 @@ const grouped = withWorkspacePanels(base, new Set(["ws"]), new Map());
 test("a main chat with a panel keeps live work on the title through fold, update and reopen", () => {
   const { react, mount } = createReact();
   const modules = {
-    "../keyed-store": { useKeyed: (store: Map<string, unknown>, key: string) => key ? store?.get(key) : undefined },
+    "../keyed-store": { createKeyedStore, useKeyed: (store: Map<string, unknown>, key: string) => key ? store?.get(key) : undefined },
     "../../shared/running-items": tasks, "../../shared/sidebar-logic": logic,
   };
   const { useAgentSubagents } = loadClient("client/running-items.ts", [], { react, modules });
   const running = loadClient("client/tree/running.tsx", [], { react, modules: {
     ...modules, "../running-items": { useAgentSubagents, useBackgroundWork: () => [] },
   } });
-  const { Node } = loadClient("client/tree/node.tsx", [], { react, modules: {
+  let unmountChat: (() => void) | undefined;
+  const { Node } = loadClient("client/tree/node.tsx", [], { react: {
+    ...react,
+    useLayoutEffect(effect: () => (() => void) | void) {
+      const cleanup = effect();
+      if (cleanup) unmountChat = cleanup;
+    },
+  }, modules: {
     ...modules, "./running": { ...running, RunningRow: "Task" },
     "./context": { NO_NODES: [], DragTargetContext: { Provider: "Drag" }, TrailContext: { Provider: "Trail" } },
     "./session-rows": { WorkspaceRow: "Title" }, "./terminal-rows": { NO_TERMINAL_ITEMS: [] },
@@ -81,9 +89,32 @@ test("a main chat with a panel keeps live work on the title through fold, update
   row.update(sorted(true, peers.children.slice(0, 1)));
   assert.deepEqual(read(), [1, 0, 0], "a paged-out chat keeps its task on the title");
   row.update(sorted(true));
-  assert.deepEqual(read(), [0, 0, 0], "the visible chat takes over its own task exactly once");
+  assert.deepEqual(read(), [0, 0, 0], "the title releases its live subscription to the visible chat");
+  const list = findAll(row.tree(), el => typeName(el) === "ChildRows")[0]!;
+  const render = (el: El) => (el.type as (props: El["props"]) => unknown)(el.props);
+  const children = render(list);
+  const chat = findAll(children, el => el.props.node?.key === ref.key)[0]!;
+  const publish = () => {
+    const child = Node(chat.props);
+    const bridge = findAll(child, el => typeName(el) === "MainWorkBridge")[0]!;
+    render(bridge);
+  };
+  publish();
+  row.update(sorted(true));
+  assert.deepEqual(read(), [1, 0, 0], "the title mirrors the count without rendering a second task row");
+  current = work("failed");
+  publish();
+  row.update(sorted(true));
+  assert.deepEqual(read(), [0, 1, 0]);
+  unmountChat!();
+  current = work("running");
+  row.update(sorted(true, peers.children.slice(0, 1)));
+  assert.deepEqual(read(), [1, 0, 0], "paging out the main chat releases its old snapshot");
   row.update(sorted(false));
   assert.deepEqual(read(), [1, 0, 0]);
+  const separate = props(false);
+  row.update({ ...separate, ctx: { ...separate.ctx, closedPartitions: new Map() } });
+  assert.deepEqual(read(), [1, 0, 0], "a folded workspace keeps a separately pinned main chat's work");
 });
 
 test("browsing a quiet workspace preserves membership and page until real activity resumes", () => {

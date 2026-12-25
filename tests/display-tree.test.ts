@@ -10,7 +10,7 @@ import { buildWorkspaceTree, placeConversationPins, withWorkspacePanels } from "
 import { checkoutLanes, indexNodes, noProjectKey, type ProjectTree, type TreeInput, type TreeNode } from "../shared/tree.ts";
 import { computeActivePath, computeRunningProjectRoots, sortTreeNodesByMode, type WorkspaceGrouping } from "../shared/sidebar-logic.ts";
 import { applySidebarAction, changeSidebarState, EMPTY_COLLAPSE_STATE, normalizeCollapseState } from "../shared/sidebar-state.ts";
-import { archiveLineage, computeDescendantSummaries, computeLinkedActivity, type AgentStatusEntry } from "../shared/session-status.ts";
+import { archiveLineage, capsuleSummaryForNode, computeDescendantSummaries, computeLinkedActivity, type AgentStatusEntry } from "../shared/session-status.ts";
 import { closedArchiveKeys, partitionClosedSessions, protectViewedHistory, workspaceRows } from "../shared/closed-sessions.ts";
 import { groupCapsuleItems } from "../shared/capsule-details.ts";
 
@@ -205,6 +205,25 @@ test("workspace summaries count nested chats once, archive cascades follow real 
     assert.deepEqual(closedArchiveKeys(protectViewedHistory(grouped, computeActivePath(blocks, "Main", "Outline")).get("Plan")!), []);
     if (blocks === display) assert.equal(grouped.get("Fix")?.mergedMain, "Patch");
   }
+});
+
+test("each nested workspace excludes only its own main chat from its capsule", () => {
+  const input = example({ agents: ["Plan", "Patch", "Else"] });
+  const panels = withWorkspacePanels(buildWorkspaceTree(input), new Set(["Fix"]), new Map());
+  const { display, rows } = project(input, ["Fix"], {}, false, panels);
+  const active: AgentStatusEntry = { bucket: "running", activeTurn: true };
+  const summaries = computeDescendantSummaries(display, new Map([["Plan", active], ["Patch", active]]));
+  for (const key of ["Main", "Plan", "Fix"]) {
+    const node = rows.get(key)!;
+    const summary = capsuleSummaryForNode(node, summaries.get(key), "running")!;
+    const details = groupCapsuleItems(node, () => "running", () => false, []);
+    const expected = key === "Fix" ? [] : ["Patch"];
+    assert.equal(summary.totalCount, expected.length, key);
+    assert.equal(summary.runningCount, expected.length, key);
+    assert.equal(details.idle, 0, key);
+    assert.deepEqual(details.groups.running.map(item => item.key), expected, key);
+  }
+  assert.equal(summaries.get("Main")!.runningCount, 2, "project totals still include both chats");
 });
 
 test("host-scoped preferences survive reload, concurrent gestures and legacy whole-state saves", async () => {

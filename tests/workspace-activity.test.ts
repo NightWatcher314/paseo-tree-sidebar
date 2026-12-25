@@ -2,11 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { groupCapsuleItems } from "../shared/capsule-details.ts";
 import { unreadAgentsIn } from "../shared/mark-read.ts";
-import { computeDescendantSummaries, computeLinkedActivity, type AgentStatusEntry, type SidebarBucket } from "../shared/session-status.ts";
-import { EMPTY_SIDEBAR_FILTER, filterProjectBlocks, partitionWorkspaceRoots } from "../shared/sidebar-logic.ts";
+import {
+  capsuleCounts, capsuleSummaryForNode, computeDescendantSummaries, computeLinkedActivity, displayBucket,
+  type AgentStatusEntry, type SidebarBucket,
+} from "../shared/session-status.ts";
+import {
+  countFilterWorkspaces, EMPTY_SIDEBAR_FILTER, filterProjectBlocks, isNodeRunningOrNeedsInput,
+  isNodeUnreadForCap, isNodeUrgentForCap, partitionWorkspaceRoots,
+} from "../shared/sidebar-logic.ts";
 import type { ProjectTree, TreeNode } from "../shared/tree.ts";
-import { countWorkspaces, projectActivity, sameActivity, workspaceBuckets } from "../shared/workspace-activity.ts";
-import { buildWorkspaceTree, placeConversationPins } from "../shared/workspace-tree.ts";
+import { countWorkspaces, foldedHostStatus, projectActivity, sameActivity, workspaceBuckets } from "../shared/workspace-activity.ts";
+import { buildWorkspaceTree, placeConversationPins, withWorkspacePanels } from "../shared/workspace-tree.ts";
 
 const chat = (key: string, ...children: TreeNode[]): TreeNode => ({ key, kind: "agent", children });
 const entry = (bucket: SidebarBucket): AgentStatusEntry => ({ bucket, activeTurn: bucket === "running" });
@@ -15,6 +21,58 @@ const root: TreeNode = {
   children: [chat("main", chat("worker")), chat("peer")],
 };
 const blocks: ProjectTree[] = [{ projectKey: "p", roots: [root] }];
+
+test("only the capsule removes the main chat, in every display bucket and lifecycle", () => {
+  const cases = [
+    entry("running"), entry("waiting"), entry("attention"), entry("needs_input"), entry("failed"),
+    entry("done"), { ...entry("done"), closed: true }, { ...entry("running"), pendingPermission: true },
+  ];
+  for (const state of cases) {
+    const bucket = displayBucket(state);
+    const statuses = new Map([["main", state]]);
+    const sums = computeDescendantSummaries(blocks, statuses);
+    const full = sums.get("ws")!;
+    const summary = capsuleSummaryForNode(root, full, bucket);
+    assert.deepEqual(capsuleCounts(summary), { ...capsuleCounts(), total: 2 });
+    const { groups, idle, ended } = groupCapsuleItems(root, k => statuses.get(k)?.bucket, k => statuses.get(k)?.closed, []);
+    assert.deepEqual([Object.values(groups).flat().length, idle, ended], [0, 2, 0]);
+
+    assert.equal(full.totalCount, 3);
+    assert.equal(full.hasActiveDescendants, state.activeTurn);
+    assert.equal(isNodeUrgentForCap(root, statuses, sums), bucket !== "done" && bucket !== "attention");
+    assert.equal(isNodeUnreadForCap(root, statuses, sums), bucket === "attention");
+    assert.equal(isNodeRunningOrNeedsInput(root, statuses, sums), bucket === "running" || bucket === "needs_input");
+    const buckets = workspaceBuckets(blocks, statuses, sums);
+    const projects = projectActivity(blocks, buckets);
+    const expected = bucket === "done" ? undefined : [{ bucket, count: 1 }];
+    assert.deepEqual(buckets.get("ws"), expected);
+    assert.deepEqual(projects.get("p"), expected);
+    assert.deepEqual(foldedHostStatus(blocks, projects), expected);
+    const options = { projectMeta: new Map(), rowMeta: new Map(), agentStatus: statuses };
+    const counts = countFilterWorkspaces(blocks, EMPTY_SIDEBAR_FILTER, options, sums);
+    assert.deepEqual(counts, countFilterWorkspaces(blocks, EMPTY_SIDEBAR_FILTER, options));
+    if (bucket !== "done") assert.equal(counts[bucket], 1);
+  }
+});
+
+test("choosing a nested main chat keeps its own children, siblings and ancestors in details", () => {
+  const tree = buildWorkspaceTree({
+    workspaces: ["ws"], agents: ["main", "worker", "child", "peer"],
+    workspaceProject: new Map([["ws", "p"]]), workspaceParentAgent: new Map(),
+    agentWorkspace: new Map(["main", "worker", "child", "peer"].map(k => [k, "ws"])),
+    agentParent: new Map([["worker", "main"], ["child", "worker"]]),
+  });
+  const statuses = new Map(["main", "worker", "child", "peer"].map(k => [k, entry("running")]));
+  for (const main of ["main", "worker"]) {
+    const selected = withWorkspacePanels(tree, new Set(), new Map(), undefined, new Map([["ws", main]]));
+    const node = selected[0]!.roots[0]!;
+    const full = computeDescendantSummaries(selected, statuses).get("ws");
+    const summary = capsuleSummaryForNode(node, full, "running");
+    assert.deepEqual([summary?.totalCount, summary?.runningCount], [3, 3]);
+    const { groups } = groupCapsuleItems(node, () => "running", () => false, []);
+    assert.deepEqual(groups.running.map(row => row.key), [...statuses.keys()].filter(k => k !== main));
+  }
+});
 
 test("a workspace changes state once, even with several active conversations and a lifted pin", () => {
   const pinned = placeConversationPins(blocks, new Map([["worker", 0]]), new Map([["worker", "ws"]]));
@@ -92,6 +150,14 @@ test("a filtered ancestor stays navigable but is not counted, marked read or inc
   assert.equal(sums.get("ws")?.totalCount, 1);
   assert.equal(sums.get("ws")?.needsCount, 0);
   assert.equal(sums.get("main")?.waitingCount, 1);
+  assert.equal(capsuleSummaryForNode(ws, sums.get("ws"), "needs_input"), sums.get("ws"));
+  const peers = filterProjectBlocks(blocks, { ...EMPTY_SIDEBAR_FILTER, query: "other" }, {
+    projectMeta: new Map(), rowMeta: new Map([["peer", { title: "other", branch: null, provider: null }]]), agentStatus: statuses,
+  });
+  const filtered = peers.blocks[0]!.roots[0]!;
+  assert.deepEqual(filtered.children.map(child => child.key), ["peer"]);
+  const peerSummary = computeDescendantSummaries(peers.blocks, statuses).get("ws");
+  assert.equal(capsuleSummaryForNode(filtered, peerSummary, "needs_input"), peerSummary);
   const native = new Map<string, SidebarBucket>([["ws", "needs_input"]]);
   assert.equal(workspaceBuckets(result.blocks, statuses, sums, native).get("ws")?.at(-1)?.bucket, "waiting");
   const { groups, idle, ended } = groupCapsuleItems(ws, (k) => statuses.get(k)?.bucket, () => false, []);
@@ -135,7 +201,7 @@ test("a dispatch target's urgent work reaches the caller's capsule, details and 
   const { groups, idle } = groupCapsuleItems(caller, (key) => statuses.get(key)?.bucket, () => false, [], [],
     (key) => index.get(key));
   assert.deepEqual([groups.running.map((row) => row.key), groups.failed.map((row) => row.key), groups.waiting.map((row) => row.key)],
-    [["b"], ["c"], ["a"]]);
+    [["b"], ["c"], []]);
   assert.equal(idle, 0);
   const grouping = {
     agentStatus: new Map([["a", entry("done")]]), descendantSummary: new Map(), workspaceStatus: new Map(),

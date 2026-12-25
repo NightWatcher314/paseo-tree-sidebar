@@ -92,6 +92,29 @@ test("an opened, filtered capsule tracks the complete subtree and updates on equ
   assert.equal(stores[0]!(), next);
 });
 
+test("open workspace details subscribe below the chosen main chat and to dispatched chats", () => {
+  const subscriptions: string[] = [];
+  const store = {
+    get: () => undefined,
+    subscribe(key: string) { subscriptions.push(key); return () => {}; },
+  };
+  const { useDetailGroups } = loadClient("client/tree/capsule-details.tsx", ["useDetailGroups"], {
+    modules, react: {
+      ...createReact().react,
+      useSyncExternalStore(subscribe: (listener: () => void) => () => void) { subscribe(() => {})(); },
+    },
+  });
+  const ws: TreeNode = { kind: "workspace", key: "w", agentKey: null, primaryAgentKey: "chosen",
+    children: [agent("first", agent("chosen", agent("child")))], linkedWorkspaces: ["other"] };
+  const other: TreeNode = { kind: "workspace", key: "other", agentKey: null, primaryAgentKey: "remote", children: [agent("remote")] };
+  const ctx = { agentBuckets: store, agentClosed: store, schedules: new Map(), fullNodes: new Map([["other", other]]) };
+  useDetailGroups(ws, null, ctx);
+  assert.deepEqual(subscriptions, ["first", "first", "child", "child", "remote", "remote"]);
+  subscriptions.length = 0;
+  useDetailGroups(ws, null, { ...ctx, filtering: true });
+  assert.deepEqual(subscriptions, ["first", "first", "child", "child"]);
+});
+
 test("detail pages stay bounded and only explicit presses navigate, closing the overlay first", () => {
   const events: string[] = [];
   const { mount, react } = createReact();

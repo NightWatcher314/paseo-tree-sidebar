@@ -1,10 +1,10 @@
 // One node of the tree with the rows under it, and its copy in the pinned section.
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo } from "react";
 import { closedGroupKey, type ClosedPartition } from "../../shared/closed-sessions";
-import { ranksWorkspaceChats, type CappedSessionsResult } from "../../shared/sidebar-logic";
+import type { CappedSessionsResult } from "../../shared/sidebar-logic";
 import { type TreeNode } from "../../shared/tree";
-import { capEntries, entryTrails, isWaitingEntry, runningOpenByDefault } from "../../shared/running-items";
-import { useKeyed, EMPTY_KEYED_STORE } from "../keyed-store";
+import { capEntries, entryTrails, isWaitingEntry, runningOpenByDefault, type RunningEntry } from "../../shared/running-items";
+import { createKeyedStore, useKeyed, EMPTY_KEYED_STORE, type MutableKeyedStore } from "../keyed-store";
 import {
   type Trail,
   EMPTY_LAST_TRAIL,
@@ -26,6 +26,19 @@ import { runningFoldKeys, useRunning, RunningRow, RunningMoreRow } from "./runni
 import { WorkspaceRow, AgentRow } from "./session-rows";
 import { NO_TERMINAL_ITEMS } from "./terminal-rows";
 
+interface MainWork {
+  readonly key: string;
+  readonly entries: MutableKeyedStore<readonly RunningEntry[]>;
+}
+
+function MainWorkBridge({ target, entries }: { target: MainWork; entries: readonly RunningEntry[] }) {
+  useLayoutEffect(() => {
+    target.entries.setMap(new Map([[target.key, entries]]));
+  }, [target, entries]);
+  useLayoutEffect(() => () => target.entries.setMap(new Map()), [target]);
+  return null;
+}
+
 export const Node = memo(function Node({
   node,
   group,
@@ -33,6 +46,7 @@ export const Node = memo(function Node({
   trailContinues,
   trailLast,
   pinDrag,
+  mainWork,
   ctx,
 }: {
   node: TreeNode;
@@ -42,6 +56,7 @@ export const Node = memo(function Node({
   trailContinues: readonly boolean[];
   trailLast: boolean;
   pinDrag?: PinDrag;
+  mainWork?: MainWork;
   ctx: Ctx;
 }) {
   const hasChildren = node.children.length > 0;
@@ -75,16 +90,17 @@ export const Node = memo(function Node({
   const rowCtx = useMemo(() => pinDrag ? {
     ...ctx, register: pinDrag.ctx.register, pressed: pinDrag.ctx.pressed, dragItems: pinDrag.ctx.dragItems,
   } : ctx, [pinDrag, ctx]);
-  // Resolve the represented conversation before applying any fold or page limit.
-  // Context-only search ancestors own no work in this view.
-  // Transfer the subscription to the chat while its own row is mounted.
-  // Nesting can turn a formerly merged main chat into a parent row even
-  // in Manual or Last prompt. A folded header still counts its running work.
-  const listedMain = grouped && !ctx.filtering && !mergedMain && !mainVisible &&
-    (!open || ranksWorkspaceChats(node, ctx.settings.sortMode)) ? node.primaryAgentKey : undefined;
-  const agentKey = node.kind === "agent" ? node.key : node.agentKey ?? mergedMain ?? listedMain;
+  // A separately listed main chat owns its live subscription while mounted.
+  // Share its entries with this copy of the title, even when the chat is nested.
+  const listedMain = grouped && !mergedMain && !ctx.filtering ? grouped : undefined;
+  const shared = useMemo<MainWork | undefined>(() => open && listedMain
+    ? { key: listedMain, entries: createKeyedStore() } : undefined, [open, listedMain]);
+  const visibleWork = useKeyed(shared?.entries ?? EMPTY_KEYED_STORE, shared?.key ?? "");
+  const hiddenMain = mainVisible || visibleWork ? undefined : listedMain;
+  const agentKey = node.kind === "agent" ? node.key : node.agentKey ?? mergedMain ?? hiddenMain;
   const runningRef = agentKey && !node.contextOnly ? ctx.agentRefs.get(agentKey) : undefined;
-  const running = useRunning(runningRef ?? null, ctx);
+  const live = useRunning(runningRef ?? null, ctx);
+  const running = visibleWork ?? live;
   const counts = useMemo(() => {
     let active = 0;
     let failedCount = 0;
@@ -162,10 +178,11 @@ export const Node = memo(function Node({
   // The row and everything under it move as one.
   return (
     <DragItem target={target} inset={ctx.g.slotX(depth) - 6} ctx={rowCtx}>
+      {mainWork?.key === node.key ? <MainWorkBridge target={mainWork} entries={running} /> : null}
       <TrailContext.Provider value={trail}>
         <DragTargetContext.Provider value={target}>
           {node.kind === "workspace" ? (
-            <WorkspaceRow node={node} depth={depth} open={open} mainVisible={mainVisible} mergedMain={mergedMain}
+            <WorkspaceRow node={node} depth={depth} open={open} mainVisible={mainVisible || !!visibleWork} mergedMain={mergedMain}
               panelFocused={!!focusedTabId || !!focusedTerminalId} lane={lane} runningBadge={runningBadge} dragTarget={target} ctx={rowCtx} />
           ) : (
             <AgentRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} dragTarget={target} ctx={rowCtx} />
@@ -190,6 +207,7 @@ export const Node = memo(function Node({
       {hasVisibleChildren ? (
         <ChildRows
           nodes={rawVisibleChildren}
+          mainWork={shared ?? mainWork}
           capped={cappedChildren}
           batchKey={childBatchKey}
           group={node.key}
@@ -220,9 +238,10 @@ interface ChildListProps {
 
 /** Regular and Closed children use the same batching and connector geometry, each with its own limit. */
 const ChildRows = memo(function ChildRows({
-  nodes, capped, batchKey, group, depth, continues, last, ctx,
+  nodes, capped, batchKey, group, depth, continues, last, mainWork, ctx,
 }: ChildListProps & {
   nodes: readonly TreeNode[];
+  mainWork?: MainWork;
   capped: CappedSessionsResult | null;
   batchKey: string;
   group: string;
@@ -245,6 +264,7 @@ const ChildRows = memo(function ChildRows({
         return <Node
           key={child.key}
           node={child}
+          mainWork={mainWork}
           group={group}
           depth={depth}
           trailContinues={continues}
