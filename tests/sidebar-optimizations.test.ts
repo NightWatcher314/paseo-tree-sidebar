@@ -1363,7 +1363,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     assert.equal(useAgentCalls, 0);
 
     // The header and its detail card follow the primary, even if a different
-    // provider's child comes first or the workspace is mirrored above projects.
+    // provider's child comes first or the workspace is pinned above projects.
     const renderWorkspace = (node: Any, open: boolean, pinnedScope: boolean) => {
       const row = unwrap(WorkspaceRow({ node, depth: 0, lane: null, runningBadge: null, open,
         ctx: { ...ctx, pinnedScope, ownHost: "another-host" } }));

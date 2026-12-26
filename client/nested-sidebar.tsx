@@ -878,7 +878,7 @@ export function NestedSidebar(
     beginNavigation, openProject, hasOpenProviderSubagent, openWorkspaceRow, resumeWorkspace, openAgentRow, openWorkspaceTab, activeRowStore,
     activeWorkspaceProjectStore, activeProjectRootStore, activeNodeChildStore, focusedSubagentEntryStore,
   } = useSidebarNavigation({
-    view, workspaceLayout, ownHost, agentWorkspace, onNavigate: archiveNavigation.leave, activeAgentKey, hasFocusedSubagentTab, workspaceProject, movedPins,
+    view, workspaceLayout, ownHost, agentWorkspace, onNavigate: archiveNavigation.leave, activeAgentKey, hasFocusedSubagentTab, movedPins,
     activePath, fullBlocks: completeBlocks,
     focusedSubagentParentKey, focusedSubagentEntryKey,
   });

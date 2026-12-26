@@ -10,12 +10,14 @@ import {
   isNodeUrgentForCap, latestActivityDay, projectBlockScore, sortTreeNodesByMode,
 } from "../shared/sidebar-logic.ts";
 import { flattenVisibleRowKeys } from "../shared/sidebar-selection.ts";
+import { shareUnchanged } from "../shared/sidebar-perf.ts";
 import { focusSubtree } from "../shared/subtree-focus.ts";
 import { hoistLevelPins, indexNodes, type ProjectTree, type TreeInput, type TreeNode } from "../shared/tree.ts";
 import { foldedHostStatus, projectActivity, workspaceBuckets } from "../shared/workspace-activity.ts";
 import {
   buildWorkspaceTree, levelPinRanks, nestWorkspaceDispatches, placeConversationPins, withoutTopPins,
 } from "../shared/workspace-tree.ts";
+import { createReact, loadClient } from "./helpers/client-sandbox.ts";
 
 const keys = (nodes: readonly TreeNode[]) => nodes.map(n => n.key);
 const input: TreeInput = {
@@ -91,6 +93,39 @@ test("moving a nested branch detaches it once and keeps the chat pin inside its 
     assert.deepEqual(keys(hoistLevelPins(restored[0]!.roots, ranks)), project ? ["B", "A"] : ["A"]);
     assert.deepEqual(keys(indexNodes(restored).get("A")!.children), project ? ["E"] : ["B", "E"]);
   }
+});
+
+test("a folded project holds the active branch only while its root belongs to the project", () => {
+  const { react, mount } = createReact();
+  const keyed = loadClient("client/keyed-store.ts", [], { react, modules: { "../shared/sidebar-perf": { shareUnchanged } } });
+  const { useSidebarNavigation } = loadClient("client/sidebar/use-sidebar-navigation.ts", [], {
+    react, modules: { "../../shared/sidebar-perf": { shareUnchanged }, "../keyed-store": keyed },
+  });
+  const nested = buildWorkspaceTree(input);
+  const flat = buildWorkspaceTree(input, false);
+  const props = (fullBlocks: readonly ProjectTree[], workspace: string, agent: string | null, pinned = true) => ({
+    view: { navigation: {}, active: { workspace: { key: workspace } } },
+    activeAgentKey: agent, agentWorkspace: input.agentWorkspace,
+    movedPins: new Set(pinned ? ["A"] : []), fullBlocks, activePath: computeActivePath(fullBlocks, workspace, agent),
+  });
+  const ui = mount(useSidebarNavigation, props(nested, "B", "b"));
+  const { activeWorkspaceProjectStore, activeProjectRootStore, activeNodeChildStore } = ui.tree();
+  assert.notEqual(activeWorkspaceProjectStore.get("p"), true);
+  assert.equal(activeProjectRootStore.get("p"), undefined);
+  assert.equal(activeNodeChildStore.get("A"), "B");
+  ui.update(props(nested, "C", "c"));
+  assert.notEqual(activeWorkspaceProjectStore.get("p"), true);
+  assert.equal(activeNodeChildStore.get("B"), "C");
+  ui.update(props(nested, "C", "c", false));
+  assert.equal(activeWorkspaceProjectStore.get("p"), true);
+  assert.equal(activeProjectRootStore.get("p"), "A");
+  ui.update(props(flat, "A", "a"));
+  assert.notEqual(activeWorkspaceProjectStore.get("p"), true);
+  ui.update(props(flat, "B", "b"));
+  assert.equal(activeWorkspaceProjectStore.get("p"), true);
+  assert.equal(activeProjectRootStore.get("p"), "B");
+  ui.update(props(flat, "E", null));
+  assert.equal(activeWorkspaceProjectStore.get("p"), true);
 });
 
 test("folded capsules count chats while projects and hosts count each owning workspace once", () => {

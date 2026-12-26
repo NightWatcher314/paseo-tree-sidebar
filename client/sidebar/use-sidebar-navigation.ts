@@ -3,12 +3,12 @@ import type { PluginSidebarViewProps, AgentRef, ProjectRef, WorkspaceRef } from 
 import type { TreeNode, ProjectTree } from "../../shared/tree";
 import type { ActivePath } from "../../shared/sidebar-logic";
 import { shareUnchanged } from "../../shared/sidebar-perf";
-import { createKeyedStore, useKeyedStore } from "../keyed-store";
+import { createKeyedStore, useDerivedKeyedStore, useKeyedStore } from "../keyed-store";
 import { createRowNavigationController } from "../row-navigation";
 import type { WorkspaceLayoutGetter } from "../workspace-layout";
 
 export function useSidebarNavigation({
-  view, activeAgentKey, hasFocusedSubagentTab, workspaceProject, movedPins, activePath, fullBlocks,
+  view, activeAgentKey, hasFocusedSubagentTab, movedPins, activePath, fullBlocks,
   focusedSubagentParentKey, focusedSubagentEntryKey, workspaceLayout, ownHost, agentWorkspace, onNavigate,
 }: {
   view: PluginSidebarViewProps;
@@ -17,7 +17,6 @@ export function useSidebarNavigation({
   onNavigate?(): void;
   activeAgentKey: string | null;
   hasFocusedSubagentTab: boolean;
-  workspaceProject: ReadonlyMap<string, string>;
   agentWorkspace: ReadonlyMap<string, string>;
   movedPins: ReadonlySet<string>;
   activePath: ActivePath;
@@ -90,16 +89,6 @@ export function useSidebarNavigation({
     rowNav.openAgentRow(agent);
   }, [rowNav, onNavigate]);
 
-  const activeWorkspaceProjectMap = useMemo(() => {
-    const map = new Map<string, boolean>();
-    if (activeWorkspaceKey && !movedPins.has(activeWorkspaceKey)) {
-      const proj = workspaceProject.get(activeWorkspaceKey);
-      if (proj) map.set(proj, true);
-    }
-    return map;
-  }, [activeWorkspaceKey, workspaceProject, movedPins]);
-  const activeWorkspaceProjectStore = useKeyedStore(activeWorkspaceProjectMap, Object.is);
-
   const { activeProjectRootMap, activeNodeChildMap } = useMemo(() => {
     const projRoot = new Map<string, string>();
     const nodeChild = new Map<string, string>();
@@ -107,9 +96,10 @@ export function useSidebarNavigation({
     const onPath = (key: string) => key === activePath.activeNodeKey || activePath.ancestorNodes.has(key);
     for (const block of fullBlocks) {
       if (!activePath.ancestorProjects.has(block.projectKey)) continue;
-      const root = block.roots.find((r) => onPath(r.key));
+      const root = block.roots.find((r) => onPath(r.key)) ?? block.idle?.find((r) => onPath(r.key));
       if (!root) continue;
-      projRoot.set(block.projectKey, root.key);
+      // A top pin takes the whole branch with it. Keep its internal path for folded rows.
+      if (!movedPins.has(root.key)) projRoot.set(block.projectKey, root.key);
       let cur: TreeNode | undefined = root;
       while (cur && activePath.ancestorNodes.has(cur.key)) {
         const next: TreeNode | undefined = cur.children.find((c) => onPath(c.key));
@@ -119,7 +109,8 @@ export function useSidebarNavigation({
       }
     }
     return { activeProjectRootMap: projRoot, activeNodeChildMap: nodeChild };
-  }, [fullBlocks, activePath]);
+  }, [fullBlocks, activePath, movedPins]);
+  const activeWorkspaceProjectStore = useDerivedKeyedStore(activeProjectRootMap, (roots, key) => roots.has(key));
   const activeProjectRootStore = useKeyedStore(activeProjectRootMap, Object.is);
   const activeNodeChildStore = useKeyedStore(activeNodeChildMap, Object.is);
 

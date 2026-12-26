@@ -71,6 +71,16 @@ test("a parent on main with every nested session on one feature branch: one entr
   assert.deepEqual(summary(roots, all), { orch: "feat 4" });
 });
 
+test("nested branch counts include each chat once, skipping group headers and empty workspaces", () => {
+  const parent: TreeNode = { kind: "workspace", key: "root", agentKey: "main", children: [
+    { kind: "workspace", key: "group", agentKey: null, primaryAgentKey: "a", children: [agent("a"), agent("b")] },
+    { kind: "workspace", key: "solo", agentKey: "c", children: [] },
+    { kind: "workspace", key: "empty", agentKey: null, children: [] },
+  ] };
+  assert.deepEqual(summary([parent], { root: "main", group: "feat", a: "feat", b: "feat", solo: "fix", empty: "unused" }),
+    { root: "feat 2 · fix 1" });
+});
+
 test("a search ancestor adds no extra branch to the workspace", () => {
   const path = { ...agent("via", [agent("match")]), contextOnly: true };
   const rows = [agent("ws", [path])];

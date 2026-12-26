@@ -609,7 +609,7 @@ export function SessionCapsule({
 }) {
   const { t } = useTranslation(extText);
   const { total, busy, needs, failed, waiting, unread } = capsuleCounts(summary, running);
-  const workspace = source?.node.kind === "workspace" && !!source.node.primaryAgentKey;
+  const workspace = source?.node.kind === "workspace" && (!!source.node.primaryAgentKey || source.node.children.length > 0);
   // A separately pinned main chat can be the only child left to unfold.
   const foldCount = total + (source?.running?.tabCount ?? 0) || source?.node.children.length;
   const chats = workspace ? summary?.totalCount : undefined;

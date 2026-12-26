@@ -8,7 +8,7 @@ import { createReact, findAll, loadClient, plain, typeName } from "./helpers/cli
 
 const anchor = { x: 275, y: 196, width: 65, height: 20 };
 
-function setup(compact = false, workspace?: { blocks: readonly ProjectTree[]; count: number; tabCount?: number; linked?: LinkedActivity }) {
+function setup(compact = false, workspace?: { blocks: readonly ProjectTree[]; count: number; tabCount?: number; linked?: LinkedActivity; open?: boolean }) {
   const { react, mount } = createReact();
   let timer: { fn(): void; delay: number } | undefined;
   let folds = 0;
@@ -40,7 +40,7 @@ function setup(compact = false, workspace?: { blocks: readonly ProjectTree[]; co
     },
   });
   const ctx = {
-    p: {}, g: { subFontSize: 11 }, compact, guard: (fn: () => void) => fn,
+    p: { hover: "hover" }, g: { subFontSize: 11 }, compact, guard: (fn: () => void) => fn,
     agentBuckets: new Map([["main", "running"]]), linkedActivity: new Map([["ws", workspace?.linked]]),
     toggleNode(key: string, force: boolean) {
       assert.deepEqual([key, force], [workspace ? "ws" : "root", true]);
@@ -48,9 +48,9 @@ function setup(compact = false, workspace?: { blocks: readonly ProjectTree[]; co
     },
   };
   const props = workspace ? {
-    node: workspace.blocks[0]!.roots[0]!, ctx, open: false,
+    node: workspace.blocks[0]!.roots[0]!, ctx, open: workspace.open ?? false,
     summary: computeDescendantSummaries(workspace.blocks, new Map([["main", { bucket: "running", activeTurn: true }]])).get("ws"),
-    running: { count: workspace.count, active: workspace.count, tabCount: workspace.tabCount },
+    running: { count: workspace.count, active: workspace.count, tabCount: workspace.tabCount, toggle() {} },
   } : { node: { key: "root", children: [{ key: "child" }] }, open: false, summary: { totalCount: 4 }, running: { count: 2 }, ctx };
   const ui = mount(() => SessionCapsule(RowCapsule(props).props), {});
   const button = () => findAll(ui.tree(), (el) => el.type === "Pressable")[0]!.props;
@@ -91,6 +91,28 @@ test("a panel or a separately pinned main chat keeps the fold button without a d
     busy.button().onPress(busy.event);
     assert.equal(busy.counts().folds, 1);
   }
+});
+
+test("a compact workspace uses workspace details and styling when it contains a dispatch", () => {
+  const blocks = (child?: string): ProjectTree[] => [{ projectKey: "p", roots: [{
+    kind: "workspace", key: "ws", agentKey: "own",
+    children: child ? [{ kind: "workspace", key: "child", agentKey: child, children: [] }] : [],
+  }] }];
+  const nested = setup(false, { blocks: blocks("main"), count: 0 });
+  nested.button().onPointerEnter();
+  nested.tick();
+  assert.equal(nested.card()!.title, "workspaceActivityTitle 1");
+  assert.match(nested.button().accessibilityLabel, /chatActivityCount 1/);
+  assert.match(nested.button().accessibilityHint, /viewActivity/);
+  const quiet = setup(false, { blocks: blocks("idle"), count: 0, open: true });
+  assert.equal(quiet.button().style({}).backgroundColor, "transparent");
+
+  const single = setup(false, { blocks: blocks(), count: 1 });
+  single.button().onPointerEnter();
+  single.tick();
+  assert.equal(single.card()!.title, "capsuleDetailsTitle 1");
+  assert.match(single.button().accessibilityLabel, /itemActivityCount 1/);
+  assert.equal(single.button().accessibilityHint, undefined);
 });
 
 test("urgent dispatches alone keep workspace details available without counting the caller", () => {

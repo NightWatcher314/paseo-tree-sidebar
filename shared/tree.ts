@@ -171,7 +171,9 @@ export function branchesBelow(
   // Accumulate directly into the parent's counts. Leaves need no map of their own.
   function visit(node: TreeNode, parent?: Map<string, number>) {
     const own = branchOf(node.key);
-    if (parent && own !== null && !node.contextOnly) parent.set(own, (parent.get(own) ?? 0) + 1);
+    if (parent && own !== null && !node.contextOnly && (node.kind === "agent" || node.agentKey !== null)) {
+      parent.set(own, (parent.get(own) ?? 0) + 1);
+    }
     if (!node.children.length) return;
     const below = new Map<string, number>();
     for (const child of node.children) visit(child, below);
