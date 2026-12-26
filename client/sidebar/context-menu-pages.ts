@@ -29,12 +29,12 @@ export function contextMenuPages(items: readonly ContextMenuItem[]) {
     append(more, ["move-up", "move-down"]);
   } else {
     actions.delete("toggle-children"); // Already available on the row.
-    append(main, ["resume-workspace", "main-chat", "pin", "project-pin", "rename", "mark-read", "mark-unread"]);
+    append(main, ["resume-workspace", "main-chat", "pin", "project-pin", "rename", "mark-read", "mark-unread", "copy-ref"]);
     append(more, ["focus-session", "select", "ai-retitle"]);
     append(more, ["move-up", "move-down"]);
     append(more, ["workspace-main", "pin-group", "pin-chat", "level-pin"]);
   }
-  append(more, ["copy-path", "copy-ref"]);
+  append(more, ["copy-path"]);
   // Preserve any additional row actions, keeping destructive actions at the end.
   const rest = [...actions.values()].filter((item) => item.id !== "archive");
   append(more, rest.filter((item) => !item.danger).map((item) => item.id));

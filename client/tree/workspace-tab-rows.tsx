@@ -44,7 +44,6 @@ const image = fileMark(
 
 function tabIcon(tab: WorkspaceTabItem, background: string) {
   switch (tab.panelId) {
-    case "live-browser/live-browser": return "MonitorSmartphone";
     case "paseo/browser": return "Globe";
     case "paseo/pull-request": return "GitPullRequest";
     case "paseo/file": {

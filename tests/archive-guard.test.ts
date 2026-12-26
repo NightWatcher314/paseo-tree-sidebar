@@ -1,14 +1,10 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { AgentRef, WorkspaceRef } from "@getpaseo/plugin/client";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { ArchiveTarget } from "../client/archive.tsx";
 import { confirmImpact, reviewTargets, useArchiveGuard, type ArchiveSnapshot } from "../client/sidebar/archive-guard.ts";
 import type { ArchiveNavigation } from "../client/sidebar/archive-navigation.tsx";
 import { createKeyedStore } from "../client/keyed-store.ts";
-import { registerLiveWorkspaces } from "../server/live-workspaces.ts";
-import { createLocalDaemonPool, type LocalDaemon } from "../server/core/local-daemon.ts";
-import { liveWorkspaces } from "../shared/live-workspaces.ts";
 import { createWorkspaceTabIndex } from "../client/sidebar/workspace-tabs.ts";
 import { DEFAULT_SIDEBAR_SETTINGS } from "../shared/sidebar-settings.ts";
 import { createReact, findAll, loadClient } from "./helpers/client-sandbox.ts";
@@ -25,7 +21,7 @@ const projection = (modified = false) => ({ focusedTabId: "tab", items: [
 ] });
 
 const snapshot = (extra: Partial<ArchiveSnapshot> = {}): ArchiveSnapshot => ({
-  navigation: {} as ArchiveNavigation, lookup: async () => new Set(),
+  navigation: {} as ArchiveNavigation,
   readWorkspaceTabs: () => undefined, terminals: createKeyedStore(),
   activeWorkspaceKey: null, inactiveKeys: () => new Set([a.key, b.key, remote.key]),
   workspaceRefs: new Map([a, b, remote].map(ref => [ref.key, ref])),
@@ -34,25 +30,9 @@ const snapshot = (extra: Partial<ArchiveSnapshot> = {}): ArchiveSnapshot => ({
   native: new Map(), legacyPins: createKeyedStore(), ...extra,
 });
 
-test("a browser with a closed panel is protected on its own host, with a separate warning for direct archive", () => {
-  const live = new Map([["host", new Set(["a"])], ["remote", new Set<string>()]]);
-  const candidates = [whole(a), whole(b), whole(remote)];
-  const bulk = reviewTargets(snapshot(), candidates, true, live);
-  assert.equal(bulk.get(a.key)?.blocked, "protected");
-  assert.equal(bulk.get(b.key)?.blocked, null);
-  assert.equal(bulk.get(remote.key)?.blocked, null);
-  const direct = reviewTargets(snapshot(), candidates, false, live);
-  assert.equal(direct.get(a.key)?.blocked, null);
-  assert.equal(direct.get(a.key)?.browser, "active");
-  const missing = reviewTargets(snapshot(), candidates, true, new Map());
-  assert.equal(missing.get(a.key)?.blocked, "unknown");
-  assert.equal(reviewTargets(snapshot(), candidates, false, new Map()).get(a.key)?.browser, "unknown");
-});
-
 test("inactive archive refuses active, pinned, occupied, missing and no-longer-inactive workspaces", () => {
-  const idle = new Map([["host", new Set<string>()]]);
   const result = (overrides: Partial<ArchiveSnapshot>) =>
-    reviewTargets(snapshot(overrides), [whole(a)], true, idle).get(a.key)!;
+    reviewTargets(snapshot(overrides), [whole(a)], true).get(a.key)!;
   const accepted = result({});
   assert.equal(accepted.blocked, null);
   assert.equal(accepted.chats, 1);
@@ -67,20 +47,18 @@ test("inactive archive refuses active, pinned, occupied, missing and no-longer-i
   for (const change of tests) assert.equal(confirmImpact(accepted, result(change)), false, Object.keys(change).join());
 });
 
-test("workspace undo owns its selected chats. Chat archive alone neither stops the browser nor includes documents", () => {
+test("workspace undo owns its selected chats. Chat archive alone does not include documents", () => {
   const data = snapshot({ readWorkspaceTabs: () => projection() });
-  const live = new Map([["host", new Set(["a"])]]);
-  const single = reviewTargets(data, [one], false, live).get(chat.key)!;
-  assert.deepEqual(single, { blocked: null, tabs: 0, terminals: 0, chats: 0, browser: "none" });
-  const review = reviewTargets(data, [whole(a), one], false, live);
+  const single = reviewTargets(data, [one], false).get(chat.key)!;
+  assert.deepEqual(single, { blocked: null, tabs: 0, terminals: 0, chats: 0 });
+  const review = reviewTargets(data, [whole(a), one], false);
   assert.equal(review.get(chat.key)?.blocked, "covered");
   assert.equal(review.get(a.key)?.tabs, 1);
   assert.equal(review.get(a.key)?.chats, 1);
-  assert.equal(review.get(a.key)?.browser, "active");
-  const before = reviewTargets(snapshot(), [whole(a)], false, new Map([["host", new Set<string>()]])).get(a.key);
+  const before = reviewTargets(snapshot(), [whole(a)], false).get(a.key);
   assert.equal(confirmImpact(before, review.get(a.key)), false);
   assert.equal(confirmImpact(review.get(a.key), before), true);
-  const dirty = reviewTargets(snapshot({ readWorkspaceTabs: () => projection(true) }), [whole(a)], false, live);
+  const dirty = reviewTargets(snapshot({ readWorkspaceTabs: () => projection(true) }), [whole(a)], false);
   assert.equal(dirty.get(a.key)?.blocked, "modified");
 });
 
@@ -100,53 +78,18 @@ test("single and batch commits use only one workspace archive call and reject ca
   assert.deepEqual(calls, ["workspace", "workspace", "agent"]);
 });
 
-test("review and confirmation each batch by host and read the latest eligibility even mid-batch", async () => {
+test("review and confirmation read the latest eligibility even mid-batch", async () => {
   const { react, mount } = createReact();
   const sandbox = loadClient<{ useArchiveGuard: typeof useArchiveGuard }>("client/sidebar/archive-guard.ts", [], { react });
-  const lookups: string[] = [];
-  const state = snapshot({ lookup: async (host, ids) => { lookups.push(host + "/" + ids?.join()); return new Set(); } });
+  const state = snapshot();
   const app = mount(sandbox.useArchiveGuard, state);
   const guard = app.tree() as unknown as ReturnType<typeof useArchiveGuard>;
   const targets = [whole(a), whole(b), whole(remote)];
   const review = await guard.inspect(targets, true);
-  await guard.inspect(targets, true);
-  assert.deepEqual(lookups, ["host/a,b", "remote/a", "host/a,b", "remote/a"]);
   app.update({ ...state, activeWorkspaceKey: a.key });
   assert.equal(guard.current(whole(a), review.get(a.key)!, true), false);
   assert.equal(guard.current(whole(b), review.get(b.key)!, true), true);
   assert.equal(guard, app.tree());
-});
-
-test("hosts without the plugin differ from unreachable or incompatible hosts and never start a browser", async () => {
-  const hostId = "host";
-  const verify = ["a", "b"];
-  const local = {
-    connect: async () => {}, close: async () => {},
-    getLastServerInfoMessage: () => ({ serverId: hostId }),
-    listPlugins: async () => [],
-  } as unknown as LocalDaemon;
-  const pool = createLocalDaemonPool(async () => local);
-  let handler!: (input: { hostId: string; verify?: string[] }) => Promise<{ workspaceIds: string[] | null }>;
-  registerLiveWorkspaces({ handle(contract: typeof liveWorkspaces, fn: typeof handler) {
-    assert.equal(contract, liveWorkspaces);
-    handler = fn;
-  } } as unknown as PluginServerContext, pool);
-  try {
-    assert.deepEqual(await handler({ hostId }), { workspaceIds: [] });
-    local.listPlugins = async () => [{ id: "live-browser", status: "running" }];
-    assert.deepEqual(await handler({ hostId }), { workspaceIds: null });
-    const calls: unknown[][] = [];
-    local.invokePluginRpc = async (...args) => { calls.push(args); return { workspaceIds: ["a"] }; };
-    assert.deepEqual(await handler({ hostId, verify }), { workspaceIds: ["a"] });
-    assert.deepEqual(calls, [["live-browser", "browser.active_workspaces", { verify }]]);
-    local.invokePluginRpc = async () => ({ workspaceIds: [1] });
-    assert.deepEqual(await handler({ hostId }), { workspaceIds: null });
-    local.invokePluginRpc = async () => { throw Error("unknown method"); };
-    assert.deepEqual(await handler({ hostId }), { workspaceIds: null });
-    assert.deepEqual(await handler({ hostId: "another" }), { workspaceIds: null });
-  } finally {
-    await pool.stop();
-  }
 });
 
 test("a reused row cannot transfer archive confirmation or pending checks to the next chat", async () => {
@@ -169,7 +112,7 @@ test("a reused row cannot transfer archive confirmation or pending checks to the
       "@getpaseo/plugin/client/ui": { useToast: () => ({ show() {}, error: assert.fail }) },
     },
   });
-  const guard = { inspect: async (targets: ArchiveTarget[]) => reviewTargets(data, targets, false, new Map()) };
+  const guard = { inspect: async (targets: ArchiveTarget[]) => reviewTargets(data, targets, false) };
   const row = mount<ArchiveTarget | null>((target) => useArchive(target, guard), one);
   const show = (target: ArchiveTarget | null) => {
     row.update(target);
@@ -251,7 +194,7 @@ test("hiding a panel-only workspace's group removes its fold but keeps the live 
   assert.equal(index.membership.get("open")?.has(a.key), true);
   const data = snapshot({ readWorkspaceTabs: index.readWorkspaceTabs });
   const check = (inactive: boolean) =>
-    reviewTargets(data, [whole(a)], inactive, new Map([[a.hostId, new Set<string>()]])).get(a.key)!;
+    reviewTargets(data, [whole(a)], inactive).get(a.key)!;
   assert.equal(check(true).blocked, "protected");
   const approved = check(false);
   assert.equal(approved.tabs, 1);

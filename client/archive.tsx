@@ -160,8 +160,6 @@ function ArchiveModalInner({
   const destructive = danger && (!impact || ("target" in content ? content.target.kind === "workspace" && content.target.worktree : true));
   if (state.checking) warning = t("archiveChecking");
   if (impact?.tabs) warning += "\n• " + t("archiveWorkspaceTabs", { n: impact.tabs });
-  const browserNotice = impact && impact.browser !== "none"
-    ? t(impact.browser === "active" ? "archiveBrowserStops" : "archiveBrowserUnknown") : null;
   const blocked = impact?.blocked;
   if (blocked) error = t(blocked === "modified" ? "archiveWorkspaceDirty" : "archiveWorkspaceChanged");
   return (
@@ -183,7 +181,6 @@ function ArchiveModalInner({
         {impact?.terminals ? (
           <Text style={{ color: p.warning, fontSize: 13 }}>{t("archiveWorkspaceTerminals", { n: impact.terminals })}</Text>
         ) : null}
-        {browserNotice ? <Text style={{ color: p.warning, fontSize: 13, lineHeight: 19 }}>{browserNotice}</Text> : null}
         {error ? (
           <Text selectable style={{ color: p.danger, fontSize: 13, lineHeight: 19 }}>
             {error}

@@ -32,9 +32,6 @@ export function workspaceTabItem(tab: WorkspaceLayoutTab): WorkspaceTabItem | un
       path = tab.params.path;
       title ||= path.split(/[\\/]/).pop();
       break;
-    case "live-browser/live-browser":
-      title ||= "Live Browser";
-      break;
     case "paseo/browser":
     case "paseo/diff":
     case "paseo/commit-diff":

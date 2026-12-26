@@ -15,9 +15,9 @@ test("workspace primary actions stay direct and the two archive scopes remain se
     "mark-read", "rename", "ai-retitle", "move-up", "move-down", "toggle-children", "copy-path", "copy-ref", "archive",
     "archive-chat", "clean-up-worktree");
   const { main, more } = contextMenuPages(items)!;
-  assert.deepEqual(ids(main), ["resume-workspace", "pin", "project-pin", "rename", "mark-read", "more", "archive"]);
+  assert.deepEqual(ids(main), ["resume-workspace", "pin", "project-pin", "rename", "mark-read", "copy-ref", "more", "archive"]);
   assert.deepEqual(ids(more), ["back", "focus-session", "select", "ai-retitle", "move-up", "move-down", "pin-group",
-    "pin-chat", "copy-path", "copy-ref", "archive-chat", "clean-up-worktree"]);
+    "pin-chat", "copy-path", "archive-chat", "clean-up-worktree"]);
   const moveUp = more.find((entry) => typeof entry !== "string" && entry.id === "move-up");
   assert.ok(moveUp && typeof moveUp !== "string" && moveUp.separatorBefore, "moves form their own section");
   for (const page of [main, more]) {
@@ -29,11 +29,11 @@ test("workspace primary actions stay direct and the two archive scopes remain se
 
 test("chat and project menus keep optional actions and skip empty submenus", () => {
   const readWorkspace = contextMenuPages(actions("project-pin", "rename", "mark-unread", "copy-ref", "archive"))!;
-  assert.deepEqual(ids(readWorkspace.main), ["project-pin", "rename", "mark-unread", "more", "archive"]);
+  assert.deepEqual(ids(readWorkspace.main), ["project-pin", "rename", "mark-unread", "copy-ref", "archive"]);
   const chat = contextMenuPages(actions("pin", "main-chat", "select", "rename", "move-down", "move-up", "archive", "copy-ref",
     "future-action"))!;
-  assert.deepEqual(ids(chat.main), ["main-chat", "pin", "rename", "more", "archive"]);
-  assert.deepEqual(ids(chat.more), ["back", "select", "move-up", "move-down", "copy-ref", "future-action"]);
+  assert.deepEqual(ids(chat.main), ["main-chat", "pin", "rename", "copy-ref", "more", "archive"]);
+  assert.deepEqual(ids(chat.more), ["back", "select", "move-up", "move-down", "future-action"]);
   const project = contextMenuPages(actions("new-session", "toggle-project", "mark-read", "copy-path", "move-up",
     "move-down", "hide", "remove-project", "toggle-project-pin"))!;
   assert.deepEqual(ids(project.main), ["new-session", "toggle-project", "toggle-project-pin", "mark-read", "more"]);
@@ -87,7 +87,7 @@ for (const compact of [false, true]) {
         ...actions("pin", "project-pin", "rename", "archive", "select"),
         { id: "archive-chat", label: "archive-chat", disabled: true, disabledReason: "Busy", danger: true,
           onPress: () => calls.push("disabled") },
-        { id: "copy-ref", label: "copy-ref", onPress: () => calls.push("copied") },
+        { id: "copy-path", label: "copy-path", onPress: () => calls.push("copied") },
       ],
     };
     const host = mount(ContextMenuHost, { menu, compact, onClose: () => calls.push("close"), p: {} });
@@ -130,7 +130,7 @@ for (const compact of [false, true]) {
     button("more").props.onPress();
     button("back").props.onPress();
     button("more").props.onPress();
-    button("copy-ref").props.onPress();
+    button("copy-path").props.onPress();
     assert.deepEqual(calls, ["close", "close", "copied"]);
   });
 }

@@ -26,7 +26,7 @@ Choose **Settings → Sidebar → Sidebar view → Tree Sidebar**. Switch back f
 | Follow work into another project | Select the shortcut marked ↗. Its icon identifies the destination chat’s provider. |
 | Switch files or terminals | Expand **Open panels**. The selected item stays in place and the list stays open. Matching filenames show their directories. |
 
-**Open panels** includes terminals and scripts in the default child-row mode. For workspaces on the plugin host it also shows this device’s open files, HTML previews, browser panels, diffs and pull requests. Live Browser manages the web pages inside its panel.
+**Open panels** includes terminals and scripts in the default child-row mode. For workspaces on the plugin host it also shows this device’s open files, HTML previews, browser panels, diffs and pull requests.
 
 ## Find and organize work
 
@@ -40,7 +40,7 @@ Choose **Settings → Sidebar → Sidebar view → Tree Sidebar**. Switch back f
 
 The activity button shows requests for input, failures and progress together. Open its details for scheduled tasks and next run times. Open a background task to inspect Claude Code shell or monitor output, or review heartbeat history.
 
-**Closed** groups finished branches. **Inactive** collects empty or quiet workspaces. Review the scope before archiving. Closed-group archive skips cross-workspace shortcuts. Inactive batches skip open panels, active browsers and workspaces whose browser activity could not be verified. Supported hosts offer **Undo** for ten seconds after a workspace archive.
+**Closed** groups finished branches. **Inactive** collects empty or quiet workspaces. Review the scope before archiving. Closed-group archive skips cross-workspace shortcuts. Inactive batches skip open panels and terminals. Supported hosts offer **Undo** for ten seconds after a workspace archive.
 
 ## Privacy
 

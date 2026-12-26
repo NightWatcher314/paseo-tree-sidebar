@@ -13,7 +13,7 @@ const workspace = (id: string, hostId = "local"): WorkspaceRef =>
 const tab = (panelId: string, id = panelId, path?: string): WorkspaceLayoutTab =>
   ({ panelId, id, paneId: "main", params: { path } });
 const file = tab("paseo/file", "preview", "docs/test.html");
-const live = tab("live-browser/live-browser", "live");
+const live = tab("paseo/browser", "live");
 const layout = (...tabs: WorkspaceLayoutTab[]): WorkspaceLayoutState =>
   ({ focusedTabId: tabs.at(-1)?.id ?? null, panes: [{ id: "main", kind: "main", activeTabId: tabs.at(-1)?.id ?? null }], tabs });
 
@@ -53,7 +53,7 @@ test("only open documents, browsers and reviews have rows, including sheets and 
     { ...tab("paseo/file", "pdf", "docs/Report.pdf"), paneId: "hidden", modified: true },
   ));
   assert.deepEqual(tabs?.items.map(item => item.title), [
-    "Live Browser", "Example", "test.html", "Guide.md", "diff", "commit-diff", "pull-request", "Report.pdf",
+    "browser", "Example", "test.html", "Guide.md", "diff", "commit-diff", "pull-request", "Report.pdf",
   ]);
   assert.equal(tabs?.focusedTabId, "pdf");
   assert.equal(tabs?.items.at(-1)?.modified, true);
@@ -200,7 +200,7 @@ test("panel icons distinguish files by path, keep aliases consistent and adapt t
   assert.equal(icon("report.xlsx"), marks[2]);
   assert.equal(icon("src/main.ts"), "FileCode");
   assert.equal(icon("logs.html/README"), "FileText");
-  assert.equal(tabIcon({ panelId: "live-browser/live-browser", title: "test.md" }), "MonitorSmartphone");
+  assert.equal(tabIcon({ panelId: "paseo/browser", title: "test.md" }), "Globe");
   assert.equal(tabIcon({ panelId: "paseo/diff", path: "report.tsv" }), "FileDiff");
 });
 

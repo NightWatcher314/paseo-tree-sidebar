@@ -101,15 +101,29 @@ export async function connectLocalDaemon(clientId = "cid_tree_sidebar"): Promise
     hostModule("ws"),
   ]);
   const home = process.env.PASEO_HOME || control.resolvePaseoHome(process.env);
-  const listen: string | undefined = (await control.readDaemonInstance(home))?.listen?.trim();
-  if (!listen) throw new Error("Paseo daemon address is unavailable");
-  const socketPath = listen.startsWith("unix://") || listen.startsWith("/") ? listen.replace(/^unix:\/\//, "") : undefined;
+  const instance = await control.readDaemonInstance(home);
+  const ownerEndpoint: string | undefined = instance?.ownerEndpoint?.trim();
+  const listen: string | undefined = instance?.listen?.trim();
+  const targetAddress = ownerEndpoint || listen;
+  if (!targetAddress) throw new Error("Paseo daemon address is unavailable");
+  const socketPath = targetAddress.startsWith("unix://")
+    ? targetAddress.slice("unix://".length)
+    : targetAddress.startsWith("pipe://")
+      ? targetAddress.slice("pipe://".length)
+      : targetAddress.startsWith("/") || targetAddress.startsWith("\\\\.\\pipe\\")
+        ? targetAddress
+        : undefined;
   const WebSocket = ws.default ?? ws.WebSocket;
+  const readLocalCredential = typeof control.readLocalCredentialForTarget === "function"
+    ? control.readLocalCredentialForTarget
+    : undefined;
   const daemon: LocalDaemon = new client.DaemonClient({
-    url: socketPath ? `ws+unix://${socketPath}:/ws` : `ws://${listen}/ws`,
+    url: socketPath ? "ws://localhost/ws" : `ws://${targetAddress}/ws`,
     clientId,
     clientType: "cli",
-    localCredential: () => control.readLocalCredentialForTarget(home, listen) ?? undefined,
+    ...(socketPath || !readLocalCredential ? {} : {
+      localCredential: () => readLocalCredential(home, targetAddress) ?? undefined,
+    }),
     connectTimeoutMs: TIMEOUT_MS,
     reconnect: { enabled: false },
     webSocketFactory: (target: string, config?: { headers?: Record<string, string>; protocols?: string[] }) =>

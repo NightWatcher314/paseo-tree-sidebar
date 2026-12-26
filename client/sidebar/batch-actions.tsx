@@ -574,8 +574,6 @@ function BatchArchiveModalInner({
   const impacts = workspaces.map(item => review?.get(item.key));
   const tabs = impacts.reduce((sum, impact) => sum + (impact?.tabs ?? 0), 0);
   const terminals = impacts.reduce((sum, impact) => sum + (impact?.terminals ?? 0), 0);
-  const unknown = impacts.some(impact => impact?.browser === "unknown");
-  const active = impacts.some(impact => impact?.browser === "active");
 
   async function execute(targets: readonly SelectedRowDescriptor[]) {
     if (running || checking || targets.length === 0) return;
@@ -586,8 +584,7 @@ function BatchArchiveModalInner({
     const keys = scope.filter(target => target.kind === "workspace").map(target => target.ref.key);
     const navigation = keys.length ? guard?.navigation.start(keys) : undefined;
     try {
-      let fresh = await guard?.inspect(scope, inactive);
-      let checkedAt = Date.now();
+      const fresh = await guard?.inspect(scope, inactive);
       for (const item of targets) {
         const target = item.archiveTarget;
         if (!target || (closedEligible && !closedEligible(item.key))) {
@@ -596,11 +593,6 @@ function BatchArchiveModalInner({
           continue;
         }
         if (guard) {
-          // A large inactive batch can outlive the initial browser check.
-          if (inactive && Date.now() - checkedAt > 3_000) {
-            fresh = await guard.inspect(scope, inactive);
-            checkedAt = Date.now();
-          }
           const approved = review?.get(target.ref.key);
           if (!approved || !confirmImpact(approved, fresh?.get(target.ref.key)) ||
               !guard.current(target, approved, inactive)) {
@@ -648,8 +640,7 @@ function BatchArchiveModalInner({
             <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>
               {[ts("archiveWorkspaceCount", { n: workspaces.length }),
                 tabs ? ts("archiveWorkspaceTabs", { n: tabs }) : null,
-                terminals ? ts("archiveWorkspaceTerminals", { n: terminals }) : null,
-                unknown ? ts("archiveBrowserUnknown") : active ? ts("archiveBrowserStops") : null]
+                terminals ? ts("archiveWorkspaceTerminals", { n: terminals }) : null]
                 .filter(Boolean).join("\n")}
             </Text>
           ) : null}
@@ -692,7 +683,7 @@ function BatchArchiveModalInner({
                 {partition.runningSkipped.map(item => {
                   const reason = review?.get(item.key)?.blocked;
                   const detail = reason === "modified" ? ts("archiveWorkspaceDirty") : reason === "covered" ? ts("archiveCovered")
-                    : reason === "unknown" ? ts("archiveCheckUnknown") : reason === "pinned" ? ts("savedProjectPin") : ts("archiveAlreadyProtected");
+                    : reason === "pinned" ? ts("savedProjectPin") : ts("archiveAlreadyProtected");
                   return <Text key={item.key} style={{ color: p.muted, fontSize: 12 }}>· {item.label} · {detail}</Text>;
                 })}
               </ScrollView>

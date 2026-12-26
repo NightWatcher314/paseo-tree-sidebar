@@ -190,10 +190,8 @@ Before merging any client change:
   null archive time. Neither these display rows nor the merged title change the source tree.
 - Resolve tab IDs again before focusing or closing them. Preserve Paseo's close confirmation
   and its Explorer overlay. Use the existing paint-first row controller on compact screens.
-- `LiveWorkspaceBridge` combines local browser activity with terminal membership. Render only
-  membership changes at the root. Verify archive candidates on each affected host at review
-  and confirmation. Older or unreachable browser services return unknown. Skip those hosts
-  in inactive batches. Never initialize browsers or read their web pages for this operation.
+- `useWorkspaceActivityIndex` tracks workspace terminal membership and renders only
+  membership changes at the root. Verify archive candidates at review and confirmation.
 - Archive each workspace once, including when one of its chats is selected too. Direct
   conversation archives leave workspace navigation to Paseo. Only confirmed workspace results
   participate in recent-workspace navigation and native undo. Do not override later navigation.

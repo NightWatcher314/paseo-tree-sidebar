@@ -59,7 +59,7 @@ test("archive rechecks its snapshot and retries only failures, keeping native un
   const events: string[] = [];
   const items = ["safe", "failed", "changed"].map(key => row(key, "workspace"));
   const guard = {
-    inspect: async () => new Map(items.map(item => [item.key, { tabs: 0, terminals: 0, chats: 1, browser: "none" }])),
+    inspect: async () => new Map(items.map(item => [item.key, { tabs: 0, terminals: 0, chats: 1 }])),
     current: (target: Any) => target.ref.key !== "changed",
     navigation: { start: (keys: string[]) => {
       events.push("begin " + keys.join(","));

@@ -103,7 +103,7 @@ import {
 import { usePinDialog, PinDialog } from "./sidebar/pin-dialog";
 import { useArchiveGuard } from "./sidebar/archive-guard";
 import { ArchiveRecovery, useArchiveNavigation } from "./sidebar/archive-navigation";
-import { LiveWorkspaceBridge, useWorkspaceActivityIndex } from "./sidebar/live-workspaces";
+import { useWorkspaceActivityIndex } from "./sidebar/live-workspaces";
 import { useWorkspaceTabs } from "./sidebar/workspace-tabs";
 import { levelPinRanks, placeConversationPins, resolveMainChats, nestWorkspaceDispatches, withoutTopPins, withWorkspacePanels } from "../shared/workspace-tree";
 import { buildPinLayout, pinnedWorkspaceKeys } from "../shared/pin-layout";
@@ -222,7 +222,7 @@ export function NestedSidebar(
   const { workspaceTabs, openTabWorkspaceKeys, readWorkspaceTabs, closeWorkspaceTab, sidebarFocus } = useWorkspaceTabs({
     workspaceLayout, ownHost, workspaceRefs, activeWorkspace: view.active.workspace,
   });
-  const { active: occupied, lookup, onBrowsers, onTerminals } = useWorkspaceActivityIndex();
+  const { active: occupied, onTerminals } = useWorkspaceActivityIndex();
   const mainChats = useMemo(() => resolveMainChats(savedCollapse.state.mainChats, agentWorkspace),
     [savedCollapse.state.mainChats, agentWorkspace]);
   const mainChatStore = useKeyedStore(mainChats);
@@ -856,7 +856,7 @@ export function NestedSidebar(
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
   const archiveNavigation = useArchiveNavigation({ view, workspaceRefs, workspaceProject, projects });
   const archiveGuard = useArchiveGuard({
-    navigation: archiveNavigation, lookup, readWorkspaceTabs, terminals: terminalsStore,
+    navigation: archiveNavigation, readWorkspaceTabs, terminals: terminalsStore,
     workspaceRefs, activeWorkspaceKey: view.active.workspace?.key ?? null,
     agentRefs, agentWorkspace, agentStatus, archiveBranches, backgroundWorkMap, native, legacyPins,
     inactiveKeys() {
@@ -1089,8 +1089,6 @@ export function NestedSidebar(
     {settings.showSessionTime ? <SessionTimeBridge owners={agentWorkspace} status={agentStatus} store={times} /> : null}
     {visible && <HeartbeatBridge enabled={settings.showRunningItems} work={backgroundWorkMap} refs={agentRefs}
       online={onlineHostsSet} blocks={activityBlocks} store={schedules} />}
-    <LiveWorkspaceBridge enabled={visible} ownHost={ownHost} refs={workspaceRefs} openPanels={openTabWorkspaceKeys}
-      lookup={lookup} onBrowsers={onBrowsers} />
     {visible && <TerminalIndexWatcher inTree={terminalInTree} store={terminalsStore} onChange={onTerminals} />}
     <WorktreeBridge
       enabled={visible}
