@@ -136,16 +136,19 @@ function tabPage(items: readonly WorkspaceTabItem[], requested: number) {
 }
 
 /** Focus changes the highlighted row, never the list order or page. */
-function PanelRows({ workspaceKey, workspace, terminals, tabs, focusedTabId, focusedTerminalId, depth, continues, ctx }: PanelList & {
+export function PanelRows({
+  workspaceKey, workspace, terminals, tabs, focusedTabId, focusedTerminalId, depth, continues, last = true, ctx,
+}: PanelList & {
   workspaceKey: string;
   workspace?: WorkspaceRef;
+  last?: boolean;
 }) {
   const { t } = useTranslation(workspaceTabText);
   // The page and terminal batch follow the workspace, so a pinned copy shows the same rows.
   const pageKey = `panel-page:${workspaceKey}`;
   const batchKey = `panel-batches:${workspaceKey}`;
-  const requestedPage = useKeyed(ctx.listPages, pageKey) ?? 1;
-  const batches = useKeyed(ctx.listPages, batchKey) ?? 1;
+  const requestedPage = useKeyed(ctx.listPages, tabs.length ? pageKey : "") ?? 1;
+  const batches = useKeyed(ctx.listPages, terminals.length ? batchKey : "") ?? 1;
   const setPage = (destination: number) => ctx.setListPage(pageKey, destination);
   const { visible, page, pages } = tabPage(tabs, requestedPage);
   const limit = ctx.settings.maxRunningRows * batches;
@@ -167,12 +170,12 @@ function PanelRows({ workspaceKey, workspace, terminals, tabs, focusedTabId, foc
   return (
     <>
       {shown.map((item, i) => (
-        <TrailContext.Provider key={item.ref.key} value={{ continues, last: !tabs.length && !hidden && i === shown.length - 1 }}>
+        <TrailContext.Provider key={item.ref.key} value={{ continues, last: last && !tabs.length && !hidden && i === shown.length - 1 }}>
           <TerminalRow item={item} depth={depth} active={item.ref.id === focusedTerminalId} ctx={ctx} />
         </TrailContext.Provider>
       ))}
       {hidden > 0 ? (
-        <TrailContext.Provider value={{ continues, last: !tabs.length }}>
+        <TrailContext.Provider value={{ continues, last: last && !tabs.length }}>
           <TerminalMoreRow hidden={hidden} depth={depth} onPress={() => ctx.setListPage(batchKey, batches + 1)} ctx={ctx} />
         </TrailContext.Provider>
       ) : null}

@@ -613,6 +613,11 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                   hint={t("showRunningItemsHint")}
                   {...control("showRunningItems")}
                 />
+                <SettingsSwitch
+                  label={t("showOpenPanels")}
+                  hint={t("showOpenPanelsHint")}
+                  {...control("showOpenPanels")}
+                />
                 <SettingsRow label={t("terminalDisplay")} hint={t("terminalDisplayHint")}>
                   <SegmentedControl<TerminalDisplayMode>
                     {...control("terminalDisplay")}

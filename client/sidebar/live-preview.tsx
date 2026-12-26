@@ -148,9 +148,10 @@ export function LivePreview({
     ...(hiddenRunning > 0
       ? [{ key: "running-more", depth: 2, label: t("runningMore", { n: hiddenRunning }), icon: "Ellipsis", muted: true } satisfies PreviewRow]
       : []),
-    ...(settings.terminalDisplay === "rows"
-      ? [{ key: "panels", depth: 1, label: tabs("panels", { n: PREVIEW_TERMINALS.length }), icon: "ChevronRight", muted: true } satisfies PreviewRow]
-      : []),
+    ...(settings.terminalDisplay !== "rows" ? [] : settings.showOpenPanels
+      ? [{ key: "panels", depth: 1, label: tabs("panels", { n: PREVIEW_TERMINALS.length }), icon: "ChevronRight", muted: true }]
+      : PREVIEW_TERMINALS.map(item => ({ ...item, depth: 1, muted: true,
+          label: t(item.icon === "Play" ? "terminalKindScript" : "terminalKindTerminal") }))),
     ...closedRows,
     { key: "hover", depth: 0, label: t("previewHover"), provider: "codex", hovered: true, status: "done" },
     {

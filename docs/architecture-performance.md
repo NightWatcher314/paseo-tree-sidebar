@@ -169,6 +169,9 @@ Before merging any client change:
   Never look up another host's workspace by local ID. Mount panel lists only
   when their group opens. Page all documents in sets of 24 and highlight the focused item
   in place. The page and terminal batch live in `listPages` under the workspace key. Only the group header toggles disclosure. Keep panel counts separate from chat counts.
+  With `showOpenPanels` off, skip the row's tab subscription and group header. Render
+  terminal and script rows directly under the workspace with the same batch key.
+  Keep layout membership, focus and archive checks on the complete tab index.
 - Bind a single archive review to its original target kind and host-scoped key. An identity
   change or unmount invalidates pending checks. A new snapshot of the same target stays valid.
 - `ranksWorkspaceChats` gives independent roots their own positions in Last activity order.

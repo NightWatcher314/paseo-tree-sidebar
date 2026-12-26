@@ -274,6 +274,9 @@ test("open panels keep one page and terminal batch per workspace", () => {
   assert.equal(count(true, "TerminalRow"), 2);
   findAll(PanelRows(props(false)), (el) => typeName(el) === "TerminalMoreRow")[0]!.props.onPress();
   assert.equal(count(true, "TerminalRow"), 4);
+  const direct = PanelRows({ ...props(false), tabs: [], last: false });
+  assert.equal(findAll(direct, el => typeName(el) === "TerminalRow").length, 4);
+  assert.equal(findAll(direct, el => el.type === "Trail").at(-1)!.props.value.last, false, "Closed follows the terminal batch");
   assert.equal(count(true, "WorkspaceTabRow"), 24);
   findAll(PanelRows(props(true)), (el) => typeName(el) === "Row")[0]!.props.onPress();
   assert.equal(count(false, "WorkspaceTabRow"), 6, "the next page in the pin is the page under the project");

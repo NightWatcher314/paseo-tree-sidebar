@@ -9,7 +9,9 @@ import { createKeyedStore } from "../client/keyed-store.ts";
 import { registerLiveWorkspaces } from "../server/live-workspaces.ts";
 import { createLocalDaemonPool, type LocalDaemon } from "../server/core/local-daemon.ts";
 import { liveWorkspaces } from "../shared/live-workspaces.ts";
-import { createReact, loadClient } from "./helpers/client-sandbox.ts";
+import { createWorkspaceTabIndex } from "../client/sidebar/workspace-tabs.ts";
+import { DEFAULT_SIDEBAR_SETTINGS } from "../shared/sidebar-settings.ts";
+import { createReact, findAll, loadClient } from "./helpers/client-sandbox.ts";
 
 const workspace = (id: string, hostId = "host"): WorkspaceRef => ({
   kind: "workspace", key: hostId + "/" + id, hostId, id,
@@ -209,4 +211,54 @@ test("a reused row cannot transfer archive confirmation or pending checks to the
   cleanup?.();
   await unmounted;
   assert.deepEqual(archived, [other.ref.key], "unmount cancels a pending final check");
+});
+
+test("hiding a panel-only workspace's group removes its fold but keeps the live archive checks", () => {
+  const { react, mount } = createReact();
+  let modified = false;
+  const layout = () => ({
+    focusedTabId: "doc",
+    tabs: [{ id: "doc", panelId: "paseo/file", paneId: "main", modified, params: { path: "doc.md" } }],
+  });
+  const index = createWorkspaceTabIndex(() => ({
+    get: layout, focus() {}, close() {}, subscribe: () => () => {}, open() { throw new Error("unexpected open"); },
+  }), a.hostId);
+  index.onLayoutChange(a.key, layout());
+  const modules = {
+    "../keyed-store": { useKeyed: (store: Map<string, unknown>, key: string) => key ? store?.get(key) : undefined },
+    "./context": { NO_NODES: [], TrailContext: { Provider: "Trail" }, DragTargetContext: { Provider: "Drag" } },
+    "./running": { useRunning: () => [], runningFoldKeys: () => ({ closed: "fold" }) },
+    "./terminal-rows": { NO_TERMINAL_ITEMS: [] },
+    "./session-rows": { WorkspaceRow: "WorkspaceRow" },
+    "./workspace-tab-rows": { WorkspacePanels: "WorkspacePanels", PanelRows: "PanelRows" },
+  };
+  const { Node } = loadClient("client/tree/node.tsx", [], { react, modules });
+  const { RowCapsule } = loadClient("client/tree/row.tsx", [], { react, modules });
+  const node = { kind: "workspace", key: a.key, agentKey: null, children: [] };
+  const render = (showOpenPanels: boolean) => ({
+    node, group: "p", depth: 0, trailContinues: [], trailLast: true,
+    ctx: { workspaceTabs: index.workspaceTabs, settings: { ...DEFAULT_SIDEBAR_SETTINGS, showOpenPanels },
+      g: { slotX: () => 10 }, groupOpen: new Map([["panels:" + a.key, true]]) },
+  });
+  const row = mount(Node, render(true));
+  const panels = () => findAll(row.tree(), el => el.type === "WorkspacePanels" || el.type === "PanelRows");
+  assert.equal(panels()[0]!.props.tabs.length, 1);
+  row.update(render(false));
+  assert.equal(panels().length, 0);
+  const title = findAll(row.tree(), el => el.type === "WorkspaceRow")[0]!.props;
+  assert.equal(title.runningBadge, null);
+  assert.equal(RowCapsule({ ...title, running: title.runningBadge }), null);
+  assert.equal(index.membership.get("open")?.has(a.key), true);
+  const data = snapshot({ readWorkspaceTabs: index.readWorkspaceTabs });
+  const check = (inactive: boolean) =>
+    reviewTargets(data, [whole(a)], inactive, new Map([[a.hostId, new Set<string>()]])).get(a.key)!;
+  assert.equal(check(true).blocked, "protected");
+  const approved = check(false);
+  assert.equal(approved.tabs, 1);
+  modified = true;
+  assert.equal(check(false).blocked, "modified");
+  assert.equal(confirmImpact(approved, check(false)), false);
+  row.update(render(true));
+  assert.equal(panels()[0]!.props.open, true);
+  index.dispose();
 });

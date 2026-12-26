@@ -147,7 +147,7 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
         },
         "./session-rows": { WorkspaceRow: "WorkspaceRow", AgentRow: "AgentRow" },
         "./terminal-rows": { NO_TERMINAL_ITEMS: [] },
-        "./workspace-tab-rows": { WorkspacePanels: "WorkspacePanels" },
+        "./workspace-tab-rows": { WorkspacePanels: "WorkspacePanels", PanelRows: "PanelRows" },
       },
     });
 
@@ -231,6 +231,24 @@ describe("workspace terminal display setting and index tracking (Issue #9)", () 
     mLeaf.update({ ...leaf, ctx: { ...ctxRows, pinnedScope: true } });
     assert.equal(findElements(mLeaf.tree(), el => el.type === "WorkspacePanels")[0].props.open, true,
       "a pinned copy shares the panel fold");
+    mLeaf.update(leaf);
+
+    // Hidden documents leave the terminal list directly under the workspace,
+    // even with its saved panel fold closed. Focus and the workspace fold survive.
+    groupOpen.replace(new Map());
+    ctxRows.workspaceTabs.replace(new Map([["ws:1", { items: [{ id: "doc" }] }]]));
+    mLeaf.update({ ...leaf, ctx: { ...ctxRows, settings: { ...ctxRows.settings, showOpenPanels: false } } });
+    const direct = findElements(mLeaf.tree(), el => el.type === "PanelRows")[0].props;
+    assert.equal(findElements(mLeaf.tree(), el => el.type === "WorkspacePanels").length, 0);
+    assert.equal(direct.depth, 1);
+    assert.equal(direct.focusedTerminalId, "t1");
+    assert.equal(direct.tabs.length, 0);
+    assert.equal(direct.terminals[0].isScript, true);
+    assert.equal(direct.terminals[1].ref.id, "t1");
+    const hiddenBadge = findElements(mLeaf.tree(), el => el.type === "WorkspaceRow")[0].props.runningBadge;
+    assert.equal(hiddenBadge.count, 2);
+    assert.equal(hiddenBadge.tabCount, 0);
+    ctxRows.workspaceTabs.replace(new Map());
     mLeaf.update(leaf);
 
     // Toggling folds the terminal rows using the shared run:<key>:closed fold key.

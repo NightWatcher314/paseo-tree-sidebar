@@ -1468,6 +1468,15 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     assert.match(textOf(chatRow().children(false)), /Agent/, "a separately shown main chat keeps its real title");
     const unified = rowProps(WorkspaceRow({ ...props, open: true, node: grouped, mergedMain: agentKey, ctx: mainCtx }));
     assert.equal(unified.active, true);
+    const hiddenPanels = { ...mainCtx, settings: { ...mainCtx.settings, showOpenPanels: false } };
+    const folds = (node: Any, mergedMain?: string) => findAll(rowProps(WorkspaceRow({
+      ...props, node, ctx: hiddenPanels, mergedMain,
+    })).children(false), el => el.type === "RowCapsule").length;
+    const sole = { ...grouped, children: [main] };
+    assert.equal(folds(sole, agentKey), 0, "the only main chat is already on the title");
+    assert.equal(folds(sole), 1, "a separately pinned chat still expands");
+    assert.equal(folds(grouped, agentKey), 1, "ordinary chat children still expand");
+    assert.equal(folds({ ...sole, linkedWorkspaces: ["other"] }, agentKey), 1);
     unified.onContextMenu(20, 40);
     assert.equal(action("archive-chat").label, "archiveChat");
     assert.equal(action("archive").label, "workspaceArchive");

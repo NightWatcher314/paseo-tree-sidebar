@@ -9,6 +9,7 @@ import {
   type SidebarSettings,
 } from "../shared/sidebar-settings.ts";
 import { createReact, findAll, loadClient, plain, textOf } from "./helpers/client-sandbox.ts";
+import { extText } from "../client/sidebar/ext-strings.ts";
 import { entryTrails } from "../shared/running-items.ts";
 import { rowPresentation, sessionContent } from "./helpers/session-presentation.ts";
 
@@ -281,7 +282,7 @@ describe("SidebarSettingsScreen", () => {
 
   const ModalStub = { __tag: "Modal", Content: "ModalContent" };
 
-  function setupScreen(initial: SidebarSettings, opts: { retitleReady?: boolean; ready?: boolean } = {}) {
+  function setupScreen(initial: SidebarSettings, opts: { retitleReady?: boolean; ready?: boolean; locale?: "en" | "zh-CN" | "ko" } = {}) {
     let settings = initial;
     const patches: Array<{ key: string; value: unknown; options?: unknown }> = [];
     let resetCalls = 0;
@@ -290,12 +291,13 @@ describe("SidebarSettingsScreen", () => {
     const mod = loadClient<Any>("client/sidebar/settings-screen.tsx", [], {
       react,
       modules: {
+        "./ext-strings": { extText },
         "../../shared/sidebar-settings": sidebarSettingsMod,
         "react-native": { Pressable: "Pressable", Text: "Text", View: "View" },
         "@getpaseo/plugin/client": {
-          useTranslation: () => ({
-            t: (k: string, params?: Record<string, unknown>) =>
-              params ? `${k}:${JSON.stringify(params)}` : k,
+          useTranslation: (table: typeof extText) => ({
+            t: (k: keyof typeof extText.resources.en, params?: Record<string, unknown>) =>
+              opts.locale ? table.resources[opts.locale][k] : params ? `${k}:${JSON.stringify(params)}` : k,
           }),
         },
         "@getpaseo/plugin/client/ui": {
@@ -426,6 +428,26 @@ describe("SidebarSettingsScreen", () => {
     toggle.props.onValueChange(false);
     assert.deepEqual(plain(patches), [{ key: "nestSameProjectDispatches", value: false }]);
     assert.equal(sidebarSettingsMod.sidebarSettingsSchema.parse({ nestSameProjectDispatches: false }).nestSameProjectDispatches, false);
+  });
+
+  test("Show open panels is localized, defaults on and saves independently of terminals", () => {
+    const labels = { en: "Show open panels", "zh-CN": "显示打开的面板", ko: "열린 패널 표시" };
+    const hidden = sidebarSettingsMod.sidebarSettingsSchema.parse({ showOpenPanels: false });
+    assert.equal(sameSidebarSettings(hidden, DEFAULT_SIDEBAR_SETTINGS), false);
+    assert.equal(sidebarSettingsMod.sidebarSettingsSchema.parse({ showOpenPanels: "invalid" }).showOpenPanels, true);
+    for (const locale of ["en", "zh-CN", "ko"] as const) {
+      const { mounted, patches, setSettings } = setupScreen(DEFAULT_SIDEBAR_SETTINGS, { locale });
+      const control = () => findAll(mounted.tree(), el =>
+        el.type === "SettingsSwitch" && el.props.label === labels[locale])[0]!.props;
+      assert.equal(control().value, true);
+      assert.ok(control().hint);
+      assert.equal(control().hint, extText.resources[locale].showOpenPanelsHint);
+      control().onValueChange(false);
+      assert.deepEqual(plain(patches), [{ key: "showOpenPanels", value: false }]);
+      setSettings(hidden);
+      assert.equal(control().value, false);
+      assert.ok(findAll(mounted.tree(), el => el.props.label === extText.resources[locale].terminalDisplay).length);
+    }
   });
 
   test("closed child grouping defaults on and can be disabled without changing other settings", () => {
@@ -702,6 +724,15 @@ describe("LivePreview parity and collapsible narrow mode", () => {
     assert.equal(textOf(capsules[0]), "1");
     // Its child counts one descendant plus all three tasks, including the two behind "more".
     assert.equal(textOf(capsules[1]), "4");
+  });
+
+  test("hiding the panel group in the preview keeps terminal and script rows", () => {
+    const text = textOf(expand(renderPreview({
+      ...DEFAULT_SIDEBAR_SETTINGS, showOpenPanels: false, terminalDisplay: "rows",
+    }).tree()));
+    assert.doesNotMatch(text, /panels:/);
+    assert.match(text, /terminalKindScript/);
+    assert.match(text, /terminalKindTerminal/);
   });
 
   test("ungrouped preview shows closed children as ordinary capped rows", () => {

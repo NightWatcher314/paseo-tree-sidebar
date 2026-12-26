@@ -163,6 +163,9 @@ function WorkspaceRowBody({
     : undefined;
   const rowPinned = topPinned || !!ws?.pinned;
   const grouped = !!node.primaryAgentKey;
+  // A panel can split out the only chat in the source tree even when its
+  // visible row is merged into the title. Keep explicit pins and links foldable.
+  const onlyMergedMain = mergedMain && node.children.length === 1 && !node.linkedWorkspaces?.length;
   const target: ArchiveTarget | null = useMemo(
     () => reference && ws
       ? { kind: "workspace", ref: reference, worktree: ws.kind === "worktree",
@@ -490,7 +493,9 @@ function WorkspaceRowBody({
               layout, g, p, title, time: time?.short,
               status: bucket,
               actions: actions ? <HoverActions items={buildMenuItems()} depth={depth} ctx={ctx} /> : null,
-              capsule: <RowCapsule node={node} open={open} mainVisible={mainVisible} summary={summary} running={runningBadge} ctx={ctx} />,
+              capsule: onlyMergedMain && !runningBadge ? null : (
+                <RowCapsule node={node} open={open} mainVisible={mainVisible} summary={summary} running={runningBadge} ctx={ctx} />
+              ),
               project: project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null,
               worktree: worktree && badge && badgeMode !== "hidden"
                 ? { info: worktree, spec: badge, iconOnly: badgeMode === "icon" || !!lane?.joinAbove }

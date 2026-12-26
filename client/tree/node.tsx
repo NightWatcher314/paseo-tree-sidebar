@@ -19,7 +19,7 @@ import {
 import { DragItem } from "./row";
 import { rowBandGroup } from "../sidebar/drag-channels";
 import { WorkspaceLink } from "./workspace-links";
-import { WorkspacePanels } from "./workspace-tab-rows";
+import { PanelRows, WorkspacePanels } from "./workspace-tab-rows";
 import { ClosedGroupRow } from "./closed-group-row";
 import { SessionBatchRow } from "./batch-row";
 import { runningFoldKeys, useRunning, RunningRow, RunningMoreRow } from "./running";
@@ -121,7 +121,9 @@ export const Node = memo(function Node({
     [workspaceTerminals],
   );
   const terminalRowCount = terminalItems.length;
-  const tabs = useKeyed(ctx.workspaceTabs, node.kind === "workspace" && !ctx.filtering ? node.key : "");
+  // Hide only the row subscription. Archive review and activity keep the full layout.
+  const showPanels = ctx.settings.showOpenPanels !== false;
+  const tabs = useKeyed(ctx.workspaceTabs, node.kind === "workspace" && showPanels && !ctx.filtering ? node.key : "");
   const tabCount = tabs?.items.length ?? 0;
   const ownItemCount = running.length + terminalRowCount;
   // A row with nested sessions folds its running work and workspace terminals with them.
@@ -148,8 +150,10 @@ export const Node = memo(function Node({
       : running;
   }, [listedMain, expanded, keepFocusedSubagentOpen, mergedMain, counts.scheduledCount, running, focusedEntryKey]);
   const runningShown = rows.length > 0;
-  const panelGroup = expanded && (terminalRowCount || tabCount) ? `panels:${node.key}` : "";
-  const panelsOpen = useKeyed(ctx.groupOpen, panelGroup) === true;
+  const hasPanels = expanded && terminalRowCount + tabCount > 0;
+  const panelGroup = hasPanels && showPanels ? `panels:${node.key}` : "";
+  const groupOpen = useKeyed(ctx.groupOpen, panelGroup) === true;
+  const panelsOpen = hasPanels && (!showPanels || groupOpen);
   const focusedTerminalId = useKeyed(ctx.focusedTerminal, panelsOpen && terminalRowCount ? workspaceKey : "");
   const activeWorkspace = useKeyed(ctx.activeRow, panelsOpen && tabs?.focusedTabId ? node.key : "");
   const focusedTabId = activeWorkspace ? tabs?.focusedTabId ?? undefined : undefined;
@@ -158,7 +162,6 @@ export const Node = memo(function Node({
   const capped = showAllRunning
     ? { visible: rows, hidden: 0 }
     : capEntries(rows, ctx.settings.maxRunningRows, focusedEntryKey);
-  const hasPanels = !!panelGroup;
   const hasRowsAfterRunning = hasVisibleChildren || hasPanels || hasClosed;
   const runningTrails = runningShown
     ? entryTrails(capped.visible, capped.hidden > 0 || hasRowsAfterRunning)
@@ -213,11 +216,14 @@ export const Node = memo(function Node({
           ctx={ctx}
         />
       ) : null}
-      {hasPanels ? (
+      {panelGroup ? (
         <WorkspacePanels workspaceKey={node.key} group={panelGroup} open={panelsOpen}
           terminals={terminalItems} tabs={tabs?.items ?? []} depth={depth + 1}
           focusedTerminalId={focusedTerminalId} focusedTabId={focusedTabId}
           continues={childContinues} last={!hasClosed} ctx={ctx} />
+      ) : hasPanels ? (
+        <PanelRows workspaceKey={node.key} terminals={terminalItems} tabs={[]} depth={depth + 1}
+          focusedTerminalId={focusedTerminalId} continues={childContinues} last={!hasClosed} ctx={ctx} />
       ) : null}
       {hasClosed ? (
         <ClosedGroup parentKey={node.key} partition={partition} depth={depth + 1} continues={childContinues} ctx={ctx} />
