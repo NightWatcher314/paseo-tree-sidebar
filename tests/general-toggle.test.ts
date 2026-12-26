@@ -109,8 +109,33 @@ test("connected-host reads use the target plugin or Paseo home browse without cr
   assert.deepEqual(calls.pop(), { parentPath: "~", name: ".paseo-chat" });
   await assert.rejects(read({ hostId: "other", create: true }));
   assert.deepEqual(calls, []);
-  client.getDirectorySuggestions = async ({ query }) => ({ entries: query === "~" ? [] : [{ path: linux }], error: null });
-  assert.equal((await read(input)).path, linux);
+  for (const path of [linux, "//nas/users/dev/.PASEO-CHAT", "\\\\nas\\users\\dev\\.PASEO-CHAT"]) {
+    client.getDirectorySuggestions = async ({ query }) => ({ entries: query === "~" ? [] : [{ path }], error: null });
+    assert.equal((await read(input)).path, path);
+  }
+  for (const path of [linux + "-bak", "/home/night/.PASEO-CHAT", "//nas/users/dev/.paseo-chat-bak"]) {
+    client.getDirectorySuggestions = async ({ query }) => ({ entries: query === "~" ? [] : [{ path }], error: null });
+    assert.deepEqual(await read(input), { path: null }, "a fuzzy suggestion leaves first chat available");
+  }
+  client.getDirectorySuggestions = async () => ({ entries: [], error: "offline" });
+  await assert.rejects(read(input), /General folder unavailable/);
+});
+
+test("a successful empty directory lookup keeps the remote first-chat entry without matching any project", () => {
+  const { useChatDirs } = loadClient("client/chat.tsx", [], {
+    modules: {
+      "@tanstack/react-query": {
+        useQuery: () => ({}),
+        useQueries: () => [{ path: null }],
+      },
+      "@getpaseo/plugin/client": { useRpc: () => () => {} },
+    },
+  });
+  const resolve = (show: boolean) => useChatDirs("local", ["local", "remote"], new Set(["remote"]), show, true, true);
+  const { dirs, available } = resolve(true);
+  assert.equal(dirs.has("remote"), false);
+  assert.equal(available.has("remote"), true);
+  assert.equal(resolve(false).available.has("remote"), false);
 });
 
 test("first chat opens on the requested host even when its project id already exists locally", async () => {

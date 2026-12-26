@@ -8,6 +8,10 @@ import type { LocalDaemonPool } from "./core/local-daemon";
 const folder = ".paseo-chat";
 export const CHAT_DIR = join(homedir(), folder);
 
+function remotePaths(path: string) {
+  return posix.isAbsolute(path) && !path.startsWith("//") ? posix : win32;
+}
+
 export function registerChat(server: PluginServerContext, daemon: LocalDaemonPool) {
   server.handle(ensureChatDir, async ({ create }) => {
     if (create !== false) await mkdir(CHAT_DIR, { recursive: true });
@@ -39,11 +43,13 @@ export function registerChat(server: PluginServerContext, daemon: LocalDaemonPoo
         if (exact.error) return null;
         const path = exact.entries[0]?.path;
         if (!path) return { path: null };
-        const paths = posix.isAbsolute(path) ? posix : win32;
+        const paths = remotePaths(path);
+        if (!paths.isAbsolute(path)) return null;
         const name = paths.basename(path);
-        return paths.isAbsolute(path) && (paths === win32 ? name.toLowerCase() : name) === folder ? { path } : null;
+        // A prefix match means the host is available but still needs its first chat.
+        return { path: (paths === win32 ? name.toLowerCase() : name) === folder ? path : null };
       }
-      const paths = posix.isAbsolute(child) && !child.startsWith("//") ? posix : win32;
+      const paths = remotePaths(child);
       return paths.isAbsolute(child) ? { path: paths.join(paths.dirname(child), folder) } : null;
     });
     if (!result) throw new Error("General folder unavailable");
