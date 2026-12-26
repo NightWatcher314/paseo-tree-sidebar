@@ -315,6 +315,7 @@ const PIN_SVG = "<svg solid/>";
 const palette = { accent: "accent", foreground: "fg", muted: "muted", hover: "hover", pressed: "pressed" };
 
 function header(options: {
+  general?: boolean;
   pinned?: boolean; hovered?: boolean; compact?: boolean; selectionActive?: boolean; open?: boolean;
   activity?: unknown; canDragProjects?: boolean; canReorderPinnedProjects?: boolean;
   index?: { index: number; last: number };
@@ -348,12 +349,12 @@ function header(options: {
   const ref = { key: "p1", hostId: "h", id: "1" };
   const ctx = {
     p: palette, g: { rowMinHeight: 28, rowPaddingY: 4, x0: 20, titleLine: 18, projectGapBelow: 2 },
-    settings: { showProjectIcons: false }, compact: !!options.compact, selectionActive: !!options.selectionActive,
+    settings: { showProjectIcons: true }, compact: !!options.compact, selectionActive: !!options.selectionActive,
     projectPinned: createKeyedStore(new Map(options.pinned ? [["p1", true]] : [])),
     projectIndex: createKeyedStore(new Map([["p1", options.index ?? { index: 0, last: 2 }]])),
     projectActivity: createKeyedStore(new Map(options.activity ? [["p1", options.activity]] : [])),
     activeWorkspaceProject: createKeyedStore(new Map()),
-    isChatProject: () => false, hostLabel: () => null, guard: (fn: () => void) => fn,
+    chatProjects: new Map([["p1", !!options.general]]), hostLabel: () => null, guard: (fn: () => void) => fn,
     toggleProjectPin: (key: string) => toggled.push(key), toggleProject() {},
     moveItem: (group: string, key: string, delta: number) => moves.push([group, key, delta]),
     openContextMenu: (_title: string, _x: number, _y: number, items: ContextMenuItem[]) => menus.push(items),
@@ -365,7 +366,7 @@ function header(options: {
       ? options.canReorderPinnedProjects ?? true : options.canDragProjects ?? true,
   };
   const tree = base.mount(ProjectRow, { reference: ref, open: options.open ?? true, ctx }).tree();
-  const title = findAll(tree, (el) => el.type === "Pressable" && el.props.accessibilityLabel === "Alpha")[0]!;
+  const title = findAll(tree, (el) => el.type === "Pressable" && el.props.accessibilityLabel === (options.general ? "title" : "Alpha"))[0]!;
   // The shared heading pin renders in place of its element.
   const titleChildren = (title.props.children as El[]).map((child) =>
     child && typeName(child) === "HeadingPin" ? (child.type as (props: El["props"]) => unknown)(child.props) : child);
@@ -378,6 +379,13 @@ function header(options: {
   };
   return { tree, title, titleChildren, pin, glyph, toggled, moves, menu };
 }
+
+test("General headers suppress the project icon and offer a new chat on both entry points", () => {
+  const { tree, menu } = header({ general: true });
+  assert.equal(findAll(tree, el => typeName(el) === "SectionHeading")[0]!.props.icon, null);
+  assert.equal(findAll(tree, el => el.props.accessibilityLabel === "newChat").length, 1);
+  assert.equal(menu().find(item => item.id === "new-session")?.label, "newChat");
+});
 
 test("desktop headers reveal the pin after the title on hover and keep a pinned one in place", () => {
   const idle = header();

@@ -14,7 +14,7 @@ import { registerSidebarState } from "./server/sidebar-state";
 export default function contribute(server: PluginServerContext) {
   const daemon = createLocalDaemonPool();
   server.registerSettings(sidebarSettings);
-  registerChat(server);
+  registerChat(server, daemon);
   registerArchiveUndo(server, daemon);
   registerLiveWorkspaces(server, daemon);
   registerAgent(server, daemon);

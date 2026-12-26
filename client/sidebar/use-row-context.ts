@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import type { Ctx } from "../tree/context";
 
-type RowActions = Pick<Ctx, "hostLabel" | "projectsGroup" | "isChatProject" | "rootGroup" |
+type RowActions = Pick<Ctx, "hostLabel" | "projectsGroup" | "rootGroup" |
   "toggleProject" | "toggleNode" | "toggleGroup" | "setPins" | "toggleProjectPin" | "moveItem" | "canMoveItem" | "itemPlace" | "dragMove" | "dragEnd">;
 
 /** The tree keeps one set of callbacks. A gesture always uses the latest fold and drag state. */
@@ -11,7 +11,6 @@ export function useRowActions(actions: RowActions): RowActions {
   return useMemo<RowActions>(() => ({
     hostLabel: id => latest.current.hostLabel(id),
     projectsGroup: (key, pinned) => latest.current.projectsGroup(key, pinned),
-    isChatProject: key => latest.current.isChatProject(key),
     rootGroup: key => latest.current.rootGroup(key),
     toggleProject: key => latest.current.toggleProject(key),
     toggleNode: (key, hasChildren) => latest.current.toggleNode(key, hasChildren),

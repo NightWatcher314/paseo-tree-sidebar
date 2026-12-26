@@ -53,9 +53,9 @@ test("all headers survive when every host is folded, and flat or temporarily ope
 });
 
 test("before the first chat General belongs to its own host, even when it is the only project there", () => {
-  const layout = projectSections(blocks.slice(2), hostOf, new Set(["a"]), "a");
+  const layout = projectSections(blocks.slice(2), hostOf, new Set(["a"]), ["a"]);
   assert.deepEqual(layout.sections.map((s) => [s.host, s.projects.length, s.collapsed]), [["b", 1, false], ["a", 0, true]]);
-  assert.equal(projectSections(blocks, hostOf, none, "a").sections.length, 2);
+  assert.equal(projectSections(blocks, hostOf, none, ["a"]).sections.length, 2);
 });
 
 test("folded hosts keep both alerts and the leading progress mark across their own projects", () => {
@@ -141,8 +141,8 @@ test("hosts list pinned ones first, then the saved order, then new hosts; sectio
   assert.deepEqual(ids, ["h3", "h2", "h1", "new"]);
   const shown = ["h1:p", "h2:p", "h3:p"].map((projectKey) => ({ projectKey, roots: [] }));
   const host = (key: string) => key.split(":")[0]!;
-  assert.deepEqual(projectSections(shown, host, none, null, ids).sections.map((s) => s.host), ["h3", "h2", "h1"]);
-  assert.deepEqual(projectSections(shown, host, none, "new", ids).sections.map((s) => s.host), ["h3", "h2", "h1", "new"],
+  assert.deepEqual(projectSections(shown, host, none, [], ids).sections.map((s) => s.host), ["h3", "h2", "h1"]);
+  assert.deepEqual(projectSections(shown, host, none, ["new"], ids).sections.map((s) => s.host), ["h3", "h2", "h1", "new"],
     "General's empty host keeps its place too");
   assert.deepEqual(projectSections(shown, host, none).sections.map((s) => s.host), ["h1", "h2", "h3"], "no order: as given");
   assert.deepEqual(plain(Object.fromEntries(computeBandIndex(ids, (k) => k, (k) => hostBandGroup(k === "h3")))), {

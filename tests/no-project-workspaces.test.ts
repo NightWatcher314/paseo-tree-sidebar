@@ -121,7 +121,7 @@ function headerCtx({ pinned = false, open = false, compact = false, canMove = tr
     settings: { showProjectIcons: true, keepActiveVisibleWhenCollapsed: false, keepRunningVisibleWhenCollapsed: false },
     compact,
     selectionActive: false,
-    isChatProject: () => false,
+    chatProjects: new Map(),
     hostLabel: (id: string) => (id === "srv_1" ? "Workstation" : null),
     projectsGroup: (_key: string, isPinned: boolean) => projectBandGroup("srv_1", isPinned),
     rootGroup: () => order.rootsGroup(order.projectOrderKey("srv_1", "")),

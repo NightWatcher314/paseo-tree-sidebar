@@ -11,3 +11,10 @@ export const ensureChatDir = defineRpc({
   input: z.object({ create: z.boolean().optional() }),
   output: z.object({ path: z.string() }),
 });
+
+/** Reads are the default on connected hosts. Only the first-chat button requests creation. */
+export const remoteChatDir = defineRpc({
+  name: "chat.remote-dir",
+  input: z.object({ hostId: z.string().min(1), create: z.boolean().default(false) }),
+  output: z.object({ path: z.string().nullable() }),
+});

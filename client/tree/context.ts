@@ -207,7 +207,7 @@ export interface Ctx {
   setMainChat(workspaceKey: string, agentKey: string | null): void;
   legacyPins: KeyedStore<boolean>;
   /** The chat folder's project, drawn as "General". */
-  isChatProject(projectKey: string): boolean;
+  chatProjects: KeyedStore<boolean>;
   /** Pre-partitioned `activeRoots` and `inactive` rows per `projectKey`, so `ProjectBlock` never re-filters. */
   projectPartitions: KeyedStore<ProjectPartition>;
   /** Precomputed per-group `maxVisibleSessions` cap results, keyed by `proj:<key>`, `inactive:<key>`, `pins:<group>`, `node:<key>` or `closed:<key>`. */

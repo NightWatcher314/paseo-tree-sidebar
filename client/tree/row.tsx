@@ -16,6 +16,7 @@ import { leadingActivity } from "../../shared/workspace-activity";
 import { EMPTY_KEYED_STORE, useKeyed } from "../keyed-store";
 import { ContextMenuArea, type ContextMenuItem } from "../sidebar/context-menu";
 import { extText } from "../sidebar/ext-strings";
+import { chatText } from "../chat-strings";
 import { sidebarText } from "../sidebar-strings";
 import { type SelectionModifiers } from "../../shared/sidebar-selection";
 import { FoldChevron } from "./fold-chevron";
@@ -30,9 +31,11 @@ import {
 } from "./context";
 
 /** A project's display name, inline in a surrounding text. */
-export function ProjectName({ reference }: { reference: ProjectRef }) {
+export function ProjectName({ reference, ctx }: { reference: ProjectRef; ctx: Ctx }) {
+  const { t } = useTranslation(chatText);
+  const chat = useKeyed(ctx.chatProjects, reference.key);
   const name = useProject(reference, (pr) => pr.displayName);
-  return <>{name ?? ""}</>;
+  return <>{chat ? t("title") : name ?? ""}</>;
 }
 
 /** Names the project a session runs in when it is not its parent's. */
@@ -42,7 +45,7 @@ export function ForeignProjectChip({ projectKey, ctx }: { projectKey: string; ct
   if (!reference && !isNoProjectKey(projectKey)) return null;
   return (
     <Text numberOfLines={1} style={{ fontSize: ctx.g.subFontSize ?? 11, color: ctx.p.muted, flexShrink: 1 }}>
-      {reference ? <ProjectName reference={reference} /> : t("noProject")}
+      {reference ? <ProjectName reference={reference} ctx={ctx} /> : t("noProject")}
     </Text>
   );
 }

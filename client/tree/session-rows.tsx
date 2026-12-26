@@ -846,7 +846,7 @@ export function CardBranch({ worktree, badge, fallback, p }: { worktree: GitWork
 export function CardProject({ projectKey, ctx }: { projectKey: string | null | undefined; ctx: Ctx }) {
   const { t } = useTranslation(sidebarText);
   const reference = projectKey ? ctx.projectRefs.get(projectKey) : undefined;
-  if (reference) return <CardLine icon="Box" p={ctx.p}><ProjectName reference={reference} /></CardLine>;
+  if (reference) return <CardLine icon="Box" p={ctx.p}><ProjectName reference={reference} ctx={ctx} /></CardLine>;
   if (projectKey && isNoProjectKey(projectKey)) return <CardLine icon="Box" p={ctx.p}>{t("noProject")}</CardLine>;
   return null;
 }

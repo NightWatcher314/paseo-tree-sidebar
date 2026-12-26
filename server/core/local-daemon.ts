@@ -32,6 +32,12 @@ export interface LocalDaemon {
   getLastServerInfoMessage(): { serverId?: string; features?: { workspaceArchiveUndo?: boolean } } | null;
   undoWorkspaceArchive?(workspaceId: string): Promise<void>;
   markWorkspaceUnread?(workspaceId: string): Promise<void>;
+  getDirectorySuggestions?(input: { query: string; limit: number; includeFiles?: boolean }): Promise<{
+    entries: readonly { path: string }[]; error: string | null;
+  }>;
+  createProjectDirectory?(input: { parentPath: string; name: string }): Promise<{
+    directoryPath: string | null; errorCode?: string | null; error: string | null;
+  }>;
   listPlugins?(): Promise<readonly { id: string; status: string }[]>;
   invokePluginRpc?(pluginId: string, method: string, input: unknown): Promise<unknown>;
   listHosts?(): Promise<{ hosts: readonly { serverId: string | null; status: string }[] }>;
@@ -48,7 +54,7 @@ export interface LocalDaemon {
 
 type AgentClient = Pick<LocalDaemon,
   "clearAgentAttention" | "listProviderSubagents" | "scheduleList" | "getLastServerInfoMessage" | "undoWorkspaceArchive"
-  | "listPlugins" | "invokePluginRpc"
+  | "listPlugins" | "invokePluginRpc" | "getDirectorySuggestions" | "createProjectDirectory"
 >;
 
 export interface LocalDaemonPool {

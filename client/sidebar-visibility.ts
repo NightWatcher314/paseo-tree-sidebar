@@ -20,11 +20,12 @@ export function visibleProjectBlocks<B extends { projectKey: string }>(
   blocks: readonly B[],
   projectRefs: ReadonlyMap<string, { hostId: string; id: string }>,
   hiddenKeys: ReadonlySet<string>,
+  hiddenGeneral?: ReadonlyMap<string, boolean>,
 ): B[] {
   return blocks.filter((b) => {
     if (isNoProjectKey(b.projectKey)) return true;
     const ref = projectRefs.get(b.projectKey);
-    return ref !== undefined && !isHiddenProject(ref, hiddenKeys);
+    return ref !== undefined && !hiddenGeneral?.has(b.projectKey) && !isHiddenProject(ref, hiddenKeys);
   });
 }
 
@@ -46,7 +47,7 @@ export function projectSections<B extends { projectKey: string }>(
   blocks: readonly B[],
   hostOf: ((projectKey: string) => string | null) | null,
   folded: ReadonlySet<string>,
-  generalHost: string | null = null,
+  generalHosts: readonly string[] = [],
   hostOrder: readonly string[] = [],
 ) {
   if (!hostOf) return { sections: [{ host: null, projects: blocks, collapsed: false }], displayBlocks: blocks };
@@ -57,8 +58,7 @@ export function projectSections<B extends { projectKey: string }>(
     if (group) group.push(block);
     else byHost.set(host, [block]);
   }
-  // Before the first chat, General belongs to this plugin's host even if it has no other projects.
-  if (generalHost && !byHost.has(generalHost)) byHost.set(generalHost, []);
+  for (const host of generalHosts) if (!byHost.has(host)) byHost.set(host, []);
   const rank = new Map(hostOrder.map((host, i) => [host, i]));
   const rankOf = (host: string | null) => rank.get(host ?? "") ?? hostOrder.length;
   const sections = Array.from(byHost, ([host, projects]) => ({

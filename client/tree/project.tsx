@@ -35,7 +35,7 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
   const open = useKeyed(ctx.projectOpen, project.projectKey) ?? true;
   const { p, g } = ctx;
   const { t } = useTranslation(sidebarText);
-  const chat = ctx.isChatProject(project.projectKey);
+  const chat = useKeyed(ctx.chatProjects, project.projectKey);
   const activeRootKey = useKeyed(ctx.activeProjectRoot, project.projectKey) ?? null;
   const runningRootKeys = useKeyed(
     ctx.runningProjectRoots,
@@ -263,7 +263,7 @@ export const ProjectRow = memo(function ProjectRow({
   const { t: te } = useTranslation(extText);
   const { t: tc } = useTranslation(chatText);
   const project = useProject(reference, (pr) => ({ displayName: pr.displayName, rootPath: pr.rootPath }));
-  const chat = ctx.isChatProject(reference.key);
+  const chat = useKeyed(ctx.chatProjects, reference.key);
   const displayName = chat ? tc("title") : project?.displayName;
   const host = ctx.hostLabel(reference.hostId);
   const { hovered, onPointerEnter, onPointerLeave } = useRowHover(ctx.compact);

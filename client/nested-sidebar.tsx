@@ -60,7 +60,8 @@ import { projectActivity, workspaceBuckets, sameActivity } from "../shared/works
 import { computeDescendantSummaries, sameDescendantSummary, type NodeDescendantSummary } from "../shared/session-status";
 import { useStablePalette, worktreeBadge } from "./look";
 import { useMarkRead } from "./mark-read";
-import { GeneralPlaceholder, useChatDir } from "./chat";
+import { GeneralPlaceholder, useChatDirs, useStartChat } from "./chat";
+import { chatPathKey, chatProjects } from "../shared/chat/paths";
 import { chatText } from "./chat-strings";
 import { sidebarText } from "./sidebar-strings";
 import { HeartbeatBridge } from "./sidebar/heartbeat-bridge";
@@ -205,7 +206,6 @@ export function NestedSidebar(
   }, []);
   const handleSearchFocusChange = useCallback((isFocused: boolean) => runTransition(() => setSearchFocused(isFocused)), []);
   const editing = viewPage === "order";
-  const chatDir = useChatDir(settings.showGeneral, settingsReady);
   const ownHost = useOwnHost(visible);
   const inTree = visibleWorkspace;
   const worktreesStore = useMemo(() => createKeyedStore<GitWorktree>(new Map(), sameGitWorktree), []);
@@ -322,26 +322,19 @@ export function NestedSidebar(
     if (host !== null) return projectOrderKey(host, "");
     return projectRoot.get(key)?.orderKey ?? key;
   }, [projectRoot]);
-  // The chat folder's project, on any host: drawn as "General", last until it is given a place.
-  const isChatProject = useCallback(
-    (key: string) => chatDir !== null && projectRoot.get(key)?.root === chatDir,
-    [chatDir, projectRoot],
-  );
-  const hasChatProject = useMemo(() => {
-    if (chatDir === null) return false;
-    for (const entry of projectRoot.values()) {
-      if (entry.root === chatDir) return true;
-    }
-    return false;
-  }, [chatDir, projectRoot]);
+  const { dirs, available, local } = useChatDirs(ownHost, hostIds, onlineHostsSet, settings.showGeneral, settingsReady, visible);
+  const { keys: chatKeys, registered } = useMemo(() => chatProjects(byRoot, dirs), [byRoot, dirs]);
+  const chatProjectStore = useKeyedStore(chatKeys);
+  const isChatProject = useCallback((key: string) => chatKeys.has(key), [chatKeys]);
+  const hiddenGeneral = settings.showGeneral ? undefined : chatKeys;
   const hiddenKeys = useMemo(() => hiddenKeySet(order.hidden), [order.hidden]);
   // A hidden project exposes only its individual pins. Its other workspaces stay out of their subtrees.
   const tree = useMemo(() => {
     if (!settings.nestSameProjectDispatches) return flatTree;
-    const visible = new Set(visibleProjectBlocks(flatTree, projectRefs, hiddenKeys)
-      .filter(block => settings.showGeneral || !isChatProject(block.projectKey)).map(block => block.projectKey));
+    const visible = new Set(visibleProjectBlocks(flatTree, projectRefs, hiddenKeys, hiddenGeneral)
+      .map(block => block.projectKey));
     return nestWorkspaceDispatches(flatTree, levelPinOrder, sidebarPins, visible);
-  }, [settings.nestSameProjectDispatches, flatTree, projectRefs, hiddenKeys, settings.showGeneral, isChatProject, levelPinOrder, sidebarPins]);
+  }, [settings.nestSameProjectDispatches, flatTree, projectRefs, hiddenKeys, hiddenGeneral, levelPinOrder, sidebarPins]);
   const {
     agentStatus, activeTurns, subagentCandidates, descendantSummary, unreadAgents, summaryStore, workspaceStatus, native, agentBuckets,
     backgroundWorkAgentsStore, backgroundWorkMap, agentClosed, agentDetails, archiveBranches, archiveStore,
@@ -352,8 +345,8 @@ export function NestedSidebar(
   // does not re-render. Only General's agents unless the setting covers every project.
   const olderScope = effectiveOlderScope(settings);
   const whereDated = useCallback(
-    (a: PluginAgentSnapshot) => visibleAgent(a) && (olderScope === "all" || (chatDir !== null && a.cwd === chatDir)),
-    [olderScope, chatDir],
+    (a: PluginAgentSnapshot) => visibleAgent(a) && (olderScope === "all" || dirs.get(a.ref.hostId) === chatPathKey(a.cwd)),
+    [olderScope, dirs],
   );
   const agentDays = useAgents({
     where: olderScope === "off" ? NEVER : whereDated,
@@ -466,7 +459,7 @@ export function NestedSidebar(
   const forest = useMemo(() => {
     // Hidden from this sidebar (project.hide): by host and id, since ids can repeat across hosts.
     // With General turned off its folder's project is left out, like a hidden project.
-    const shown = visibleProjectBlocks(allBlocks, projectRefs, hiddenKeys).filter((b) => settings.showGeneral || !isChatProject(b.projectKey));
+    const shown = visibleProjectBlocks(allBlocks, projectRefs, hiddenKeys, hiddenGeneral);
     // Projects follow saved manual order (or activity/prompt order when selected); sessions inside follow `settings.sortMode`.
     const manualOrdered = unsavedLast(
       applyOrder(shown, savedOrder, (b) => rootOf(b.projectKey), "last"),
@@ -484,7 +477,7 @@ export function NestedSidebar(
       : ordered;
     previousForest.current = reuseProjectList(previousForest.current, next);
     return previousForest.current;
-  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, sortBlock, movedPins, hostSections, hostIds, hostOf, settings.projectSortMode, nodeMeta, chatOrderKeys, settings.showGeneral, isChatProject, pinnedProjects]);
+  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, sortBlock, movedPins, hostSections, hostIds, hostOf, settings.projectSortMode, nodeMeta, chatOrderKeys, hiddenGeneral, pinnedProjects]);
 
   // Search and focus must be able to follow a visible pin even when its original
   // project is hidden. Do not expose the other rows of that project.
@@ -595,8 +588,8 @@ export function NestedSidebar(
     [completeBlocks, deferredActiveWorkspaceKey, deferredActiveAgentKey],
   );
 
-  const showGeneralPlaceholder = !focused && !filtering && settings.showGeneral && !hasChatProject;
-  const generalHost = showGeneralPlaceholder && hostSections ? ownHost : null;
+  const generalHosts = useMemo(() => focused || filtering ? NO_KEYS :
+    hostIds.filter(id => available.has(id) && !registered.has(id)), [focused, filtering, hostIds, available, registered]);
   // Search temporarily shows every matching host. Focus and flat views have no host sections.
   const lastFolds = useRef(EMPTY_KEYS);
   const foldedHosts = useMemo(() => {
@@ -605,8 +598,8 @@ export function NestedSidebar(
     return lastFolds.current;
   }, [hostSections, focused, filtering, collapse.state.expandedNodes]);
   const { sections, displayBlocks } = useMemo(
-    () => projectSections(projectScope, hostSections && !focused ? hostOf : null, foldedHosts, generalHost, hostIds),
-    [projectScope, hostSections, focused, hostOf, foldedHosts, generalHost, hostIds],
+    () => projectSections(projectScope, hostSections && !focused ? hostOf : null, foldedHosts, generalHosts, hostIds),
+    [projectScope, hostSections, focused, hostOf, foldedHosts, generalHosts, hostIds],
   );
   const isProjectOpen = useCallback(
     (projectKey: string) => focused || collapse.isProjectOpen(rootOf(projectKey)),
@@ -883,6 +876,7 @@ export function NestedSidebar(
     focusedSubagentParentKey, focusedSubagentEntryKey,
   });
 
+  const startChat = useStartChat(ownHost, local, projects, openProject);
   const p = useStablePalette(view.theme.colors);
   const terminalInTree = useCallback((workspaceKey: string) => workspaceRefs.has(workspaceKey), [workspaceRefs]);
 
@@ -913,13 +907,14 @@ export function NestedSidebar(
   }, []);
 
   const actions = useRowActions({
-    hostLabel, projectsGroup: projectsGroupOf, isChatProject, rootGroup, toggleProject,
+    hostLabel, projectsGroup: projectsGroupOf, rootGroup, toggleProject,
     toggleNode: collapse.toggleNode, toggleGroup: collapse.toggleGroup, setPins: collapse.setPins,
     toggleProjectPin, moveItem: channels.moveItem, canMoveItem: channels.canMove, itemPlace, dragMove, dragEnd,
   });
   const toggleHost = useMemo(() => guard((host: string) => actions.toggleGroup(hostFoldKey(host))), [guard, actions]);
   const ctx = useRowContext({
     ...actions,
+    chatProjects: chatProjectStore,
     beginNavigation,
     openWorkspaceRow,
     resumeWorkspace,
@@ -1230,9 +1225,10 @@ export function NestedSidebar(
               {!collapsed ? projects.map((project) => (
                 <ProjectBlock key={project.projectKey} project={project} ctx={ctx} />
               )) : null}
-              {!collapsed && showGeneralPlaceholder && host === generalHost ? (
-                <GeneralPlaceholder chatDir={chatDir} openProject={openProject} p={p} g={g} />
-              ) : null}
+              {!collapsed && generalHosts.map(id => host === null || host === id ? (
+                <GeneralPlaceholder key={id} hostId={id} hostLabel={hostSections ? null : hostLabel(id)}
+                  startChat={startChat} p={p} g={g} />
+              ) : null)}
             </>
           );
           // The host header drags its whole section, as a project header drags its rows.
