@@ -1,6 +1,6 @@
 {
   "name": "tree-sidebar",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "private": true,
   "description": "A workspace sidebar for Paseo with nested chats, cross-project shortcuts, open panels and live task status.",
   "license": "MIT",

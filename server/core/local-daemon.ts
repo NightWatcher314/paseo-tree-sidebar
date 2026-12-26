@@ -6,6 +6,7 @@
 // one reconnects.
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
+import { connect } from "node:net";
 import { pathToFileURL } from "node:url";
 import type { HeartbeatRun } from "../../shared/agent-rpc.ts";
 import type { ProviderSubagent } from "../../shared/running-items.ts";
@@ -127,7 +128,10 @@ export async function connectLocalDaemon(clientId = "cid_tree_sidebar"): Promise
     connectTimeoutMs: TIMEOUT_MS,
     reconnect: { enabled: false },
     webSocketFactory: (target: string, config?: { headers?: Record<string, string>; protocols?: string[] }) =>
-      new WebSocket(target, config?.protocols, { headers: config?.headers, ...(socketPath ? { socketPath } : {}) }),
+      new WebSocket(target, config?.protocols, {
+        headers: config?.headers,
+        ...(socketPath ? { createConnection: () => connect(socketPath) } : {}),
+      }),
   });
   try {
     await daemon.connect();

@@ -7,6 +7,12 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-27
+
+### Fixed
+
+- Connect over Unix sockets and Windows named pipes using `net.connect` (`createConnection`) so `ownerEndpoint` works with `ws://localhost/ws`.
+
 ## [0.22.0] - 2026-12-27
 
 ### Added
@@ -669,7 +675,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.22.1...HEAD
+[0.22.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.22.1
 [0.22.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.22.0
 [0.21.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.21.1
 [0.21.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.21.0
