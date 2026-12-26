@@ -7,9 +7,30 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-27
+
 ### Added
 
 - Add **Keep running sessions visible when collapsed** (off by default) to keep rows with running turns or input/permission requests visible inside folded projects, tucking them back away once work finishes. Wait-only rows (such as scheduled heartbeats) stay folded (#36).
+- Pin projects above the others and unify reordering into one order editor with **Reorder…** and **Move up** / **Move down** on every band (#1089).
+- Display project-less workspaces on Paseo 0.22 (#54).
+- Allow hiding open panels while keeping terminal sub-rows, heartbeat fold state, and archive protection (#55).
+- Nest same-project dispatches under their initiator by default (toggleable) and keep each workspace in a single location in the sidebar.
+
+### Changed
+
+- Show the workspace main chat's own status outside the workspace capsule.
+- Move **Copy reference** to the primary level of workspace and conversation context menus.
+
+### Removed
+
+- Remove Live Browser status checks, archive warnings, and dedicated panel handling.
+
+### Fixed
+
+- Connect to the local Paseo daemon via `ownerEndpoint` on Paseo 0.22+ instead of failing with `Password required` on TCP `listen`.
+- Identify General projects per host, unify remote UNC path matching, and keep the first-chat entry under same-prefix directories (#58).
+- Fix pinned-branch highlighting, nested chat counts, and workspace capsule details.
 
 ## [0.21.1] - 2026-12-21
 
@@ -648,7 +669,8 @@ First public release.
 - The toolbox confirmation shows the full command and no longer repeats warnings.
 - Calls to the Paseo CLI pass `--home` explicitly, and displayed paths are shortened to `~` only inside the home folder.
 
-[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/NightWatcher314/paseo-tree-sidebar/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.22.0
 [0.21.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.21.1
 [0.21.0]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.21.0
 [0.20.1]: https://github.com/NightWatcher314/paseo-tree-sidebar/releases/tag/v0.20.1
