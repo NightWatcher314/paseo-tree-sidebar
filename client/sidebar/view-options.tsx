@@ -57,7 +57,7 @@ export interface ViewOptionsProps {
 
 const row = { flexDirection: "row", alignItems: "center" } as const;
 const sortHints = { last_prompt: "inputHint", last_activity: "activityHint", manual: "manualHint" } as const;
-const pinHints = { top: "topHint", both: "bothHint", local: "localHint" } as const;
+const pinHints = { top: "topHint", local: "localHint" } as const;
 const dayPresets = [1, 3, 7, 14] as const;
 type PressState = { pressed: boolean; hovered?: boolean };
 
@@ -107,7 +107,7 @@ export function ViewOptions(props: ViewOptionsProps) {
   const subtitle = { flex: 1, paddingLeft: 1, fontWeight: "500", color: p.muted, fontSize: compact ? 13 : 12 } as const;
   const note = { marginTop: 12, marginHorizontal: 11, color: p.muted, fontSize: 12, lineHeight: 20 };
   const divider = { borderTopColor: p.guide, borderTopWidth: 1 };
-  const placement = !settings.showPinnedSection ? "local" : settings.pinnedLeaveProject ? "top" : "both";
+  const placement = settings.showPinnedSection ? "top" : "local";
   const scope = effectiveOlderScope(settings);
   const days = settings.olderAfterDays;
   const dayLabel = (n: number) => n === 1 ? t("day") : t("days", { n });
@@ -151,14 +151,14 @@ export function ViewOptions(props: ViewOptionsProps) {
     return (
       <>
         <View {...radioKeys} accessibilityRole="radiogroup" accessibilityLabel={t("pins")} style={{ gap: 4, marginTop: 6, marginHorizontal: 1 }}>
-          {(["top", "both", "local"] as const).map((value) => {
+          {(["top", "local"] as const).map((value) => {
             const checked = placement === value;
             const hint = t(pinHints[value]);
             return (
               <Pressable key={value} testID={`sidebar-pins-${value}`} accessibilityRole="radio" accessibilityLabel={t(value)}
                 accessibilityHint={hint} accessibilityState={{ checked }} ref={checkedRef(checked)}
                 onPress={() => {
-                  if (!checked) onPatch({ showPinnedSection: value !== "local", pinnedLeaveProject: value === "top" });
+                  if (!checked) onPatch({ showPinnedSection: value !== "local" });
                 }}
                 style={(state: PressState) => ({ ...row, padding: 10, gap: 12, borderRadius: 8,
                   backgroundColor: checked ? p.accentTint : background(state) })}>

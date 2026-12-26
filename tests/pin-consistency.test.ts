@@ -1,5 +1,4 @@
-// The same workspace or conversation shows the same status marks, task counts and expanded
-// content in the pinned section and under its project. Pinning changes position only.
+// A workspace keeps its fold and page state as it moves between the project and the sidebar.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createKeyedStore } from "../client/keyed-store.ts";
@@ -10,8 +9,11 @@ import * as runningItems from "../shared/running-items.ts";
 import * as selection from "../shared/sidebar-selection.ts";
 import * as projectOrder from "../shared/project-order.ts";
 import type { AgentStatusEntry } from "../shared/session-status.ts";
-import { EMPTY_COLLAPSE_STATE, isGroupOpen, normalizeCollapseState } from "../shared/sidebar-state.ts";
-import type { TreeNode } from "../shared/tree.ts";
+import { EMPTY_COLLAPSE_STATE, isGroupOpen, isNodeExplicitlyOpen, normalizeCollapseState, setNodeOpenState, setScopedPins } from "../shared/sidebar-state.ts";
+import { hoistLevelPins, indexNodes, type TreeNode } from "../shared/tree.ts";
+import { levelPinRanks, withoutTopPins } from "../shared/workspace-tree.ts";
+import { buildPinLayout, pinnedWorkspaceKeys } from "../shared/pin-layout.ts";
+import { sidebarSettingsSchema } from "../shared/sidebar-settings.ts";
 import { findAll, loadClient, typeName, type El } from "./helpers/client-sandbox.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -23,7 +25,7 @@ const subagent = (id: string): runningItems.RunningEntry => ({
 });
 const mapStore = { useKeyed: (store: Map<string, unknown>, key: string) => key ? store.get(key) : undefined };
 
-/** One workspace drawn twice from the real visibility hook: under its project and as a pin. */
+/** Move a workspace through the real pin layout, visibility hook and row components. */
 function sidebar() {
   const { runningFoldKeys } = loadClient("client/tree/running.tsx");
   assert.deepEqual({ ...runningFoldKeys("a") }, { opened: "run:a:open", closed: "run:a:closed" });
@@ -87,20 +89,24 @@ function sidebar() {
   let limits: ReadonlyMap<string, number> = new Map();
   const groupOpen = { get: (key: string) => isGroupOpen(key, state) };
   const listPages = new Map<string, number>();
-  const visibility = () => useSessionVisibility({
-    displayBlocks: blocks, fullBlocks: blocks, nodeByKey: new Map([["w", workspace]]),
-    visiblePins: { sections: [], loose: [{ key: "ws:w", workspaceKey: "w", node: workspace }] },
-    occupied: new Set(), openTabWorkspaceKeys: new Set(), filtering: false, focused: false, settings,
-    batchLimits: limits,
-    setBatchLimits: (update: (prev: ReadonlyMap<string, number>) => ReadonlyMap<string, number>) => { limits = update(limits); },
-    activePath: logic.computeActivePath(blocks, null, null),
-    grouping: {
-      agentStatus, workspaceStatus: new Map(), descendantSummary: perf.computeDescendantSummaries(blocks, agentStatus),
-      isOlderRoot: () => false, isChatProject: () => false, isLevelPinned: () => false, isTopPinned: (key: string) => key === "w",
-    },
-    isProjectOpen: () => true, archiveBranches: new Map(), backgroundWorkMap: new Map(),
-    collapse: { isNodeOpen: () => true, isGroupOpen: (key: string) => isGroupOpen(key, state) },
-  });
+  const visibility = (pinned: boolean) => {
+    const top = new Set(pinned ? ["w"] : []);
+    const nodes = indexNodes(blocks);
+    return useSessionVisibility({
+      displayBlocks: withoutTopPins(blocks, top), fullBlocks: blocks, nodeByKey: nodes,
+      visiblePins: buildPinLayout([], top, nodes),
+      occupied: new Set(), openTabWorkspaceKeys: new Set(), filtering: false, focused: false, settings,
+      batchLimits: limits,
+      setBatchLimits: (update: (prev: ReadonlyMap<string, number>) => ReadonlyMap<string, number>) => { limits = update(limits); },
+      activePath: logic.computeActivePath(blocks, null, null),
+      grouping: {
+        agentStatus, workspaceStatus: new Map(), descendantSummary: perf.computeDescendantSummaries(blocks, agentStatus),
+        isOlderRoot: () => false, isChatProject: () => false, isLevelPinned: () => false, isTopPinned: (key: string) => top.has(key),
+      },
+      isProjectOpen: () => true, archiveBranches: new Map(), backgroundWorkMap: new Map(),
+      collapse: { isNodeOpen: () => true, isGroupOpen: (key: string) => isGroupOpen(key, state) },
+    });
+  };
 
   /** Calls every component down to the stubbed rows. */
   const expand = (tree: Any): Any => {
@@ -110,7 +116,8 @@ function sidebar() {
     return { ...tree, props: { ...tree.props, children: expand(tree.props.children) } };
   };
   const render = (pinned: boolean) => {
-    const rows = visibility();
+    const rows = visibility(pinned);
+    assert.equal(rows.visibleRowKeys.filter((key: string) => key === "w").length, 1);
     const ctx = {
       pinnedScope: pinned, settings, g: { slotX: () => 0 }, filtering: false,
       nodeOpen: new Map([["w", true]]), activeNodeChild: new Map(), lanes: new Map(), levelPinned: new Map(),
@@ -164,7 +171,29 @@ function sidebar() {
 const keys = (view: { rows: readonly Record<string, unknown>[] }) => view.rows.flatMap((row) => typeof row.row === "string" ? [row.row] : []);
 const title = (view: { rows: readonly Record<string, unknown>[] }) => view.rows.find((row) => row.row === "w")!;
 
-test("a pinned workspace matches its project copy before and after either copy is paged", () => {
+test("sidebar placement overrides project pins without consuming their slot or retaining a second row", () => {
+  const settings = sidebarSettingsSchema.parse({ pinnedLeaveProject: false, showPinnedSection: true });
+  assert.equal("pinnedLeaveProject" in settings, false);
+  const folded = setNodeOpenState(EMPTY_COLLAPSE_STATE, "a", false, false);
+  const state = setScopedPins(folded, ["project:b", "project:a", "project:c", "ws:a"], true);
+  const project = (saved: typeof state, enabled: boolean) => {
+    const top = enabled ? pinnedWorkspaceKeys(saved.topPins, [], new Map()) : new Set<string>();
+    const nodes = ["a", "c", "d", "b"].map((key): TreeNode => ({ kind: "workspace", key, agentKey: key + "-chat", children: [] }));
+    const blocks = [{ projectKey: "p", roots: hoistLevelPins(nodes, levelPinRanks(saved.levelPins, new Map())) }];
+    const pins = buildPinLayout([], top, indexNodes(blocks)).loose.map(pin => pin.workspaceKey);
+    const rows = withoutTopPins(blocks, top)[0]!.roots.map(node => node.key);
+    assert.deepEqual([...pins, ...rows].sort(), ["a", "b", "c", "d"]);
+    return { pins, rows };
+  };
+  assert.deepEqual(project(state, settings.showPinnedSection), { pins: ["a"], rows: ["b", "c", "d"] });
+  const restored = setScopedPins(state, ["ws:a"], false);
+  assert.deepEqual(restored.levelPins, state.levelPins);
+  assert.equal(isNodeExplicitlyOpen("a", true, restored, false), false);
+  assert.deepEqual(project(restored, true), { pins: [], rows: ["b", "a", "c", "d"] });
+  assert.deepEqual(project(state, false), project(restored, true));
+});
+
+test("moving to the sidebar and back preserves expanded and collapsed pages", () => {
   const ui = sidebar();
   assert.deepEqual(ui.seen(true), ui.seen(false));
   assert.deepEqual(keys(ui.seen(false)), ["w", "a", "b", "c"]);
@@ -175,19 +204,19 @@ test("a pinned workspace matches its project copy before and after either copy i
   const project = ui.seen(false);
   const pinned = ui.seen(true);
   assert.deepEqual(keys(project), ["w", "a", "b", "c", "d", "main"]);
-  assert.deepEqual(keys(pinned), keys(project), "both copies list the same chats");
-  assert.equal(title(pinned).tasks, title(project).tasks, "both titles carry the same task count");
-  assert.equal(pinned.subscribed.filter(key => key === "main").length, 1, "one main subscription per copy");
-  assert.deepEqual(pinned.subscribed, project.subscribed, "both copies read the same chats' work");
+  assert.deepEqual(keys(pinned), keys(project), "moving preserves the chat page");
+  assert.equal(title(pinned).tasks, title(project).tasks, "moving preserves the title count");
+  assert.equal(pinned.subscribed.filter(key => key === "main").length, 1, "one main subscription");
+  assert.deepEqual(pinned.subscribed, project.subscribed, "moving preserves task subscriptions");
   assert.deepEqual(pinned, project);
 
-  // Folding back from the pinned copy returns both to the first page.
+  // Folding the page while pinned survives unpinning.
   ui.find(true, "Batch").props.onCollapse();
   assert.deepEqual(keys(ui.seen(false)), ["w", "a", "b", "c"]);
   assert.deepEqual(ui.seen(true), ui.seen(false));
 });
 
-test("Closed, running work and open panels fold and page together in both copies", () => {
+test("Closed, running work and panel folds survive moving in either direction", () => {
   const ui = sidebar();
   const closedRow = (pinned: boolean) => ui.seen(pinned).rows.find((row) => "closed" in row)!;
   assert.deepEqual(closedRow(false), { closed: 5, open: false });

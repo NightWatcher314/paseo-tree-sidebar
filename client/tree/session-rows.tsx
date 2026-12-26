@@ -145,12 +145,13 @@ function WorkspaceRowBody({
   const fullSummary = useKeyed(ctx.descendantSummary, node.key);
   const matched = useKeyed(ctx.searchSummary ?? ctx.descendantSummary, ctx.filtering ? node.key : "");
   const summary = ctx.filtering ? matched : fullSummary;
-  const hasActiveDescendants = fullSummary?.hasActiveDescendants ?? false;
+  const owned = fullSummary?.local ?? fullSummary;
+  const hasActiveDescendants = owned?.hasActiveDescendants ?? false;
   const activeSelf = useKeyed(ctx.activeRow, node.key) === true;
   const activeRoot = useKeyed(ctx.activeRow, rootAgent?.key ?? mergedMain ?? "") === true;
   const primary = rootAgent ?? (node.primaryAgentKey ? ctx.agentRefs.get(node.primaryAgentKey) : undefined);
   const ownBucket = useKeyed(ctx.agentBuckets, primary?.key ?? "");
-  const foldedChat = useKeyed(ctx.activeNodeChild, !open && node.primaryAgentKey ? node.key : "");
+  const foldedChat = useKeyed(ctx.activeNodeChild, !open && node.children.length ? node.key : "");
   const active = !panelFocused && (activeRoot || activeSelf || foldedChat !== undefined);
   const topPinned = useKeyed(ctx.topPinned, node.key) === true;
   const levelPinned = useKeyed(ctx.levelPinned, node.key) === true;
@@ -247,7 +248,7 @@ function WorkspaceRowBody({
       state={archive}
       title={rootAgent && chatName ? `${label} · ${chatName}` : label}
       target={target}
-      descendants={fullSummary?.totalCount ?? 0}
+      descendants={owned?.totalCount ?? 0}
       danger
       labels={{ heading: te("workspaceArchive"), icon: "Archive", confirm: te("workspaceArchive"), pending: t("archiving"), cancel: t("cancel") }}
       p={p}

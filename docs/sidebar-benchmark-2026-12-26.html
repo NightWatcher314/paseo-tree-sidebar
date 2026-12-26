@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作区单位置显示 · 侧栏验证记录</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.65 system-ui,sans-serif}
+body{max-width:990px;margin:3rem auto;padding:0 1rem}
+h1{font-size:1.75rem}h2{font-size:1.2rem;margin:2rem 0 .6rem}
+table{border-collapse:collapse;min-width:100%;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+td,th{padding:.45rem .65rem;border-bottom:1px solid #80808055}th:first-child{text-align:left}
+div,pre{overflow:auto}summary{cursor:pointer;font-weight:600}details{margin-top:1rem}
+</style>
+<main>
+<small>Tree Sidebar · 2026-12-26</small>
+<h1>工作区单位置显示验证</h1>
+<p>隔离的 Paseo 0.21.3，Chrome 159 无头浏览器，390 × 844。测试使用合成项目和会话。</p>
+<h2>工作区位置和导航</h2>
+<p>同项目子工作区在嵌套模式下比父行多缩进 16 像素，平级模式下与父行对齐。两种模式点击后，目标工作区地址和最后一条消息均与预期相符。</p>
+<p>同时设置顶部和项目置顶后，普通列表和搜索结果都只显示一条目标工作区行。取消顶部置顶后，子工作区回到项目首位。再取消项目置顶，子工作区回到发起工作区下，点击打开原会话。</p>
+<h2>与内置侧栏的对照</h2>
+<p>下表是各阶段的中位数，单位为毫秒。两组数据中，插件的点击后首帧、抽屉关闭和消息可见时间较短，消息挂载较晚，最大帧间隔的中位数较长。挂载时消息可能仍被抽屉遮住。</p>
+<div><table><thead><tr><th>侧栏</th><th>对话数</th><th>样本数</th><th>打开侧栏</th><th>点击后首帧</th><th>抽屉开始移动</th><th>消息挂载</th><th>抽屉关闭</th><th>消息可见</th><th>最大帧间隔</th></tr></thead><tbody>
+<tr><th>内置</th><td>5</td><td>16</td><td>264</td><td>46.5</td><td>88.5</td><td>70.5</td><td>286</td><td>286</td><td>49</td></tr>
+<tr><th>Tree Sidebar</th><td>5</td><td>16</td><td>263</td><td>8.5</td><td>70</td><td>92.5</td><td>253</td><td>253</td><td>54.5</td></tr>
+<tr><th>内置</th><td>345</td><td>16</td><td>264.5</td><td>52.5</td><td>92.5</td><td>75</td><td>301.5</td><td>301.5</td><td>54</td></tr>
+<tr><th>Tree Sidebar</th><td>345</td><td>16</td><td>261.5</td><td>8.5</td><td>72.5</td><td>95</td><td>253</td><td>253</td><td>56.5</td></tr>
+</tbody></table></div>
+<p>按<a href="sidebar-benchmark.md">仓库基准流程</a>预热后，用脚本交替点击两种侧栏。每种侧栏覆盖短对话、长对话、密集回复和长文档，每个目标分别测试初次挂载和返回已挂载页面，各两轮。打开侧栏从菜单点击开始计时，其余阶段从点击工作区开始计时。</p>
+<p>这些样本来自分支开发期间，用于检查导航流程。每个场景只有两轮，未测真机触摸和冷启动。性能样本使用标准列表，派发和置顶另用合成父子关系验证。</p>
+<details><summary>5 条对话的原始样本</summary><pre>
+round,view,key,retained,input,handler,open,openGap,quietGap,firstFrame,moved,routed,mounted,closed,ready,drawerGap,maxGap,over50,longTasks,blocking
+0,native,Short,False,click,1,260,17,17,49,103,49,88,286,286,49,49,0,0,0
+0,native,Short,True,click,1,267,17,17,44,70,44,44,286,286,44,44,0,0,0
+0,tree,Short,False,click,1,260,21,17,9,66,66,105,253,253,47,47,0,0,0
+0,tree,Short,True,click,1,266,17,17,10,71,71,71,253,253,52,52,1,0,0
+0,tree,Long,False,click,1,246,17,17,11,79,79,136,253,253,59,59,2,1,5
+0,tree,Long,True,click,1,266,17,17,10,76,76,76,253,253,56,56,1,1,2
+0,native,Long,False,click,1,262,17,17,63,135,63,114,303,303,63,63,1,1,11
+0,native,Long,True,click,1,266,17,17,44,70,44,44,286,286,44,44,0,0,0
+0,native,Dense,False,click,1,253,17,17,46,91,46,83,286,286,46,46,0,0,0
+0,native,Dense,True,click,1,267,17,17,58,86,58,58,303,303,58,58,1,1,6
+0,tree,Dense,False,click,1,253,17,17,8,67,67,105,253,253,54,54,1,0,0
+0,tree,Dense,True,click,1,267,17,18,8,69,69,69,253,253,49,49,0,0,0
+0,tree,Report,False,click,1,246,17,17,8,61,61,128,253,253,64,64,1,1,0
+0,tree,Report,True,click,1,267,17,17,10,80,80,80,253,253,60,60,1,1,6
+0,native,Report,False,click,1,258,17,17,42,115,42,101,286,286,57,57,1,0,0
+0,native,Report,True,click,1,267,19,17,51,72,51,51,303,303,51,51,1,0,0
+1,native,Long,False,click,1,256,17,17,45,112,45,98,286,286,51,51,1,0,0
+1,native,Long,True,click,1,267,17,17,42,70,42,42,286,286,42,42,0,0,0
+1,tree,Long,False,click,1,260,17,17,8,59,59,114,253,253,52,52,1,0,0
+1,tree,Long,True,click,1,266,17,17,12,78,78,78,253,253,59,59,1,1,5
+1,tree,Dense,False,click,1,259,17,17,8,74,74,123,253,253,56,56,2,2,1
+1,tree,Dense,True,click,1,266,17,17,10,65,65,65,253,253,46,46,0,0,0
+1,native,Dense,False,click,1,249,17,17,45,95,45,87,286,286,45,45,0,0,0
+1,native,Dense,True,click,1,267,17,17,48,74,48,48,286,286,48,48,0,0,0
+1,native,Report,False,click,1,245,17,17,42,117,42,103,286,286,59,59,1,0,0
+1,native,Report,True,click,1,267,17,18,47,69,47,47,286,286,47,47,0,0,0
+1,tree,Report,False,click,1,259,22,17,8,60,60,123,253,253,55,55,1,0,0
+1,tree,Report,True,click,0,267,17,17,7,72,72,72,253,253,52,52,1,0,0
+1,tree,Short,False,click,1,256,17,17,7,67,67,101,253,253,47,47,0,0,0
+1,tree,Short,True,click,1,266,17,17,12,84,84,84,253,253,65,65,1,1,8
+1,native,Short,False,click,1,253,17,17,55,104,55,96,303,303,55,55,1,1,4
+1,native,Short,True,click,1,266,17,17,49,69,49,49,286,286,49,49,0,0,0
+</pre></details>
+<details><summary>345 条对话的原始样本</summary><pre>
+round,view,key,retained,input,handler,open,openGap,quietGap,firstFrame,moved,routed,mounted,closed,ready,drawerGap,maxGap,over50,longTasks,blocking
+0,native,Short,False,click,1,253,22,17,47,101,47,87,286,286,47,47,0,0,0
+0,native,Short,True,click,1,266,21,17,42,69,42,42,286,286,42,42,0,0,0
+0,tree,Short,False,click,1,248,17,17,7,70,70,117,252,252,51,51,1,0,0
+0,tree,Short,True,click,0,266,17,17,8,64,64,64,253,253,45,45,0,0,0
+0,tree,Long,False,click,1,254,17,17,8,73,73,134,253,253,57,57,2,0,0
+0,tree,Long,True,click,1,267,17,17,9,69,69,69,253,253,50,50,0,0,0
+0,native,Long,False,click,1,253,23,17,49,123,49,103,302,302,51,51,1,0,0
+0,native,Long,True,click,1,266,21,17,52,86,52,52,302,302,52,52,1,1,0
+0,native,Dense,False,click,1,252,22,17,65,121,65,105,302,302,65,65,2,1,15
+0,native,Dense,True,click,1,266,24,17,53,86,53,53,302,302,53,53,1,1,1
+0,tree,Dense,False,click,1,255,17,17,8,69,69,116,253,253,50,50,0,0,0
+0,tree,Dense,True,click,1,266,17,17,10,78,78,78,252,252,59,59,1,1,2
+0,tree,Report,False,click,1,248,17,17,8,72,72,141,253,253,66,66,2,1,0
+0,tree,Report,True,click,1,267,17,17,10,81,81,81,252,252,62,62,1,1,5
+0,native,Report,False,click,1,255,23,17,45,116,45,116,297,297,69,69,1,1,4
+0,native,Report,True,click,1,266,28,17,67,88,67,67,319,319,67,67,1,1,16
+1,native,Long,False,click,1,255,22,17,49,121,49,106,297,297,54,54,1,0,0
+1,native,Long,True,click,1,266,25,17,48,70,48,48,291,291,48,48,0,0,0
+1,tree,Long,False,click,1,257,17,17,11,83,83,156,253,253,68,68,2,1,7
+1,tree,Long,True,click,1,266,17,17,8,63,63,63,253,253,43,43,0,0,0
+1,tree,Dense,False,click,1,249,17,17,7,66,66,109,253,253,46,46,0,0,0
+1,tree,Dense,True,click,1,266,17,17,9,75,75,75,253,253,56,56,1,1,0
+1,native,Dense,False,click,1,260,25,17,48,97,48,83,286,286,52,52,1,0,0
+1,native,Dense,True,click,1,267,22,17,56,88,56,56,302,302,56,56,1,1,5
+1,native,Report,False,click,1,262,32,17,62,149,62,129,300,300,62,62,2,2,15
+1,native,Report,True,click,1,266,22,21,60,86,60,60,302,302,60,60,1,1,8
+1,tree,Report,False,click,1,250,18,17,9,74,74,145,253,253,67,67,2,1,0
+1,tree,Report,True,click,1,266,17,17,9,78,78,78,253,253,58,58,1,1,2
+1,tree,Short,False,click,1,254,17,17,8,70,70,117,253,253,50,50,1,0,0
+1,tree,Short,True,click,1,266,17,17,12,78,78,78,252,252,59,59,1,1,3
+1,native,Short,False,click,1,263,24,17,54,111,54,101,302,302,54,54,1,1,3
+1,native,Short,True,click,1,268,31,17,58,84,58,58,301,301,58,58,1,1,7
+</pre></details>
+<h2 id="files">改动文件清单</h2>
+<p>分支 <code>feat/single-placement-same-project-nesting</code> 共 34 个文件。两项 TypeScript 检查均通过。840 项测试中 838 项通过，Windows 文件共享和 macOS 路径规范化测试在 Linux 上跳过。</p>
+<ul>
+<li><a href="../OVERVIEW.md">OVERVIEW.md</a></li>
+<li><a href="../OVERVIEW.zh-CN.md">OVERVIEW.zh-CN.md</a></li>
+<li><a href="../README.md">README.md</a></li>
+<li><a href="../client/nested-sidebar.tsx">client/nested-sidebar.tsx</a></li>
+<li><a href="../client/sidebar/ext-strings.ts">client/sidebar/ext-strings.ts</a></li>
+<li><a href="../client/sidebar/live-preview.tsx">client/sidebar/live-preview.tsx</a></li>
+<li><a href="../client/sidebar/pinned-section.tsx">client/sidebar/pinned-section.tsx</a></li>
+<li><a href="../client/sidebar/settings-screen.tsx">client/sidebar/settings-screen.tsx</a></li>
+<li><a href="../client/sidebar/use-session-visibility.ts">client/sidebar/use-session-visibility.ts</a></li>
+<li><a href="../client/sidebar/use-sidebar-prefs.ts">client/sidebar/use-sidebar-prefs.ts</a></li>
+<li><a href="../client/sidebar/use-sidebar-selection.ts">client/sidebar/use-sidebar-selection.ts</a></li>
+<li><a href="../client/sidebar/use-tree-data.ts">client/sidebar/use-tree-data.ts</a></li>
+<li><a href="../client/sidebar/view-options-strings.ts">client/sidebar/view-options-strings.ts</a></li>
+<li><a href="../client/sidebar/view-options.tsx">client/sidebar/view-options.tsx</a></li>
+<li><a href="../client/tree/node.tsx">client/tree/node.tsx</a></li>
+<li><a href="../client/tree/session-rows.tsx">client/tree/session-rows.tsx</a></li>
+<li><a href="architecture-performance.md">docs/architecture-performance.md</a></li>
+<li><a href="principles.md">docs/principles.md</a></li>
+<li><a href="sidebar-benchmark-2026-12-26.html">docs/sidebar-benchmark-2026-12-26.html</a></li>
+<li><a href="../shared/capsule-details.ts">shared/capsule-details.ts</a></li>
+<li><a href="../shared/closed-sessions.ts">shared/closed-sessions.ts</a></li>
+<li><a href="../shared/session-status.ts">shared/session-status.ts</a></li>
+<li><a href="../shared/sidebar-logic.ts">shared/sidebar-logic.ts</a></li>
+<li><a href="../shared/sidebar-settings.ts">shared/sidebar-settings.ts</a></li>
+<li><a href="../shared/tree.ts">shared/tree.ts</a></li>
+<li><a href="../shared/workspace-activity.ts">shared/workspace-activity.ts</a></li>
+<li><a href="../shared/workspace-tree.ts">shared/workspace-tree.ts</a></li>
+<li><a href="../tests/closed-sessions.test.ts">tests/closed-sessions.test.ts</a></li>
+<li><a href="../tests/pin-consistency.test.ts">tests/pin-consistency.test.ts</a></li>
+<li><a href="../tests/settings-screen.test.ts">tests/settings-screen.test.ts</a></li>
+<li><a href="../tests/tree.test.ts">tests/tree.test.ts</a></li>
+<li><a href="../tests/view-options.test.ts">tests/view-options.test.ts</a></li>
+<li><a href="../tests/workspace-dispatches.test.ts">tests/workspace-dispatches.test.ts</a></li>
+<li><a href="../tests/workspace-sidebar.test.ts">tests/workspace-sidebar.test.ts</a></li>
+</ul>
+</main>
+</html>

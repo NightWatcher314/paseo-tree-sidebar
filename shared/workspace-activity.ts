@@ -39,7 +39,9 @@ export function workspaceBuckets(
   const add = (node: TreeNode) => {
     const key = node.kind === "agent" ? node.key : node.agentKey;
     const self = key && !node.contextOnly ? statuses.get(key) : undefined;
-    const below = summaries.get(node.key);
+    const summary = summaries.get(node.key);
+    const below = summary?.local ?? summary;
+    if (summary?.local) for (const child of node.children) if (child.kind === "workspace") add(child);
     const primary = node.kind === "workspace" ? node.primaryAgentKey : null;
     const fallback = !node.contextOnly && !self && (!primary || !statuses.has(primary)) ? native?.get(node.key) : undefined;
     // Native attention can come from a completed worker. Only local conversation data identifies unread chats.
@@ -65,13 +67,14 @@ export function workspaceBuckets(
 /** A workspace contributes at most once per category, regardless of its number of chats.
  * Hosts add the workspace counts already collected by each project. */
 export function countWorkspaces(
-  rows: readonly { key: string }[],
+  rows: readonly TreeNode[],
   activities: ReadonlyMap<string, Activity>,
   idle?: readonly TreeNode[],
 ): ActivityCounts {
   const counts = emptyCounts();
-  const add = ({ key }: { key: string }) => {
-    const activity = activities.get(key);
+  const add = (node: TreeNode) => {
+    if (node.kind === "workspace") for (const child of node.children) if (child.kind === "workspace") add(child);
+    const activity = activities.get(node.key);
     if (activity) for (const mark of activity) counts[mark.bucket]++;
   };
   rows.forEach(add);

@@ -594,6 +594,11 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                   <PresetStepper field="maxVisibleSessions" value={settings.maxVisibleSessions} disabled={disabled} patch={patch} p={p} />
                 </SettingsRow>
                 <SettingsSwitch
+                  label={t("nestSameProjectDispatches")}
+                  hint={t("nestSameProjectDispatchesHint")}
+                  {...control("nestSameProjectDispatches")}
+                />
+                <SettingsSwitch
                   label={t("groupClosedSessions")}
                   hint={t("groupClosedSessionsHint")}
                   {...control("groupClosedSessions")}

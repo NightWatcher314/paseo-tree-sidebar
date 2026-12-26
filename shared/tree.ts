@@ -38,6 +38,8 @@ export type TreeNode = {
       readonly primaryAgentKey?: string;
       /** Independent root chats, excluding workers lifted for a single initiator. */
       readonly multipleRoots?: boolean;
+      /** Same-project initiator, retained while a pin or flat view overrides placement. */
+      readonly dispatchParent?: string;
       /** Dispatch links never own the other workspace or its selection. */
       readonly linkedWorkspaces?: readonly string[];
       /** Shallow display row only. Never register a second owner or selection. */
@@ -62,17 +64,35 @@ export interface ProjectTree {
   readonly idle?: readonly TreeNode[];
 }
 
-/** Workspaces a root dispatched into, following chained dispatches once each. */
+/** Visit workspace rows only. Chats never own a workspace in the display tree. */
+export function visitWorkspaces(nodes: readonly TreeNode[], visit: (node: TreeNode) => void) {
+  for (const node of nodes) {
+    if (node.kind !== "workspace" || node.shortcut) continue;
+    visit(node);
+    if (node.children.length) visitWorkspaces(node.children, visit);
+  }
+}
+
+/** Follow shortcuts from the whole branch. Each remote workspace contributes only
+ * its own chats, even when several links reach the same branch or point back. */
 export function linkedTargets(root: TreeNode, resolve: (key: string) => TreeNode | undefined): TreeNode[] {
-  const seen = new Set([root.key]);
+  const seen = new Set<string>();
   const out: TreeNode[] = [];
-  const pending = root.kind === "workspace" ? [...(root.linkedWorkspaces ?? [])] : [];
-  while (pending.length) {
-    const target = resolve(pending.shift()!);
-    if (!target || seen.has(target.key)) continue;
-    seen.add(target.key);
-    out.push(target);
-    if (target.kind === "workspace") pending.push(...(target.linkedWorkspaces ?? []));
+  const pending: string[] = [];
+  const collect = (node: TreeNode) => {
+    seen.add(node.key);
+    if (node.kind === "workspace" && node.linkedWorkspaces) pending.push(...node.linkedWorkspaces);
+  };
+  visitWorkspaces([root], collect);
+  for (const key of pending) {
+    if (seen.has(key)) continue;
+    const target = resolve(key);
+    if (!target) continue;
+    visitWorkspaces([target], node => {
+      if (seen.has(node.key)) return;
+      collect(node);
+      out.push(node);
+    });
   }
   return out;
 }

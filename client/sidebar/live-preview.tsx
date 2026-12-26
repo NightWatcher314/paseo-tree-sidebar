@@ -118,7 +118,7 @@ export function LivePreview({
     ? [{ key: "pinned", depth: 0, label: t("previewPinned"), provider: "codex", chip: t("previewProject"), status: "done" }]
     : [];
   const project: PreviewRow[] = [
-    ...(settings.showPinnedSection && !settings.pinnedLeaveProject
+    ...(!settings.showPinnedSection
       ? [{ key: "pinned-in-project", depth: 0, label: t("previewPinned"), provider: "codex", topPin: true, status: "done" } satisfies PreviewRow]
       : []),
     {

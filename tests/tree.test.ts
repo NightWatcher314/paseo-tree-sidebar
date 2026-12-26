@@ -34,12 +34,12 @@ test("dispatch links keep their targets under their own projects, once and in wo
     ],
   }));
   assert.deepEqual(shape(blocks[0]!.roots), [
-    { "w:main": ["a:lead", "a:local"] }, { "w:wt": ["a:a", "a:b"] },
+    { "w:main": ["a:lead", "a:local", { "w:wt": ["a:a", "a:b"] }] },
   ]);
-  assert.deepEqual(shape(blocks[1]!.roots), [{ "w:next": ["a:worker", "a:child"] }]);
-  assert.deepEqual(shape(blocks[1]!.idle!), ["w:fresh"]);
-  const targets = blocks.flatMap(b => b.roots.map(n => n.kind === "workspace" && n.linkedWorkspaces));
-  assert.deepEqual(targets, [["wt"], ["next"], ["fresh"]]);
+  assert.deepEqual(shape(blocks[1]!.roots), [{ "w:next": ["a:worker", "a:child", "w:fresh"] }]);
+  assert.deepEqual(shape(blocks[1]!.idle!), []);
+  const target = blocks[0]!.roots[0]!.children[2]!;
+  assert.deepEqual(target.kind === "workspace" && target.linkedWorkspaces, ["next"]);
 });
 
 test("late parents, missing parents and self links each keep one row per chat", () => {
@@ -125,7 +125,7 @@ test("aliased worktree projects keep links between separate workspaces in the ma
     workspaceProject: new Map([...spec.workspaceProject].map(([w, p]) => [w, alias.get(p) ?? p])),
   });
   assert.deepEqual(after.map((b) => b.projectKey), ["hrom"]);
-  assert.deepEqual(shape(after[0].roots), [{ "w:ws-ctrl": ["a:lead"] }, "w:ws-cap", "w:ws-main"]);
+  assert.deepEqual(shape(after[0].roots), [{ "w:ws-ctrl": ["w:ws-cap"] }, "w:ws-main"]);
 });
 
 test("hoistLevelPins puts level-pinned rows first among their siblings, at every depth", () => {

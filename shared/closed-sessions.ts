@@ -1,7 +1,7 @@
 import type { SidebarSortMode } from "./sidebar-settings";
 import { ranksWorkspaceChats, type ActivePath } from "./sidebar-logic";
 import type { AgentStatusEntry } from "./session-status";
-import type { ProjectTree, TreeNode } from "./tree";
+import { visitWorkspaces, type ProjectTree, type TreeNode } from "./tree";
 
 export interface ClosedPartition {
   readonly mergedMain?: string;
@@ -40,7 +40,7 @@ export function partitionClosedSessions(
   function visit(node: TreeNode): { archiveTime: number | null } | null {
     const key = node.kind === "agent" ? node.key : node.agentKey;
     const state = key ? options.agentStatus.get(key) : undefined;
-    const eligible = key && state && (state.closed || state.historyOnly) && state.bucket === "done" && !state.activeTurn &&
+    const eligible = node.kind === "agent" && key && state && (state.closed || state.historyOnly) && state.bucket === "done" && !state.activeTurn &&
       !state.pendingPermission && !options.isLevelPinned(node.key) &&
       !options.isTopPinned(key) && !options.isProtected?.(node);
     let latest = eligible ? { archiveTime: state.historyOnly ? null : state.lastActivityMs ?? Infinity } : null;
@@ -80,8 +80,8 @@ export function workspaceRows(
   sortMode?: SidebarSortMode,
 ): ReadonlyMap<string, ClosedPartition> {
   const rows = new Map(partitions);
-  for (const block of blocks) for (const root of block.roots) {
-    if (root.kind !== "workspace" || !root.primaryAgentKey) continue;
+  for (const block of blocks) visitWorkspaces(block.roots, root => {
+    if (root.kind !== "workspace" || !root.primaryAgentKey) return;
     const partition = partitions.get(root.key);
     const children = partition?.regular ?? root.children;
     // Keep an explicit pin or a separate branch accessible in its original place.
@@ -89,7 +89,7 @@ export function workspaceRows(
     const main = ranksWorkspaceChats(root, sortMode)
       ? undefined : children.find(child => child.key === root.primaryAgentKey);
     const mergedMain = main && !main.children.length && !isPinned(main.key) ? main.key : undefined;
-    if (!mergedMain && !root.linkedWorkspaces?.length) continue;
+    if (!mergedMain && !root.linkedWorkspaces?.length) return;
     const regular = children.filter(child => child.key !== mergedMain);
     const closed = [...(partition?.closed ?? [])];
     const lastActivityMs = [...(partition?.lastActivityMs ?? [])];
@@ -101,7 +101,7 @@ export function workspaceRows(
       } else regular.push(link);
     }
     rows.set(root.key, { mergedMain, regular, closed, lastActivityMs });
-  }
+  });
   return rows;
 }
 

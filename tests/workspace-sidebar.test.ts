@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildWorkspaceTree, levelPinRanks, placeConversationPins, topOnlyPins, withWorkspacePanels } from "../shared/workspace-tree.ts";
+import { buildWorkspaceTree, levelPinRanks, placeConversationPins, withoutTopPins, withWorkspacePanels } from "../shared/workspace-tree.ts";
 import { hoistLevelPins, type TreeInput, type TreeNode } from "../shared/tree.ts";
 import { applySidebarAction, EMPTY_COLLAPSE_STATE, resolveWorkspacePins, setScopedPins } from "../shared/sidebar-state.ts";
 import { workspacePinKey } from "../shared/pin-groups.ts";
@@ -242,12 +242,12 @@ test("project pin and sidebar pin are independent for blank, compact and grouped
   const { input, base } = tree([["a", "w"], ["b", "w"], ["c", "solo"]]);
   const top = new Set(["empty", "solo", "w"]);
   const priorities = levelPinRanks(["empty", "w", "b"], input.agentWorkspace);
-  assert.deepEqual([...topOnlyPins(top, priorities)], ["solo"]);
+  assert.deepEqual(withoutTopPins(base, top).flatMap(b => [...b.roots, ...b.idle!]).map(n => n.key), ["other"]);
   const next = withWorkspacePanels(base, new Set(), priorities);
   const q = next.find(block => block.projectKey === "q")!;
   assert.ok(q.roots.some(node => node.key === "empty"));
   assert.ok(!q.idle?.some(node => node.key === "empty"));
-  assert.deepEqual([...topOnlyPins(top, new Map())], [...top]);
+  assert.deepEqual(withoutTopPins(next, top).flatMap(b => b.roots), []);
   const both = setScopedPins(EMPTY_COLLAPSE_STATE, ["empty", workspacePinKey("empty"), "b"], true);
   assert.deepEqual(setScopedPins(both, ["empty"], false).topPins, [workspacePinKey("empty")]);
   assert.deepEqual(setScopedPins(both, [workspacePinKey("empty")], false).levelPins, ["empty", "b"]);

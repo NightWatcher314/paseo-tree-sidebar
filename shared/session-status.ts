@@ -1,7 +1,7 @@
 // The session mark, filter, and descendant counters all use the same display bucket.
 // Lifecycle flags remain independent so an agent paused for input still blocks archival.
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
-import { linkedTargets, type ProjectTree, type TreeNode } from "./tree";
+import { linkedTargets, visitWorkspaces, type ProjectTree, type TreeNode } from "./tree";
 
 export const FILTER_STATUS_BUCKETS = ["running", "waiting", "needs_input", "attention", "failed"] as const;
 export type FilterStatusBucket = (typeof FILTER_STATUS_BUCKETS)[number];
@@ -114,7 +114,9 @@ export function preserveClosedHistory(previous: AgentStatusEntry | undefined, ne
 }
 
 export interface NodeDescendantSummary {
-  /** Total number of descendant nodes (workspaces + agents) under this node. */
+  /** Only set for workspaces with nested workspaces. Archive and project totals use this scope. */
+  readonly local?: NodeDescendantSummary;
+  /** Total number of descendant chats, including compact workspace titles. */
   readonly totalCount: number;
   /** Number of descendant agents currently in the `"running"` bucket. */
   readonly runningCount: number;
@@ -153,9 +155,15 @@ export function computeDescendantSummaries(
     let hasActiveDescendants = false;
     let hasPendingPermission = false;
 
-    for (const child of node.children) {
+    // Process owned chats first, even when sorting interleaves workspace rows.
+    const nested = node.kind === "workspace" && node.children.some(child => child.kind === "workspace");
+    const snapshot = (): NodeDescendantSummary => ({
+      totalCount, runningCount, waitingCount, unreadCount, needsCount, failedCount,
+      hasActiveDescendants, hasPendingPermission,
+    });
+    const add = (child: TreeNode) => {
       const childSummary = visit(child);
-      totalCount += (child.contextOnly ? 0 : 1) + childSummary.totalCount;
+      totalCount += childSummary.totalCount;
       runningCount += childSummary.runningCount;
       waitingCount += childSummary.waitingCount;
       unreadCount += childSummary.unreadCount;
@@ -164,9 +172,10 @@ export function computeDescendantSummaries(
       if (childSummary.hasActiveDescendants) hasActiveDescendants = true;
       if (childSummary.hasPendingPermission) hasPendingPermission = true;
 
-      if (child.contextOnly) continue;
+      if (child.contextOnly) return;
       const childAgentKey = child.kind === "agent" ? child.key : child.agentKey;
       if (childAgentKey) {
+        totalCount++;
         const status = agentStatus.get(childAgentKey);
         if (status) {
           const bucket = displayBucket(status);
@@ -179,18 +188,11 @@ export function computeDescendantSummaries(
           if (status.pendingPermission) hasPendingPermission = true;
         }
       }
-    }
-
-    const summary: NodeDescendantSummary = {
-      totalCount,
-      runningCount,
-      waitingCount,
-      unreadCount,
-      hasActiveDescendants,
-      hasPendingPermission,
-      needsCount,
-      failedCount,
     };
+    for (const child of node.children) if (!nested || child.kind === "agent") add(child);
+    const local = nested ? snapshot() : undefined;
+    if (nested) for (const child of node.children) if (child.kind === "workspace") add(child);
+    const summary = local ? { ...snapshot(), local } : snapshot();
     summaries.set(node.key, summary);
     return summary;
   };
@@ -248,12 +250,20 @@ export function computeLinkedActivity(
   agentStatus: ReadonlyMap<string, AgentStatusEntry>,
   summaries: ReadonlyMap<string, NodeDescendantSummary>,
 ): ReadonlyMap<string, LinkedActivity> {
-  const roots = new Map(blocks.flatMap((block) => block.roots.map((root) => [root.key, root] as const)));
+  const roots = new Map<string, TreeNode>();
+  let hasLinks = false;
+  for (const block of blocks) visitWorkspaces(block.roots, node => {
+    roots.set(node.key, node);
+    if (node.kind === "workspace" && node.linkedWorkspaces?.length) hasLinks = true;
+  });
   const result = new Map<string, LinkedActivity>();
+  if (!hasLinks) return result;
   for (const root of roots.values()) {
+    if (root.kind !== "workspace" || (!root.linkedWorkspaces && !summaries.get(root.key)?.local)) continue;
     let runningCount = 0, needsCount = 0, failedCount = 0;
     for (const target of linkedTargets(root, (key) => roots.get(key))) {
-      const below = summaries.get(target.key);
+      const summary = summaries.get(target.key);
+      const below = summary?.local ?? summary;
       const own = target.kind === "workspace" && target.agentKey ? agentStatus.get(target.agentKey) : undefined;
       const bucket = own && displayBucket(own);
       runningCount += (below?.runningCount ?? 0) + Number(bucket === "running");
@@ -271,6 +281,7 @@ export function sameLinkedActivity(a: LinkedActivity, b: LinkedActivity): boolea
 
 export function sameDescendantSummary(a: NodeDescendantSummary, b: NodeDescendantSummary): boolean {
   return (
+    (a.local === b.local || (!!a.local && !!b.local && sameDescendantSummary(a.local, b.local))) &&
     a.totalCount === b.totalCount &&
     a.runningCount === b.runningCount &&
     a.waitingCount === b.waitingCount &&

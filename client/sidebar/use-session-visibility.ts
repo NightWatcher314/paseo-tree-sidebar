@@ -106,13 +106,11 @@ export function useSessionVisibility({
       map.set(`proj:${project}`, cap(`proj:${project}`, activeRoots));
       if (inactive.length) map.set(`inactive:${project}`, cap(`inactive:${project}`, inactive));
     }
-    // A node has one page per list wherever it is drawn. Visible pin roots reuse the entries of
-    // their project copy and only add the ones their project does not display.
+    // A moved workspace keeps its pages under the same node keys.
     const walkChildren = (nodes: readonly TreeNode[]) => {
       for (const node of nodes) {
         if (!node.children.length) continue;
         const key = `node:${node.key}`;
-        if (map.has(key)) continue;
         const partition = closed.get(node.key);
         map.set(key, cap(key, partition?.regular ?? node.children));
         if (partition?.closed.length) {
@@ -209,7 +207,7 @@ export function useSessionVisibility({
       [{ projectKey: "pins", roots }], () => true, collapse.isNodeOpen, activePath,
       settings.keepActiveVisibleWhenCollapsed, page(true),
     );
-    return [...new Set([...pinned, ...rows])];
+    return [...pinned, ...rows];
   }, [displayBlocks, visiblePins, isProjectOpen, collapse.isNodeOpen, collapse.isGroupOpen,
     activePath, settings.keepActiveVisibleWhenCollapsed, settings.keepRunningVisibleWhenCollapsed, runningRootsByProject, groupCapsMap]);
   return { projectPartitionsStore, groupCapsStore, closedStore, runningProjectRootsStore, visibleRowKeys,

@@ -80,8 +80,11 @@ Before merging any client change:
 - `useTreeData` builds one root per workspace. Resuming a chat can change the timestamp reported by
   the host. The tree depends on sibling order within each workspace. A chat moving past a chat in
   another workspace must not invalidate the whole tree or its workspace-to-project map. `shared/workspace-tree.ts` attaches conversations
-  directly in display order, cutting cycles within a workspace. Cross-workspace dispatches
-  create shortcuts without duplicating conversations. Multi-chat roots expose a primary
+  directly in display order, cutting cycles within a workspace. Resolve dispatches against aliased
+  projects and cut workspace cycles separately.
+  Keep the flat ownership index for panel and chat pins. After those projections,
+  `nestWorkspaceDispatches` attaches same-project rows except for project and sidebar pins.
+  Only cross-project dispatches create shortcuts. Multi-chat roots expose a primary
   child. `placeConversationPins` projects the pinned branch once before filtering and pagination.
   `archiveLineage` independently follows the original agent graph for cascade counts and guards.
 - `useSessionStatus` collects active turn keys and per-host subagent candidates during the
@@ -98,7 +101,9 @@ Before merging any client change:
   which chat ran. Loaded history and its ancestors cannot be group-archived.
 - `leadingActivity` in `shared/workspace-activity.ts` returns ordered marks for input and failure,
   falling back to unread when both are absent. Progress adds one mark, running before waiting.
-  `workspaceBuckets` counts chats. Project, host and pin group headers count each workspace
+  Descendant summaries count chats across nested workspaces. The optional `local` summary
+  covers only owned chat children for archive scope, status filters and `workspaceBuckets`.
+  Project, host and pin group headers count each workspace
   once per displayed category.
   The native indicator covers cold starts. Projects use their visible roots after pin placement
   and filtering, before pagination and host folding. The host sums workspace counts across
@@ -120,8 +125,7 @@ Before merging any client change:
 - Grouping creation times lets last-input sorting reuse the primary chat order query.
   Other modes use a direct reference sort. An unrelated branch change preserves project aliases.
   A postorder pass scores each node once and retains nodes whose child order is unchanged.
-  Nested pages are keyed by node. A displayed pin root reuses its project copy's entries and
-  adds only those its project does not display.
+  Nested pages are keyed by node and survive a move to or from the pinned section.
 - Focus projects a branch from the sorted forest before hiding pinned roots or applying search.
   Each frame keeps local fold overrides and the previous filter, page limits and scroll offset.
   Pin changes still persist. The full forest owns manual order cleanup, even while focused.
@@ -170,7 +174,7 @@ Before merging any client change:
 - `ranksWorkspaceChats` gives independent roots their own positions in Last activity order.
   Count roots before promoting workers or pins. A workspace title keeps its original destination.
   A separately listed main chat owns its task subscription while visible. `MainWorkBridge`
-  shares its entries with the title through a keyed store local to that workspace copy.
+  shares its entries with the title through a keyed store local to that workspace.
   The title takes over when the chat is folded or paged out. Only the title capsule
   subtracts the main chat from descendant counts. Keep the full summary for all other consumers.
 - Outside search and that activity order, `workspaceRows` merges an unpinned direct main chat
@@ -210,18 +214,19 @@ See [sidebar benchmarks](sidebar-benchmark.md) for the built-in comparison and l
   `levelPins` holds chat refs, explicit `project:<workspace key>` entries and earlier raw workspace
   priorities. Empty legacy rows fall back to Inactive until content returns. Keep the record for
   undo, skip it in inactive archives, and allow an explicit project pin to keep an empty workspace.
-  Apply workspace priorities before capping. An explicit project pin keeps its slot in top-only mode.
-  The project copy owns child drag registration. Neither placement changes native tabs.
+  Apply workspace priorities before capping. A sidebar pin moves the branch out of the project
+  while retaining its saved project rank. Only the visible row registers drags and selection.
+  Search shows matching pins above the projects even when their group is folded.
   The pinned section renders the same `Node` with `pinnedCtx`, which changes position only:
   geometry, connectors, drag targets, the project name and the unpin control. Node folds,
   child pages (`node:<key>`), Closed groups (`closed:<key>`), running-work folds
-  (`run:<key>:open|closed`) and panel groups (`panels:<key>`) are keyed by node, so both copies
-  read one entry. `listPages` holds the session-only positions that are not saved: all running
+  (`run:<key>:open|closed`) and panel groups (`panels:<key>`) are keyed by node across moves.
+  `listPages` holds the session-only positions that are not saved: all running
   work shown, the panel page and the terminal batch. Never add a surface prefix to these keys.
   `normalizeCollapseState` renames saved `pin:closed:`, `pin:run:` and `pin:panels:` folds to
   the shared keys. Checkout lanes join neighbouring rows of a project, so the pinned section
   omits them and each pinned row draws its own bar and full badge. Range selection follows the
-  visible pages, counting mirrored rows once.
+  visible pages and skips shortcuts.
 - `sidebar.state.change` applies gestures to the latest daemon state. The client serializes
   its pending gestures and reapplies them after each acknowledgement. The older whole-state
   RPC preserves group definitions when the payload omits them.

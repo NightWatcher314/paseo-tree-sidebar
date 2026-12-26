@@ -31,7 +31,8 @@ Choose **Settings → Sidebar → Sidebar view → Tree Sidebar**. Switch back f
 ## Find and organize work
 
 - Search with `Mod+Shift+F`. Combine status, provider and host filters, or focus a branch to search just its descendants. Status counts show distinct workspaces.
-- Pin a workspace above projects, at the top of its project, or in both places. Pin an individual chat inside its workspace. Older sidebar pins for chats in the same workspace merge into one workspace pin.
+- Pin a workspace above projects to move it out of the tree. Unpin it to restore its project pin or original branch. Individual chat pins stay inside their workspace.
+- Same-project dispatches nest under the workspace that started them. Turn off **Nest dispatches in the same project** to show them side by side. Cross-project dispatches use ↗ shortcuts.
 - Open **Sort and display** to order projects separately from workspaces and chats. Choose **Reorder** to try a manual order and **Done** to save it. [See the controls](assets/listing-02-order.jpg).
 - Enable **Show last activity** in **Sort and display**. Open **More sidebar settings → All sidebar settings** for density, text size and folding. [Preview the settings](assets/listing-03-settings.jpg).
 

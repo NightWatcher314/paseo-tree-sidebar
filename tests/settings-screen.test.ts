@@ -238,17 +238,17 @@ describe("useSidebarSettingsValues optimistic coalesced saving", () => {
     assert.deepEqual(errors, ["saveFailed"]);
 
     // Switching to manual after saving an order can queue behind another change.
-    const both = api.patchMany({ showPinnedSection: true, pinnedLeaveProject: false });
+    const both = api.patchMany({ showPinnedSection: true, nestSameProjectDispatches: false });
     assert.equal(saves.length, 4);
     assert.equal(saves[3].values.showPinnedSection, true);
-    assert.equal(saves[3].values.pinnedLeaveProject, false);
+    assert.equal(saves[3].values.nestSameProjectDispatches, false);
     void api.patchMany({ sortMode: "manual" }, { failureMessage: "modeFailed" });
     saves[3].resolve(false);
     assert.equal(await both, false);
     api = rt.rerender(() => useSidebarSettingsValues());
     assert.deepEqual(errors, ["saveFailed", "modeFailed"]);
     assert.equal(api.settings.sortMode, remoteValues.sortMode);
-    assert.equal(api.settings.pinnedLeaveProject, remoteValues.pinnedLeaveProject);
+    assert.equal(api.settings.nestSameProjectDispatches, remoteValues.nestSameProjectDispatches);
 
     // Reset cancels pending debounced writes and clears draft.
     void api.patch("maxVisibleSessions", 12, { debounceMs: 50 });
@@ -391,7 +391,7 @@ describe("SidebarSettingsScreen", () => {
     // Dependent children visible by default (including search bar shape & surface).
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "searchBarShape").length, 1);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "searchBarSurface").length, 1);
-    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsSwitch" && el.props.label === "pinnedLeaveProject").length, 0);
+    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsSwitch" && el.props.label === "nestSameProjectDispatches").length, 1);
     for (const key of ["sortMode", "projectSortMode", "olderSessions", "showPinnedSection", "showHostHeaders"]) {
       assert.equal(findAll(mounted.tree(), el => el.props.label === key).length, 0, key + " is now in the shared panel");
     }
@@ -414,9 +414,18 @@ describe("SidebarSettingsScreen", () => {
     assert.equal(wtTwoLineRadios.every((el) => el.props.disabled === false), true);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "searchBarShape").length, 0);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "searchBarSurface").length, 0);
-    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsSwitch" && el.props.label === "pinnedLeaveProject").length, 0);
+    assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsSwitch" && el.props.label === "nestSameProjectDispatches").length, 1);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "maxRunningRows").length, 0);
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "olderAfterDays").length, 0);
+  });
+
+  test("same-project dispatches default to nested and the switch saves only that choice", () => {
+    const { mounted, patches } = setupScreen(DEFAULT_SIDEBAR_SETTINGS);
+    const toggle = findAll(mounted.tree(), el => el.type === "SettingsSwitch" && el.props.label === "nestSameProjectDispatches")[0]!;
+    assert.equal(toggle.props.value, true);
+    toggle.props.onValueChange(false);
+    assert.deepEqual(plain(patches), [{ key: "nestSameProjectDispatches", value: false }]);
+    assert.equal(sidebarSettingsMod.sidebarSettingsSchema.parse({ nestSameProjectDispatches: false }).nestSameProjectDispatches, false);
   });
 
   test("closed child grouping defaults on and can be disabled without changing other settings", () => {
@@ -708,18 +717,17 @@ describe("LivePreview parity and collapsible narrow mode", () => {
     assert.ok(preview(0).includes('previewClosedSession:{"n":3}'));
   });
 
-  test("reflects pinnedLeaveProject, maxRunningRows, maxVisibleSessions, and olderAfterDays", () => {
+  test("reflects showPinnedSection, maxRunningRows, maxVisibleSessions, and olderAfterDays", () => {
     const m1 = renderPreview({
       ...DEFAULT_SIDEBAR_SETTINGS,
-      pinnedLeaveProject: false,
+      showPinnedSection: false,
       maxRunningRows: 1,
       maxVisibleSessions: 5,
       olderSessions: "all",
       olderAfterDays: 14,
     });
     const txt1 = textOf(expand(m1.tree()));
-    // pinnedLeaveProject=false renders previewPinned twice (pinned section + inside project).
-    assert.equal(txt1.split("previewPinned").length - 1, 2);
+    assert.equal(txt1.split("previewPinned").length - 1, 1);
     // maxRunningRows=1 caps 3 sample running items into 1 visible + 2 more.
     assert.ok(txt1.includes("npm test"));
     assert.ok(!txt1.includes("tsc --watch"));
@@ -732,7 +740,7 @@ describe("LivePreview parity and collapsible narrow mode", () => {
 
     const m2 = renderPreview({
       ...DEFAULT_SIDEBAR_SETTINGS,
-      pinnedLeaveProject: true,
+      showPinnedSection: true,
       maxRunningRows: 3,
       maxVisibleSessions: 0,
       olderSessions: "off",

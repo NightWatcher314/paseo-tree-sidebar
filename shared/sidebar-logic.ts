@@ -177,16 +177,16 @@ export function visibleChildrenForNode(
   if (node.kind === "workspace" && node.primaryAgentKey) return [];
   if (!keepActiveVisible || !activePath.ancestorNodes.has(node.key)) return [];
   return node.children.filter(
-    (child) => child.key === activePath.activeNodeKey || activePath.ancestorNodes.has(child.key),
+    (child) => child.kind === "agent" && (child.key === activePath.activeNodeKey || activePath.ancestorNodes.has(child.key)),
   );
 }
 
-function sortScore(meta: NodeMeta | undefined, mode: Exclude<SidebarSortMode, "manual">, workspace: boolean, below: number) {
+function sortScore(meta: NodeMeta | undefined, mode: Exclude<SidebarSortMode, "manual">, below: number) {
   if (!meta) return below;
   // A late worker creation is not a user prompt. Activity, in contrast, includes worker turns.
   if (mode === "last_prompt") {
     const prompt = meta.lastPromptMs || meta.createdMs;
-    return workspace ? prompt : Math.max(prompt, below);
+    return Math.max(prompt, below);
   }
   return Math.max(meta.lastActivityMs || meta.lastPromptMs || meta.createdMs, below);
 }
@@ -203,13 +203,16 @@ export function sortTreeNodesByMode(
   nodeMeta: ReadonlyMap<string, NodeMeta>,
 ): TreeNode[] {
   if (mode === "manual") return [...nodes];
-  const visit = (siblings: readonly TreeNode[], peers = false): { rows: TreeNode[]; best: number } => {
-    let best = 0;
+  const visit = (siblings: readonly TreeNode[], peers = false): { rows: TreeNode[]; best: number; workspaceBest: number } => {
+    let best = 0, workspaceBest = 0;
     const scored = siblings.map((node) => {
       const nested = node.children.length
         ? visit(node.children, ranksWorkspaceChats(node, mode))
         : null;
-      const score = sortScore(nodeMeta.get(node.key), mode, node.kind === "workspace", nested?.best ?? 0);
+      const meta = nodeMeta.get(node.key);
+      const below = mode === "last_prompt" && node.kind === "workspace" && meta ? nested?.workspaceBest : nested?.best;
+      const score = sortScore(meta, mode, below ?? 0);
+      if (node.kind === "workspace") workspaceBest = Math.max(workspaceBest, score);
       best = Math.max(best, score);
       const changed = nested && nested.rows.some((child, i) => child !== node.children[i]);
       return { node: changed ? { ...node, children: nested.rows } : node, score };
@@ -219,7 +222,7 @@ export function sortTreeNodesByMode(
       const primary = Number(b.node.kind === "agent" && !!b.node.primary) - Number(a.node.kind === "agent" && !!a.node.primary);
       return primary || b.score - a.score;
     });
-    return { rows: scored.map((item) => item.node), best };
+    return { rows: scored.map((item) => item.node), best, workspaceBest };
   };
   return visit(nodes).rows;
 }
@@ -235,10 +238,10 @@ export function projectBlockScore(
   for (const root of roots) {
     if (movedPins?.has(root.key)) continue;
     const meta = nodeMeta.get(root.key);
-    const workspace = root.kind === "workspace";
-    const below = root.children.length && !(workspace && meta && mode === "last_prompt")
-      ? projectBlockScore(root.children, mode, nodeMeta) : 0;
-    best = Math.max(best, sortScore(meta, mode, workspace, below));
+    const workspacesOnly = root.children.length && root.kind === "workspace" && meta && mode === "last_prompt";
+    const children = workspacesOnly ? root.children.filter(child => child.kind === "workspace") : root.children;
+    const below = children.length ? projectBlockScore(children, mode, nodeMeta) : 0;
+    best = Math.max(best, sortScore(meta, mode, below));
   }
   return best;
 }
@@ -372,7 +375,7 @@ function searchScope(filter: SidebarFilter, options: SearchOptions) {
 }
 
 /** Replace the status criterion with each option in one pass over unfiltered, unpaged roots.
- * A focused chat is itself a root. Mirrored pins and multiple matching chats count only once. */
+ * A focused chat is itself a root. Multiple matching chats in one workspace count once. */
 export function countFilterWorkspaces(
   blocks: readonly ProjectTree[],
   filter: SidebarFilter,
@@ -390,17 +393,24 @@ export function countFilterWorkspaces(
     const bucket = filterBucket(node, options);
     if (bucket && !seen[bucket].has(root) && scope.matches(node, project, workspace)) seen[bucket].add(root);
     if (!node.children.length) return;
-    const totals = byRoot?.get(node.key);
+    const summary = byRoot?.get(node.key);
+    const totals = summary?.local ?? summary;
     if (totals) {
       if (totals.needsCount) seen.needs_input.add(root);
       if (totals.failedCount) seen.failed.add(root);
       if (totals.runningCount) seen.running.add(root);
       if (totals.waitingCount) seen.waiting.add(root);
       if (totals.unreadCount) seen.attention.add(root);
+      if (summary?.local) for (const child of node.children) {
+        if (child.kind === "workspace") visit(child, child.key, project, "");
+      }
       return;
     }
     const text = scope.childText(node, workspace);
-    for (const child of node.children) visit(child, root, project, text);
+    for (const child of node.children) {
+      if (child.kind === "workspace") visit(child, child.key, project, "");
+      else visit(child, root, project, text);
+    }
   }
   for (const block of blocks) {
     const project = scope.projectText(block.projectKey);
@@ -436,18 +446,22 @@ export function filterProjectBlocks<T extends ProjectTree>(
     const projectHaystack = scope.projectText(block.projectKey);
     if (projectHaystack === null) continue;
 
-    const filterNodes = (nodes: readonly TreeNode[], workspaceText = ""): TreeNode[] => {
+    const matchedWorkspaces = new Set<string>();
+    const filterNodes = (nodes: readonly TreeNode[], owner?: string, workspaceText = ""): TreeNode[] => {
       const kept: TreeNode[] = [];
       for (const node of nodes) {
         // Combine a workspace name or branch with filters on its chats, without
         // expanding every conversation just because its workspace matched a text search.
+        const workspace = node.kind === "workspace" ? node.key : owner ?? node.key;
+        const inherited = node.kind === "workspace" ? "" : workspaceText;
         const bucket = statusSet.size ? filterBucket(node, options) : undefined;
         const selfMatch = !node.contextOnly && (!statusSet.size || (bucket && statusSet.has(bucket)))
-          && scope.matches(node, projectHaystack, workspaceText);
-        const childText = hasRowCriteria || !selfMatch ? scope.childText(node, workspaceText) : workspaceText;
-        const keptChildren = node.children.length > 0 ? filterNodes(node.children, childText) : [];
+          && scope.matches(node, projectHaystack, inherited);
+        const childText = hasRowCriteria || !selfMatch ? scope.childText(node, inherited) : inherited;
+        const keptChildren = node.children.length > 0 ? filterNodes(node.children, workspace, childText) : [];
         if (selfMatch && !matchedNodeKeys.has(node.key)) {
           matchedNodeKeys.add(node.key);
+          matchedWorkspaces.add(workspace);
           if (node.kind === "agent" || node.agentKey) chatCount++;
         }
         if (selfMatch || keptChildren.length > 0) {
@@ -464,7 +478,7 @@ export function filterProjectBlocks<T extends ProjectTree>(
     const combinedRoots = keptIdle.length > 0 ? [...keptRoots, ...keptIdle] : keptRoots;
 
     if (combinedRoots.length > 0) {
-      workspaceCount += combinedRoots.length;
+      workspaceCount += matchedWorkspaces.size;
       out.push({
         ...block,
         roots: combinedRoots,
@@ -496,7 +510,10 @@ export function latestActivityDay(
   node: TreeNode,
   agentDay: ReadonlyMap<string, number>,
   backgroundWork?: ReadonlyMap<string, number>,
+  openTabs?: ReadonlySet<string>,
+  occupied?: ReadonlySet<string>,
 ): number {
+  if (node.kind === "workspace" && (openTabs?.has(node.key) || occupied?.has(node.key))) return Infinity;
   const own = node.kind === "workspace" ? node.agentKey : node.key;
   let latest = -Infinity;
   if (own !== null) {
@@ -506,7 +523,7 @@ export function latestActivityDay(
     if (day === undefined) return Infinity;
     latest = day;
   }
-  for (const child of node.children) latest = Math.max(latest, latestActivityDay(child, agentDay, backgroundWork));
+  for (const child of node.children) latest = Math.max(latest, latestActivityDay(child, agentDay, backgroundWork, openTabs, occupied));
   return latest === -Infinity ? Infinity : latest;
 }
 

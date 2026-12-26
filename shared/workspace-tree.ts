@@ -3,21 +3,44 @@ import type { ProjectTree, TreeInput, TreeNode } from "./tree";
 
 type AgentNode = Extract<TreeNode, { kind: "agent" }>;
 
-/** Keep one root per workspace. A cross-workspace dispatch creates a shortcut,
- * while its conversation stays in its own workspace. */
-export function buildWorkspaceTree(input: TreeInput): ProjectTree[] {
+function cutCycles(parents: Map<string, string>) {
+  // Cut one edge per cycle, keeping any prefix leading into the cycle attached.
+  const visited = new Map<string, string>();
+  for (const start of parents.keys()) {
+    if (visited.has(start)) continue;
+    let key: string | undefined = start;
+    while (key && !visited.has(key)) {
+      visited.set(key, start);
+      key = parents.get(key);
+    }
+    if (key && visited.get(key) === start) parents.delete(key);
+  }
+}
+
+/** Resolve ownership before projecting pins, panels or workspace nesting. */
+export function buildWorkspaceTree(input: TreeInput, nestSameProjectDispatches = true): ProjectTree[] {
   const { workspaces, agentWorkspace, workspaceProject } = input;
   const known = new Set(workspaces);
+  const dispatches = new Map<string, string>();
   const links = new Map<string, Set<string>>();
   function link(parent: string | null, target: string | undefined) {
     const source = parent && agentWorkspace.get(parent);
     if (!source || !target || source === target || !known.has(source) || !known.has(target)) return;
+    const project = workspaceProject.get(source);
+    if (!project || !workspaceProject.has(target)) return;
+    if (project === workspaceProject.get(target)) {
+      // Workspace creation wins over later chats dispatched into the same checkout.
+      const creator = input.workspaceParentAgent.get(target);
+      if (!dispatches.has(target) && (!creator || creator === parent)) dispatches.set(target, source);
+      return;
+    }
     let targets = links.get(source);
     if (!targets) links.set(source, targets = new Set());
     targets.add(target);
   }
   for (const [ws, parent] of input.workspaceParentAgent) link(parent, ws);
-  for (const [agent, parent] of input.agentParent) link(parent, agentWorkspace.get(agent));
+  for (const agent of input.agents) link(input.agentParent.get(agent) ?? null, agentWorkspace.get(agent));
+  cutCycles(dispatches);
 
   // Allocate once, then attach in display order. A child may arrive before its parent.
   const nodes = new Map<string, AgentNode & { children: TreeNode[] }>();
@@ -31,17 +54,7 @@ export function buildWorkspaceTree(input: TreeInput): ProjectTree[] {
       parents.set(key, parent);
     }
   }
-  // Cut one edge per cycle, keeping any prefix leading into the cycle attached.
-  const visited = new Map<string, string>();
-  for (const start of parents.keys()) {
-    if (visited.has(start)) continue;
-    let key: string | undefined = start;
-    while (key && !visited.has(key)) {
-      visited.set(key, start);
-      key = parents.get(key);
-    }
-    if (key && visited.get(key) === start) parents.delete(key);
-  }
+  cutCycles(parents);
   const roots = new Map<string, AgentNode[]>();
   for (const [key, node] of nodes) {
     const parent = parents.get(key);
@@ -60,25 +73,28 @@ export function buildWorkspaceTree(input: TreeInput): ProjectTree[] {
     if (!projectKey) continue;
     let block = projects.get(projectKey);
     if (!block) projects.set(projectKey, block = { projectKey, roots: [], idle: [] });
+    const dispatchParent = dispatches.get(key);
+    const workspace = { kind: "workspace", key, ...(dispatchParent && { dispatchParent }) } as const;
     const chats = roots.get(key);
     if (!chats) {
-      block.idle.push({ kind: "workspace", key, agentKey: null, children: [] });
+      block.idle.push({ ...workspace, agentKey: null, children: [] });
       continue;
     }
     const first = chats[0]!;
     const outgoing = links.get(key);
     if (chats.length === 1 && !first.children.length && !outgoing) {
-      block.roots.push({ kind: "workspace", key, agentKey: first.key, children: [] });
+      block.roots.push({ ...workspace, agentKey: first.key, children: [] });
       continue;
     }
     // With a single initiator, its direct workers appear on the first expansion.
     const children = chats.length === 1
       ? [{ ...first, primary: true, children: [] }, ...first.children]
       : [{ ...first, primary: true }, ...chats.slice(1)];
-    block.roots.push({ kind: "workspace", key, agentKey: null, primaryAgentKey: first.key, multipleRoots: chats.length > 1,
+    block.roots.push({ ...workspace, agentKey: null, primaryAgentKey: first.key, multipleRoots: chats.length > 1,
       children, ...(outgoing && { linkedWorkspaces: [...outgoing] }) });
   }
-  return [...projects.values()];
+  const blocks = [...projects.values()];
+  return nestSameProjectDispatches ? nestWorkspaceDispatches(blocks) : blocks;
 }
 
 /** Lower ranks come first in both the ordinary sibling sort and the projected tree. */
@@ -149,12 +165,43 @@ export function withWorkspacePanels(
   });
 }
 
-/** An explicit project pin always keeps its project slot, even in top-only mode. */
-export function topOnlyPins(top: ReadonlySet<string>, priorities: ReadonlyMap<string, number>) {
-  if (!priorities.size) return top;
-  const moved = new Set<string>();
-  for (const key of top) if (!priorities.has(key)) moved.add(key);
-  return moved.size === top.size ? top : moved;
+/** Place each workspace once. Only visible, populated parents can own a branch.
+ * Project pins take a project slot. Top pins become independent roots for the pin layout. */
+export function nestWorkspaceDispatches(
+  blocks: readonly ProjectTree[], priorities?: ReadonlyMap<string, number>, moved?: ReadonlySet<string>,
+  visibleProjects?: ReadonlySet<string>,
+): ProjectTree[] {
+  return blocks.map(block => {
+    if (visibleProjects && !visibleProjects.has(block.projectKey)) return block;
+    const parents = new Set(block.roots.map(node => node.key));
+    const children = new Map<string, TreeNode[]>();
+    const keep = (node: TreeNode) => {
+      const parent = node.kind === "workspace" && node.dispatchParent;
+      if (!parent || !parents.has(parent) || priorities?.has(node.key) || moved?.has(node.key)) return true;
+      const siblings = children.get(parent);
+      if (siblings) siblings.push(node);
+      else children.set(parent, [node]);
+      return false;
+    };
+    const roots = block.roots.filter(keep);
+    const idle = block.idle?.filter(keep);
+    if (!children.size) return block;
+    const attach = (node: TreeNode): TreeNode => {
+      const nested = children.get(node.key);
+      return nested ? { ...node, children: [...node.children, ...nested.map(attach)] } : node;
+    };
+    return { ...block, roots: roots.map(attach), idle };
+  });
+}
+
+export function withoutTopPins(blocks: readonly ProjectTree[], moved: ReadonlySet<string>): readonly ProjectTree[] {
+  if (!moved.size) return blocks;
+  return blocks.map(block => {
+    const roots = block.roots.filter(node => !moved.has(node.key));
+    const idle = block.idle?.filter(node => !moved.has(node.key));
+    const movedOut = block.roots.length - roots.length + (block.idle?.length ?? 0) - (idle?.length ?? 0);
+    return movedOut ? { ...block, roots, idle, movedOut } : block;
+  });
 }
 
 /** A pin is a view change only. Keep the underlying dispatch tree and manual order intact. */

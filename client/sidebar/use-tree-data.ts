@@ -176,7 +176,7 @@ export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<strin
     workspaceParentAgent,
     agentWorkspace,
     agentParent,
-  }), [workspaceOrder, agentKeys, workspaceProject, workspaceParentAgent, agentWorkspace, agentParent]);
+  }, false), [workspaceOrder, agentKeys, workspaceProject, workspaceParentAgent, agentWorkspace, agentParent]);
 
   return {
     projects, byRoot, agentRefs, agentProviders, workspaceRefs, agentWorkspace, agentParent, workspaceProject,

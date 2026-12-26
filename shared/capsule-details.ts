@@ -20,8 +20,9 @@ export function visitCapsuleChats(
 ) {
   const primary = parent.kind === "workspace" ? parent.primaryAgentKey : undefined;
   function walk(node: TreeNode, linked: boolean) {
-    if (!node.contextOnly && !(node.kind === "agent" && node.key === primary)) visit(node, linked);
-    for (const child of node.children) walk(child, linked);
+    const key = node.kind === "agent" ? node.key : node.agentKey;
+    if (!node.contextOnly && key && key !== primary) visit(node, linked);
+    for (const child of node.children) if (!linked || child.kind === "agent") walk(child, linked);
   }
   for (const child of parent.children) walk(child, false);
   for (const target of linkedTargets(parent, resolve)) walk(target, true);

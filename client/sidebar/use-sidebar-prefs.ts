@@ -176,7 +176,7 @@ export function useSidebarSettingsValues(): {
     };
   }, [flush]);
 
-  // A placement such as “both places” changes two coupled settings. Save a single revision.
+  // Save related settings in a single revision.
   const patchMany = useCallback(
     async (values: Partial<SidebarSettings>, options?: PatchSettingOptions): Promise<boolean> => {
       const { revision: currentRev, remoteSettings: currentRemote } = latestRef.current;

@@ -120,8 +120,7 @@ export const sidebarSettingsSchema = z.object({
   showPinnedSection: z.boolean().default(true).catch(true),
   /** The General project for chats outside any project (~/.paseo-chat). Off: not shown, folder not created. */
   showGeneral: z.boolean().default(true).catch(true),
-  /** A project's top row pinned to the pinned section leaves the project (nested rows stay put). */
-  pinnedLeaveProject: z.boolean().default(true).catch(true),
+  nestSameProjectDispatches: z.boolean().default(true).catch(true),
   showRunningItems: z.boolean().default(true).catch(true),
   terminalDisplay: z.enum(["chip", "rows"]).default("rows").catch("rows"),
   maxRunningRows: z

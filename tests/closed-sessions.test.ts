@@ -323,10 +323,9 @@ test("range selection follows regular and closed caps, restores protected rows a
     ...options, collapse: { ...options.collapse, isGroupOpen: (key: string) => key === "closed:p" },
   });
   assert.deepEqual(expanded.visibleRowKeys, [...visible, "a", "b", "c", "current"]);
-  // Selection must use the page shared with the pin, skip collapsed groups and never
-  // select an optional project mirror twice.
+  // Selection follows the moved pin and skips collapsed groups.
   const pinned = useSessionVisibility({
-    ...options,
+    ...options, displayBlocks: [],
     visiblePins: {
       sections: [
         { group: { id: "collapsed", collapsed: true }, members: [{ node: agent("invisible") }] },

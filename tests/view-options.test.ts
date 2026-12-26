@@ -162,20 +162,17 @@ test("quick settings preserve toggle order and debounce both row presets and ste
   assert.deepEqual(events.slice(-2), [0, 6].map(maxVisibleSessions => ({ patch: { maxVisibleSessions }, options: { debounceMs: 250 } })));
 });
 
-test("switching pin placement writes both settings in a single patch and supports legacy hidden pins", () => {
-  const { press, events, find, text } = panel({ page: "pins", filtering: true }, { showPinnedSection: false, pinnedLeaveProject: true });
+test("pin placement offers only sidebar or project", () => {
+  const { press, events, find, text } = panel({ page: "pins", filtering: true }, { showPinnedSection: false });
   assert.equal(find("sidebar-pins-local").props.accessibilityState.checked, true);
   assert.match(text, /筛选结果中每个工作区只出现一次/);
   press("sidebar-pins-local");
   press("sidebar-pins-top");
-  press("sidebar-pins-both");
-  assert.deepEqual(events, [
-    { patch: { showPinnedSection: true, pinnedLeaveProject: true } },
-    { patch: { showPinnedSection: true, pinnedLeaveProject: false } },
-  ]);
+  assert.equal(find("sidebar-pins-both"), undefined);
+  assert.deepEqual(events, [{ patch: { showPinnedSection: true } }]);
   const top = panel({ page: "pins" });
   top.press("sidebar-pins-local");
-  assert.deepEqual(top.events, [{ patch: { showPinnedSection: false, pinnedLeaveProject: false } }]);
+  assert.deepEqual(top.events, [{ patch: { showPinnedSection: false } }]);
 });
 
 test("hidden General makes a General-only scope inactive and switching scope preserves the saved threshold", () => {

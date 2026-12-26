@@ -1,4 +1,4 @@
-// One node of the tree with the rows under it, and its copy in the pinned section.
+// A workspace or chat and its visible children.
 import { memo, useCallback, useLayoutEffect, useMemo } from "react";
 import { closedGroupKey, type ClosedPartition } from "../../shared/closed-sessions";
 import type { CappedSessionsResult } from "../../shared/sidebar-logic";
@@ -55,7 +55,7 @@ export const Node = memo(function Node({
   depth: number;
   trailContinues: readonly boolean[];
   trailLast: boolean;
-  pinDrag?: PinDrag;
+  pinDrag?: DragTarget;
   mainWork?: MainWork;
   ctx: Ctx;
 }) {
@@ -71,7 +71,7 @@ export const Node = memo(function Node({
     : node.kind === "agent" && hasChildren && ctx.settings.keepActiveVisibleWhenCollapsed && activeChildKey !== null
       ? node.children.filter((child) => child.key === activeChildKey)
       : NO_NODES;
-  // Fold, page and group keys follow the node. A pinned copy reads the same entries.
+  // Fold, page and group keys follow the node.
   const childBatchKey = `node:${node.key}`;
   const cappedChildren = useKeyed(ctx.groupCaps, open && hasChildren ? childBatchKey : "") ?? null;
   const visibleChildren = cappedChildren?.visible ?? rawVisibleChildren;
@@ -84,14 +84,10 @@ export const Node = memo(function Node({
   // Pinned rows, the primary chat and the others are separate bands of one sibling list.
   const levelPinned = useKeyed(ctx.levelPinned, pinDrag ? "" : node.key) === true;
   const band = levelPinned ? "pinned" : node.kind === "agent" && node.primary ? "locked" : "normal";
-  const target = useMemo(() => pinDrag?.target ?? { group: rowBandGroup(group, band), key: node.key },
+  const target = useMemo(() => pinDrag ?? { group: rowBandGroup(group, band), key: node.key },
     [pinDrag, group, band, node.key]);
-  // Dragging the header moves its entire pin. Children keep their workspace sibling list.
-  const rowCtx = useMemo(() => pinDrag ? {
-    ...ctx, register: pinDrag.ctx.register, pressed: pinDrag.ctx.pressed, dragItems: pinDrag.ctx.dragItems,
-  } : ctx, [pinDrag, ctx]);
   // A separately listed main chat owns its live subscription while mounted.
-  // Share its entries with this copy of the title, even when the chat is nested.
+  // Share its entries with the workspace title, even when the chat is nested.
   const listedMain = grouped && !mergedMain && !ctx.filtering ? grouped : undefined;
   const shared = useMemo<MainWork | undefined>(() => open && listedMain
     ? { key: listedMain, entries: createKeyedStore() } : undefined, [open, listedMain]);
@@ -177,15 +173,15 @@ export const Node = memo(function Node({
   }, [counts, ownItemCount, tabCount, hasPanels, running, terminalItems, runningShown, hasChildren, open, toggleOwn, ctx, node.key]);
   // The row and everything under it move as one.
   return (
-    <DragItem target={target} inset={ctx.g.slotX(depth) - 6} ctx={rowCtx}>
+    <DragItem target={target} inset={ctx.g.slotX(depth) - 6} ctx={ctx}>
       {mainWork?.key === node.key ? <MainWorkBridge target={mainWork} entries={running} /> : null}
       <TrailContext.Provider value={trail}>
         <DragTargetContext.Provider value={target}>
           {node.kind === "workspace" ? (
             <WorkspaceRow node={node} depth={depth} open={open} mainVisible={mainVisible || !!visibleWork} mergedMain={mergedMain}
-              panelFocused={!!focusedTabId || !!focusedTerminalId} lane={lane} runningBadge={runningBadge} dragTarget={target} ctx={rowCtx} />
+              panelFocused={!!focusedTabId || !!focusedTerminalId} lane={lane} runningBadge={runningBadge} dragTarget={target} ctx={ctx} />
           ) : (
-            <AgentRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} dragTarget={target} ctx={rowCtx} />
+            <AgentRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} dragTarget={target} ctx={ctx} />
           )}
         </DragTargetContext.Provider>
       </TrailContext.Provider>
@@ -327,16 +323,8 @@ const ClosedGroup = memo(function ClosedGroup({
   );
 });
 
-export interface PinDrag { target: DragTarget; ctx: Ctx }
-
 /** A pinned row from the tree, with the rows under it, in the pinned section (see `pinnedCtx`). */
-export function PinnedTreeRow({ node, ctx, pinDrag }: { node: TreeNode; ctx: Ctx; pinDrag?: PinDrag }) {
-  // When both pin scopes are set, the copy under the project owns child drag targets.
-  // The top header still reorders through pinDrag and never shares its sibling list.
-  const mirrored = useKeyed(ctx.levelPinned, ctx.settings.pinnedLeaveProject ? node.key : "");
-  const memberCtx = useMemo(() => mirrored ? {
-    ...ctx, dragItems: EMPTY_KEYED_STORE, canDragSessions: false, register: () => {}, pressed: () => {},
-  } : ctx, [ctx, mirrored]);
+export function PinnedTreeRow({ node, ctx, pinDrag }: { node: TreeNode; ctx: Ctx; pinDrag?: DragTarget }) {
   return (
     <Node
       node={node}
@@ -345,7 +333,7 @@ export function PinnedTreeRow({ node, ctx, pinDrag }: { node: TreeNode; ctx: Ctx
       depth={0}
       trailContinues={EMPTY_LAST_TRAIL.continues}
       trailLast
-      ctx={memberCtx}
+      ctx={ctx}
     />
   );
 }
