@@ -171,6 +171,8 @@ Before merging any client change:
   in place. The page and terminal batch live in `listPages` under the workspace key. Only the group header toggles disclosure. Keep panel counts separate from chat counts.
   With `showOpenPanels` off, skip the row's tab subscription and group header. Render
   terminal and script rows directly under the workspace with the same batch key.
+  When the only child is merged into the title and there are no dispatch links,
+  keep the leaf fold for terminals and tasks, including sleeping heartbeats.
   Keep layout membership, focus and archive checks on the complete tab index.
 - Bind a single archive review to its original target kind and host-scoped key. An identity
   change or unmount invalidates pending checks. A new snapshot of the same target stays valid.

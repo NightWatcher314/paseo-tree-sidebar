@@ -160,3 +160,81 @@ test("browsing a quiet workspace preserves membership and page until real activi
   view.update({ key: "ws", grouping: classify({ bucket: "running", activeTurn: true }) });
   assert.deepEqual(membership().activeRoots.map((n: TreeNode) => n.key), ["recent", "ws"]);
 });
+
+function hiddenPanelWorkspace(work: readonly tasks.RunningEntry[], terminal: boolean) {
+  const { react, mount } = createReact();
+  const folds = new Set<string>();
+  const modules = {
+    "../keyed-store": { useKeyed: (store: Map<string, unknown>, key: string) => key ? store?.get(key) : undefined },
+    "../../shared/running-items": tasks,
+    "./context": { NO_NODES: [], DragTargetContext: { Provider: "Drag" }, TrailContext: { Provider: "Trail" } },
+    "./session-rows": { WorkspaceRow: "Title" },
+    "./terminal-rows": { NO_TERMINAL_ITEMS: [] },
+    "./workspace-tab-rows": { PanelRows: "Terminals", WorkspacePanels: "Panels" },
+    "./running": { runningFoldKeys: loadClient("client/tree/running.tsx").runningFoldKeys,
+      useRunning: (ref: { key: string } | null) => ref?.key === "chat-ws" ? work : [], RunningRow: "Task" },
+  };
+  const { Node } = loadClient("client/tree/node.tsx", [], { react, modules });
+  const { RowCapsule } = loadClient("client/tree/row.tsx", [], { modules });
+  const props = (blocks: readonly ProjectTree[], nodeOpen = false) => ({
+    node: blocks[0]!.roots[0]!, group: "project", depth: 0, trailContinues: [], trailLast: true,
+    ctx: {
+      settings: { ...DEFAULT_SIDEBAR_SETTINGS, showOpenPanels: false, terminalDisplay: "rows" },
+      closedPartitions: groups.workspaceRows(blocks, new Map(), () => false, () => false),
+      nodeOpen: new Map([["ws", nodeOpen]]), groupOpen: { get: (key: string) => folds.has(key) },
+      toggleGroup: (key: string) => folds.has(key) ? folds.delete(key) : folds.add(key),
+      toggleNode: () => assert.fail("a hidden file must not switch the workspace to node folding"),
+      guard: (fn: () => void) => fn,
+      agentRefs: new Map([["chat-ws", { key: "chat-ws" }]]),
+      workspaceTabs: new Map(blocks === grouped ? [["ws", { items: [{ id: "file" }] }]] : []),
+      workspaceTerminals: new Map(terminal ? [["ws", { terminals: [{ id: "shell" }], scripts: [] }]] : []),
+      g: { slotX: () => 16 },
+    },
+  });
+  const row = mount(Node, props(base));
+  const rows = (type: string) => findAll(row.tree(), el => el.type === type);
+  const capsule = () => {
+    const title = rows("Title")[0]!.props;
+    return RowCapsule({ ...title, running: title.runningBadge })?.props;
+  };
+  return { capsule, rows, folds, update: (file: boolean, nodeOpen = false) => row.update(props(file ? grouped : base, nodeOpen)) };
+}
+
+test("hidden file tabs preserve a single chat's terminal fold across open and close", () => {
+  const ui = hiddenPanelWorkspace([], true);
+  assert.equal(ui.rows("Terminals").length, 1);
+  ui.update(true);
+  assert.equal(ui.rows("Panels").length, 0);
+  assert.equal(ui.rows("Terminals").length, 1);
+  assert.equal(ui.capsule().open, true);
+  ui.capsule().onPress();
+  assert.deepEqual([...ui.folds], ["run:ws:closed"]);
+  ui.update(true, true);
+  assert.equal(ui.rows("Terminals").length, 0);
+  assert.equal(ui.capsule().open, false);
+  ui.update(false);
+  assert.equal(ui.rows("Terminals").length, 0);
+  ui.capsule().onPress();
+  ui.update(true);
+  assert.equal(ui.rows("Terminals").length, 1);
+});
+
+test("a single chat's sleeping heartbeat expands into its row even with a hidden file", () => {
+  const work = tasks.runningEntries(undefined, [{ id: "timer", kind: "heartbeat", description: null, startedAt: "2026-01-01" }]);
+  const ui = hiddenPanelWorkspace(work, false);
+  assert.equal(ui.capsule().open, false);
+  ui.update(true, true);
+  assert.equal(ui.capsule().open, false);
+  assert.equal(ui.capsule().scheduled, 1);
+  ui.capsule().onPress();
+  assert.deepEqual([...ui.folds], ["run:ws:open"]);
+  ui.update(true);
+  assert.equal(ui.capsule().open, true);
+  assert.equal(ui.rows("Task")[0]!.props.entry.item.id, "timer");
+  ui.update(false);
+  assert.equal(ui.rows("Task").length, 1);
+  ui.update(true);
+  ui.capsule().onPress();
+  ui.update(true);
+  assert.equal(ui.rows("Task").length, 0);
+});

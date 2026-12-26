@@ -540,6 +540,7 @@ export function Row({
  * Both use the same button for folding and activity details. */
 export function RowCapsule({
   node,
+  nested = node.children.length > 0,
   open,
   mainVisible,
   summary: descendants,
@@ -547,13 +548,13 @@ export function RowCapsule({
   ctx,
 }: {
   node: TreeNode;
+  nested?: boolean;
   open: boolean;
   mainVisible?: boolean;
   summary: NodeDescendantSummary | undefined;
   running: RunningBadge | null;
   ctx: Ctx;
 }) {
-  const nested = node.children.length > 0;
   const primary = node.kind === "workspace" ? node.primaryAgentKey : undefined;
   const bucket = useKeyed(ctx.agentBuckets ?? EMPTY_KEYED_STORE, primary ?? "");
   const summary = useMemo(() => capsuleSummaryForNode(node, descendants, bucket), [node, descendants, bucket]);

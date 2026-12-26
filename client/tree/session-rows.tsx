@@ -71,6 +71,7 @@ export function TerminalChips({ workspaceKey, height, ctx }: { workspaceKey: str
 }
 
 interface WorkspaceRowProps {
+  nested?: boolean;
   panelFocused?: boolean;
   mainVisible?: boolean;
   mergedMain?: string;
@@ -112,6 +113,7 @@ function WorkspaceRowWithAgent(props: WorkspaceRowProps & { rootAgent: AgentRef 
 
 function WorkspaceRowBody({
   node,
+  nested = node.children.length > 0,
   depth,
   open,
   lane,
@@ -151,7 +153,7 @@ function WorkspaceRowBody({
   const activeRoot = useKeyed(ctx.activeRow, rootAgent?.key ?? mergedMain ?? "") === true;
   const primary = rootAgent ?? (node.primaryAgentKey ? ctx.agentRefs.get(node.primaryAgentKey) : undefined);
   const ownBucket = useKeyed(ctx.agentBuckets, primary?.key ?? "");
-  const foldedChat = useKeyed(ctx.activeNodeChild, !open && node.children.length ? node.key : "");
+  const foldedChat = useKeyed(ctx.activeNodeChild, !open && nested ? node.key : "");
   const active = !panelFocused && (activeRoot || activeSelf || foldedChat !== undefined);
   const topPinned = useKeyed(ctx.topPinned, node.key) === true;
   const levelPinned = useKeyed(ctx.levelPinned, node.key) === true;
@@ -494,7 +496,7 @@ function WorkspaceRowBody({
               status: bucket,
               actions: actions ? <HoverActions items={buildMenuItems()} depth={depth} ctx={ctx} /> : null,
               capsule: onlyMergedMain && !runningBadge ? null : (
-                <RowCapsule node={node} open={open} mainVisible={mainVisible} summary={summary} running={runningBadge} ctx={ctx} />
+                <RowCapsule node={node} nested={nested} open={open} mainVisible={mainVisible} summary={summary} running={runningBadge} ctx={ctx} />
               ),
               project: project ? <ForeignProjectChip projectKey={project} ctx={ctx} /> : null,
               worktree: worktree && badge && badgeMode !== "hidden"

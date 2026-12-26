@@ -59,13 +59,19 @@ export const Node = memo(function Node({
   mainWork?: MainWork;
   ctx: Ctx;
 }) {
-  const hasChildren = node.children.length > 0;
-  const open = useKeyed(ctx.nodeOpen, hasChildren ? node.key : "") === true;
-  const activeChildKey = useKeyed(ctx.activeNodeChild, hasChildren && !open ? node.key : "") ?? null;
+  const showPanels = ctx.settings.showOpenPanels !== false;
+  const nodeOpen = useKeyed(ctx.nodeOpen, node.children.length ? node.key : "") === true;
   const grouped = node.kind === "workspace" && node.primaryAgentKey;
-  const partition = useKeyed(ctx.closedPartitions, (open || grouped) && !ctx.filtering ? node.key : "");
-  const hasClosed = open && !!partition?.closed.length;
+  const partition = useKeyed(ctx.closedPartitions, (nodeOpen || grouped) && !ctx.filtering ? node.key : "");
   const mergedMain = partition?.mergedMain;
+  // A hidden document can split the sole chat out of its workspace in the
+  // ownership tree. Keep the original leaf fold for its terminals and tasks.
+  const hiddenPanelLeaf = !showPanels && mergedMain && node.kind === "workspace" &&
+    node.children.length === 1 && !node.linkedWorkspaces?.length;
+  const hasChildren = node.children.length > 0 && !hiddenPanelLeaf;
+  const open = hasChildren && nodeOpen;
+  const activeChildKey = useKeyed(ctx.activeNodeChild, hasChildren && !open ? node.key : "") ?? null;
+  const hasClosed = open && !!partition?.closed.length;
   const rawVisibleChildren = open
     ? (partition?.regular ?? node.children)
     : node.kind === "agent" && hasChildren && ctx.settings.keepActiveVisibleWhenCollapsed && activeChildKey !== null
@@ -122,7 +128,6 @@ export const Node = memo(function Node({
   );
   const terminalRowCount = terminalItems.length;
   // Hide only the row subscription. Archive review and activity keep the full layout.
-  const showPanels = ctx.settings.showOpenPanels !== false;
   const tabs = useKeyed(ctx.workspaceTabs, node.kind === "workspace" && showPanels && !ctx.filtering ? node.key : "");
   const tabCount = tabs?.items.length ?? 0;
   const ownItemCount = running.length + terminalRowCount;
@@ -145,10 +150,10 @@ export const Node = memo(function Node({
   const expanded = hasChildren ? open : ownOpen;
   const rows = useMemo(() => {
     if (listedMain || (!expanded && !keepFocusedSubagentOpen)) return [];
-    return mergedMain && counts.scheduledCount
+    return hasChildren && mergedMain && counts.scheduledCount
       ? running.filter(entry => entry.key === focusedEntryKey || entry.type !== "background" || entry.item.kind !== "heartbeat")
       : running;
-  }, [listedMain, expanded, keepFocusedSubagentOpen, mergedMain, counts.scheduledCount, running, focusedEntryKey]);
+  }, [listedMain, expanded, keepFocusedSubagentOpen, hasChildren, mergedMain, counts.scheduledCount, running, focusedEntryKey]);
   const runningShown = rows.length > 0;
   const hasPanels = expanded && terminalRowCount + tabCount > 0;
   const panelGroup = hasPanels && showPanels ? `panels:${node.key}` : "";
@@ -181,7 +186,7 @@ export const Node = memo(function Node({
       <TrailContext.Provider value={trail}>
         <DragTargetContext.Provider value={target}>
           {node.kind === "workspace" ? (
-            <WorkspaceRow node={node} depth={depth} open={open} mainVisible={mainVisible || !!visibleWork} mergedMain={mergedMain}
+            <WorkspaceRow node={node} depth={depth} nested={hasChildren} open={open} mainVisible={mainVisible || !!visibleWork} mergedMain={mergedMain}
               panelFocused={!!focusedTabId || !!focusedTerminalId} lane={lane} runningBadge={runningBadge} dragTarget={target} ctx={ctx} />
           ) : (
             <AgentRow node={node} depth={depth} open={open} lane={lane} runningBadge={runningBadge} dragTarget={target} ctx={ctx} />

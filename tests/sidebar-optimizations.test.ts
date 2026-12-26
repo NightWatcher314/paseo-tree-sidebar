@@ -1474,6 +1474,10 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
     })).children(false), el => el.type === "RowCapsule").length;
     const sole = { ...grouped, children: [main] };
     assert.equal(folds(sole, agentKey), 0, "the only main chat is already on the title");
+    const terminal = rowProps(WorkspaceRow({
+      ...props, node: sole, ctx: hiddenPanels, mergedMain: agentKey, nested: false, runningBadge: { count: 1, open: true },
+    }));
+    assert.equal(findAll(terminal.children(false), el => el.type === "RowCapsule")[0]!.props.nested, false);
     assert.equal(folds(sole), 1, "a separately pinned chat still expands");
     assert.equal(folds(grouped, agentKey), 1, "ordinary chat children still expand");
     assert.equal(folds({ ...sole, linkedWorkspaces: ["other"] }, agentKey), 1);
