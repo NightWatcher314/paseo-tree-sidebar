@@ -339,7 +339,7 @@ export function NestedSidebar(
     agentStatus, activeTurns, subagentCandidates, descendantSummary, unreadAgents, summaryStore, workspaceStatus, native, agentBuckets,
     backgroundWorkAgentsStore, backgroundWorkMap, agentClosed, agentDetails, archiveBranches, archiveStore,
     linkedActivity, linkedStore,
-  } = useSessionStatus(tree, agentParent, onlineHostsSet);
+  } = useSessionStatus(tree, agentParent, onlineHostsSet, agentWorkspace);
 
   // Agents by the day of their last activity, for the "Inactive" groups: a coarse key, so streaming
   // does not re-render. Only General's agents unless the setting covers every project.
