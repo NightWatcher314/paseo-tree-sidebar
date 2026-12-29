@@ -37,6 +37,18 @@ export function isAgentTurnActive(status: PluginAgentSnapshot["status"]) {
   return status === "running" || status === "initializing";
 }
 
+/** True when an agent is a root of its own workspace (no parent, self-parent, or parent outside this workspace). */
+export function isWorkspaceRootAgent(
+  agentKey: string,
+  agentParent: ReadonlyMap<string, string | null>,
+  agentWorkspace: ReadonlyMap<string, string>,
+): boolean {
+  const workspace = agentWorkspace.get(agentKey);
+  if (workspace === undefined) return false;
+  const parent = agentParent.get(agentKey);
+  return !parent || parent === agentKey || agentWorkspace.get(parent) !== workspace;
+}
+
 /** Work below a row belongs to its capsule. Only this agent can change its own mark. */
 export function agentBucket(a: AgentState, activity?: AgentActivity): SidebarBucket {
   if (a.status === "error" || a.attentionReason === "error") return "failed";

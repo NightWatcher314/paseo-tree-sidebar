@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { useAgents, useWorkspaces } from "@getpaseo/plugin/client";
 import { shareUnchanged } from "../../shared/sidebar-perf";
 import {
-  archiveLineage, agentStatusKey, parseAgentStatusKey, preserveClosedHistory, displayBucket,
+  archiveLineage, agentStatusKey, isWorkspaceRootAgent, parseAgentStatusKey, preserveClosedHistory, displayBucket,
   computeDescendantSummaries, computeLinkedActivity, sameDescendantSummary, sameLinkedActivity, type AgentStatusEntry,
 } from "../../shared/session-status";
 import { workspaceBuckets } from "../../shared/workspace-activity";
@@ -13,7 +13,10 @@ import type { Bucket } from "../look";
 import { visibleAgent, visibleWorkspace } from "./use-tree-data";
 
 export function useSessionStatus(
-  tree: readonly ProjectTree[], agentParent: ReadonlyMap<string, string | null>, onlineHosts: ReadonlySet<string>,
+  tree: readonly ProjectTree[],
+  agentParent: ReadonlyMap<string, string | null>,
+  onlineHosts: ReadonlySet<string>,
+  agentWorkspace?: ReadonlyMap<string, string>,
 ) {
   const agentDetails = useMemo(() => createKeyedStore<AgentDetails>(), []);
   const activity = useAgentActivity(agentDetails);
@@ -35,7 +38,12 @@ export function useSessionStatus(
     for (const group of agentsByStatus) {
       const entry = parseAgentStatusKey(String(group.key));
       for (const ref of group.items) {
-        const status = preserveClosedHistory(previous.current.get(ref.key), entry);
+        // Cross-workspace subagents act as roots in their own workspace (matching Paseo daemon).
+        const resolved = entry.bucket === "done" && entry.unread && agentWorkspace &&
+          isWorkspaceRootAgent(ref.key, agentParent, agentWorkspace)
+          ? { ...entry, bucket: "attention" as const }
+          : entry;
+        const status = preserveClosedHistory(previous.current.get(ref.key), resolved);
         statusMap.set(ref.key, status);
         if (status.activeTurn) activeTurns.add(ref.key);
         if (status.activeTurn || status.bucket !== "done") {
@@ -53,7 +61,7 @@ export function useSessionStatus(
     }
     background.current = shareUnchanged(background.current, counts, Object.is);
     return { agentStatus: statusMap, activeTurns, subagentCandidates, unreadAgents: unread, backgroundWorkMap: background.current, backgroundOnline };
-  }, [agentsByStatus, onlineHosts]);
+  }, [agentsByStatus, onlineHosts, agentParent, agentWorkspace]);
   const descendantSummary = useMemo(() => computeDescendantSummaries(tree, agentStatus), [tree, agentStatus]);
   useLayoutEffect(() => { previous.current = agentStatus; }, [agentStatus]);
   // Unchanged values keep their object so only the rows whose numbers moved re-render.
