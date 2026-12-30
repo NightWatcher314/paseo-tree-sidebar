@@ -107,9 +107,6 @@ function beforeKey(keys: readonly string[], { neighbor, after }: DragDrop): stri
 export function createSidebarChannels(input: SidebarChannelInput): SidebarChannels {
   const pinnedHosts = new Set(input.pinnedHosts);
   const projectPinned = (projectKey: string) => input.pinnedProjectRoots.has(input.rootOf(projectKey));
-  // Pinned and hidden projects keep their manual slots, so unpinning returns a project to its place.
-  const fixedRoots = input.pinnedProjectRoots.size
-    ? new Set([...input.hiddenRoots, ...input.pinnedProjectRoots]) : input.hiddenRoots;
 
   const hostChannel = (band: Band): DragChannel | null => {
     if (band === "pinned") {
@@ -138,9 +135,15 @@ export function createSidebarChannels(input: SidebarChannelInput): SidebarChanne
     if (band !== "normal") return null;
     return {
       canReorder: input.canDragProjects,
-      // Within the project's host section; other hosts' places are left as they are.
       onDrop({ key, visibleKeys, toIndex }) {
-        const next = placeAt(visibleKeys.map(input.rootOf), sectionSaved(input.baseOrder, host), input.rootOf(key), toIndex);
+        // Only refill measured slots. Activity can reveal another project during the drag.
+        const fixedRoots = new Set(sectionSaved(input.baseOrder, host));
+        const measured = visibleKeys.map(input.rootOf);
+        for (const root of measured) {
+          if (input.hiddenRoots.has(root) || input.pinnedProjectRoots.has(root)) return;
+          if (!fixedRoots.delete(root)) return;
+        }
+        const next = placeAt(measured, [], input.rootOf(key), toIndex);
         input.saveProjectOrder(reorderSection(input.baseOrder, next, host, fixedRoots));
       },
     };

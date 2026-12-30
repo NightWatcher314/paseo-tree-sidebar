@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { useAgents, useProjects, useWorkspaces, type AgentRef, type Group, type WorkspaceRef } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { worktreeKey } from "../../shared/project-rpc";
+import { sameStringSet } from "../../shared/sidebar-logic";
 import { buildWorkspaceTree } from "../../shared/workspace-tree";
 import { noProjectKey, worktreeProjectAliases, type ProjectRoot } from "../../shared/tree";
 import { compareCreatedAsc, compareCreatedDesc, compareDisplayNameAsc, comparePinnedDesc, shareUnchanged } from "../../shared/sidebar-perf";
@@ -33,6 +34,7 @@ export function useWorkspacePinsAndBackground(
     groupBy: w => w.background && w.project ? owner(w.project.key) : "",
     orderBy: comparePinnedDesc,
   });
+  const previousOwners = useRef<ReadonlySet<string> | null>(null);
   return useMemo(() => {
     let pinnedWorkspaces = NO_PINS;
     const backgroundOnly = new Set<string>();
@@ -40,7 +42,10 @@ export function useWorkspacePinsAndBackground(
       if (group.key) backgroundOnly.add(group.key);
       else pinnedWorkspaces = group.items;
     }
-    return { pinnedWorkspaces, backgroundOnly };
+    if (!previousOwners.current || !sameStringSet(previousOwners.current, backgroundOnly)) {
+      previousOwners.current = backgroundOnly;
+    }
+    return { pinnedWorkspaces, backgroundOnly: previousOwners.current };
   }, [groups]);
 }
 

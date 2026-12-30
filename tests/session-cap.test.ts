@@ -165,6 +165,15 @@ describe("maxVisibleSessions setting & capSessionNodes", () => {
     assert.equal(shrunk.canCollapse, false);
   });
 
+  it("reveals a lone unread session after expansion without leaving a hidden badge", () => {
+    const nodes = ["a", "b", "c", "d", "unread"].map(key => ws(key));
+    const result = capSessionNodes(nodes, { threshold: 2, limit: 4, isUnread: node => node.key === "unread" });
+    assert.equal(result.visible, nodes);
+    assert.equal(result.hiddenCount, 0);
+    assert.equal(result.hiddenStatus.unreadCount, 0);
+    assert.equal(result.canCollapse, true);
+  });
+
   it("flattenVisibleRowKeys matches capped roots and capped children", () => {
     const parent = ws("parent", "ag:parent", [ag("c1"), ag("c2"), ag("c3"), ag("c4")]);
     const blocks: ProjectTree[] = [

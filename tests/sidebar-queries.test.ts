@@ -233,6 +233,7 @@ test("background-only projects resolve aliases without invalidating mixed projec
         useProjects: ({ orderBy }: { orderBy?: unknown }) => orderBy ? projects : byRoot,
         useAgents: () => [],
       },
+      "../../shared/sidebar-logic": await import("../shared/sidebar-logic.ts"),
       "../../shared/sidebar-perf": perf, "../../shared/project-rpc": rpc, "../../shared/tree": trees,
       "../../shared/workspace-tree": workspaces, "../tree/context": { ROOT: "-" },
     },
@@ -271,6 +272,14 @@ test("background-only projects resolve aliases without invalidating mixed projec
     assert.deepEqual(mixed.shown, initial.shown);
     assert.equal(reads, 1);
   }
+  rows = [...base, ws("second-bg", "background", true)];
+  assert.equal(harness.update(true).auto, initial.auto, "a second background workspace keeps the forest order cache");
+  rows = base;
+  assert.equal(harness.update(true).auto, initial.auto);
+  rows = [...base, ws("new-owner", "empty", true)];
+  const changed = harness.update(true);
+  assert.notEqual(changed.auto, initial.auto);
+  assert.deepEqual(changed.shown, ["main"]);
   rows = [...base, newer, { ...ws("hidden-pin", "background", true), pinnedAt: "2026-12-03" }];
   const pins = harness.update(true).pinnedWorkspaces;
   assert.deepEqual(pins, [newer.ref, visible.ref]);

@@ -626,6 +626,26 @@ export interface WorkspaceGrouping {
   isTopPinned(key: string): boolean;
 }
 
+type IdleGrouping = Pick<WorkspaceGrouping, "workspaceStatus" | "isTopPinned" | "isLevelPinned" | "isChatProject">;
+
+function isActiveIdleRoot(key: string, options: IdleGrouping): boolean {
+  return options.workspaceStatus.has(key) || options.isTopPinned(key) || options.isLevelPinned(key);
+}
+
+/** Headers and Collapse all share the same scope, including projects beyond the current batch. */
+export function foldableProjectKeys(blocks: readonly ProjectTree[], options: IdleGrouping): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const block of blocks) {
+    if (!block.roots.length) {
+      if (!block.idle?.length) continue;
+      // General omits unstarted chats unless a pin or native indicator brings them into view.
+      if (options.isChatProject(block.projectKey) && !block.idle.some(node => isActiveIdleRoot(node.key, options))) continue;
+    }
+    keys.add(block.projectKey);
+  }
+  return keys;
+}
+
 /** The list, inactive preview and order editor must agree even while a search hides the group. */
 export function partitionWorkspaceRoots(block: ProjectTree, options: WorkspaceGrouping) {
   const { agentStatus, descendantSummary, workspaceStatus, linkedActivity, isOlderRoot, isLevelPinned, isTopPinned } = options;
@@ -641,7 +661,7 @@ export function partitionWorkspaceRoots(block: ProjectTree, options: WorkspaceGr
   }
   // A native indicator can precede the workspace's conversations.
   for (const node of block.idle ?? []) {
-    if (workspaceStatus.has(node.key) || isTopPinned(node.key) || isLevelPinned(node.key)) activeRoots.push(node);
+    if (isActiveIdleRoot(node.key, options)) activeRoots.push(node);
     else if (!options.isChatProject(block.projectKey)) inactive.push(node);
   }
   return { activeRoots, inactive };
@@ -683,8 +703,7 @@ function selectWithLimit<T extends CapItem>(
 /**
  * Caps sibling projects, workspaces or chats to `limit`
  * ordinary rows while keeping level-pinned rows (quota-free), active-path rows, and urgent rows
- * visible. Avoids a wasteful "1 more" row when only a single node would be hidden at the base
- * threshold.
+ * visible. Include a lone remaining row in the current batch.
  */
 export function capSessionNodes<T extends CapItem>(
   nodes: readonly T[],
@@ -697,18 +716,13 @@ export function capSessionNodes<T extends CapItem>(
   const effectiveLimit = Math.max(threshold, Math.floor(options.limit ?? threshold));
   const { visible, hidden } = selectWithLimit(nodes, effectiveLimit, options);
 
-  // Anti-orphan: never replace a single remaining row with a "1 more" fold row at base threshold.
-  if (hidden.length === 1 && effectiveLimit <= threshold) {
-    return { visible: nodes, hiddenCount: 0, canCollapse: false, hiddenStatus: EMPTY_HIDDEN_STATUS };
-  }
-
   let canCollapse = false;
   if (effectiveLimit > threshold) {
     const base = selectWithLimit(nodes, threshold, options);
     canCollapse = base.hidden.length >= 2;
   }
 
-  if (hidden.length === 0) {
+  if (hidden.length <= 1) {
     return { visible: nodes, hiddenCount: 0, canCollapse, hiddenStatus: EMPTY_HIDDEN_STATUS };
   }
 

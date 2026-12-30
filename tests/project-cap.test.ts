@@ -11,7 +11,7 @@ import { DEFAULT_SIDEBAR_SETTINGS, sidebarSettingsSchema, SIDEBAR_STEPPER_PRESET
 import type { ProjectTree } from "../shared/tree.ts";
 import { foldedHostStatus, projectActivity, type Activity } from "../shared/workspace-activity.ts";
 import { createReact, loadClient } from "./helpers/client-sandbox.ts";
-import { channelInput, mountDrag } from "./helpers/drag-sandbox.ts";
+import { channelInput, dragEvent, mountDrag } from "./helpers/drag-sandbox.ts";
 
 const project = (projectKey: string): ProjectTree => ({
   projectKey, roots: [{ kind: "workspace", key: "ws-" + projectKey, agentKey: "chat-" + projectKey, children: [] }],
@@ -55,7 +55,7 @@ test("flat project caps preserve pins, the active path and every activity mark i
 });
 
 test("each host pages independently, skips already revealed projects and restores the base cap", () => {
-  const blocks = ["a-pin", "a1", "a2", "a3", "a-busy", "a4", "a5", "b1", "b2", "b3", "b4"].map(project);
+  const blocks = ["a-pin", "a1", "a2", "a3", "a-busy", "a4", "a5", "a6", "a7", "b1", "b2", "b3", "b4"].map(project);
   const { sections } = projectSections(blocks, hostOf, new Set());
   const activity = new Map<string, Activity>([["a-busy", [{ bucket: "running", count: 1 }]]]);
   const options = { ...defaults, activity, isLevelPinned: (key: string) => key === "a-pin" };
@@ -90,9 +90,10 @@ test("each host pages independently, skips already revealed projects and restore
   assert.deepEqual([...first.rows], keys(first.displayBlocks).map(k => "ws-" + k));
   first.more();
   assert.deepEqual(keys(harness.tree().displayBlocks), ["a-pin", "a1", "a2", "a3", "a-busy", "a4", "b1", "b2"]);
-  assert.equal(harness.tree().cap.hiddenCount, 1);
+  assert.equal(harness.tree().cap.hiddenCount, 3);
   assert.equal(harness.tree().cap.canCollapse, true);
   harness.tree().more();
+  assert.equal(harness.tree().cap.visible.at(-1).projectKey, "a7", "include the final single project");
   assert.equal(harness.tree().cap.hiddenCount, 0);
   assert.equal(harness.tree().cap.canCollapse, true);
   assert.equal(harness.tree().sections[1].cap.hiddenCount, 2);
@@ -162,5 +163,58 @@ test("drag and menu moves preserve auto-hidden, manual, capped, pinned and other
     assert.equal(drag.drop(group, "a2", 40), true);
     const result = ["a1", "a-bg", "b-other", "a-active", "a-pin", "a-manual", "a3", "a4", "a2"].map(rootOf);
     assert.deepEqual(writes, Array(3).fill(["saveProjectOrder", result]));
+  }
+});
+
+test("expanding five of eleven projects shows the last one too and keeps Show less", () => {
+  const blocks = Array.from({ length: 11 }, (_, i) => project(String(i)));
+  const { sections } = projectSections(blocks, null, new Set());
+  const options = { ...defaults, threshold: 5 };
+  const first = capProjectSections(sections, options).sections[0]!;
+  assert.equal(first.cap.hiddenCount, 6);
+  const limit = logic.nextSessionBatchLimit(blocks, new Set(keys(first.cap.visible)), 5, 5);
+  const page = capProjectSections(sections, { ...options, limits: new Map([[first.group, limit]]) });
+  assert.deepEqual(page.displayBlocks, blocks);
+  assert.equal(page.sections[0]!.cap.hiddenCount, 0);
+  assert.equal(page.sections[0]!.cap.canCollapse, true);
+});
+
+test("a project that starts running during a drag keeps its unmeasured slot", () => {
+  const baseOrder = [..."ABCDEF"];
+  const { sections } = projectSections(baseOrder.map(project), null, new Set());
+  const activity = new Map<string, Activity>();
+  const page = () => capProjectSections(sections, { ...defaults, activity, isActive: key => key === "E" }).displayBlocks;
+  const { input, writes } = channelInput({ baseOrder });
+  const channels = (blocks: readonly ProjectTree[]) => createSidebarChannels({
+    ...input, blocks, hiddenRoots: hiddenProjectRoots(baseOrder, blocks, input.rootOf),
+  });
+  const before = page();
+  assert.deepEqual(keys(before), [..."ABE"]);
+  const group = projectBandGroup(null, false);
+  const drag = mountDrag(channels(before).resolveChannel);
+  drag.layout(group, keys(before));
+  assert.equal(drag.press(group, "A"), true);
+  drag.responder.onPanResponderGrant(dragEvent(60));
+  activity.set("C", [{ bucket: "running", count: 1 }]);
+  const after = page();
+  assert.deepEqual(keys(after), [..."ABCE"]);
+  drag.mount.update({ compact: false, resolveChannel: channels(after).resolveChannel });
+  drag.layout(group, keys(after));
+  drag.responder.onPanResponderRelease();
+  assert.deepEqual(writes, [["saveProjectOrder", [..."BACDEF"]]]);
+});
+
+test("a drop is cancelled if a measured project leaves the normal band", () => {
+  const group = projectBandGroup(null, false);
+  for (const change of [
+    { hiddenRoots: new Set(["E"]) },
+    { pinnedProjectRoots: new Set(["E"]) },
+    { baseOrder: [..."ABCDF"] },
+  ]) {
+    const { input, writes } = channelInput({ baseOrder: [..."ABCDEF"], ...change });
+    const channel = createSidebarChannels(input).resolveChannel(group);
+    assert.ok(channel?.canReorder);
+    channel.onDrop({ key: "A", neighbor: "B", after: true, visibleKeys: [..."ABE"], fromIndex: 0, toIndex: 1 });
+    assert.deepEqual(writes, []);
   }
 });

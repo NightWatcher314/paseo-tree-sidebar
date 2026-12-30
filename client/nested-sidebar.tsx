@@ -34,6 +34,7 @@ import {
   computeActivePath,
   countFilterWorkspaces,
   filterProjectBlocks,
+  foldableProjectKeys,
   isSidebarFilterActive,
   latestActivityDay,
   partitionWorkspaceRoots,
@@ -621,19 +622,19 @@ export function NestedSidebar(
     [collapse, rootOf],
   );
   const foldableProjects = useMemo(
-    () => projectScope.filter(b => b.roots.length || b.idle?.length),
-    [projectScope],
+    () => foldableProjectKeys(projectScope, { workspaceStatus: visibleWorkspaceStatus, isTopPinned, isLevelPinned, isChatProject }),
+    [projectScope, visibleWorkspaceStatus, isTopPinned, isLevelPinned, isChatProject],
   );
-  const allProjectsCollapsed = useMemo(
-    () => foldableProjects.length > 0 && foldableProjects.every((b) => !isProjectOpen(b.projectKey)),
-    [foldableProjects, isProjectOpen],
-  );
+  const allProjectsCollapsed = useMemo(() => {
+    for (const key of foldableProjects) if (isProjectOpen(key)) return false;
+    return foldableProjects.size > 0;
+  }, [foldableProjects, isProjectOpen]);
   const toggleAll = { foldableProjects, allProjectsCollapsed, rootOf, setAll: collapse.setProjectsCollapsed };
   const toggleAllProjectsDeps = useRef(toggleAll);
   toggleAllProjectsDeps.current = toggleAll;
   const handleToggleAllProjects = useCallback(() => {
     const { foldableProjects, allProjectsCollapsed, rootOf, setAll } = toggleAllProjectsDeps.current;
-    if (foldableProjects.length) setAll(foldableProjects.map(b => rootOf(b.projectKey)), !allProjectsCollapsed);
+    if (foldableProjects.size) setAll(Array.from(foldableProjects, rootOf), !allProjectsCollapsed);
   }, []);
   const openContextMenu = useCallback(
     (
@@ -1172,7 +1173,7 @@ export function NestedSidebar(
           counts={facetCounts}
           orderData={orderData}
           affected={affected}
-          hasProjects={foldableProjects.length > 0}
+          hasProjects={foldableProjects.size > 0}
           allProjectsCollapsed={allProjectsCollapsed}
           onToggleAllProjects={handleToggleAllProjects}
           onOpenSettings={openSettings ? handleOpenSettings : undefined}
@@ -1222,7 +1223,7 @@ export function NestedSidebar(
                 />
               ) : null}
               {!collapsed ? cap.visible.map((project) => (
-                <ProjectBlock key={project.projectKey} project={project} ctx={ctx} />
+                <ProjectBlock key={project.projectKey} project={project} expandable={foldableProjects.has(project.projectKey)} ctx={ctx} />
               )) : null}
               {!collapsed && (cap.hiddenCount > 0 || cap.canCollapse) ? (
                 <SessionBatchRow

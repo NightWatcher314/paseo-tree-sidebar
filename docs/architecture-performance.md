@@ -132,11 +132,15 @@ Before merging any client change:
 - Cached background task counts remain in `backgroundWorkMap` for archive protection when a host disconnects. Only the per-agent online flag controls live subscriptions. Recheck availability at subscription setup to cover connections lost since render.
 - `useWorkspacePinsAndBackground` groups native foreground pins separately from background-only
   project owners. Resolve checkout aliases on both sides and exclude mixed projects before
-  grouping. Keep `workspacesStructure`, workspace refs and tab scans independent of this query.
+  grouping. Reuse the owner set while its membership is unchanged so background workspace
+  counts cannot trigger a forest sort. Keep `workspacesStructure`, workspace refs and tab scans
+  independent of this query.
 - `capProjectSections` uses project marks after pin placement and filtering. Each open host has
   its own `projects:<host>` page in the focus frame’s batch limits. The flat list uses `projects:`.
   Share the visible project array until membership or order changes. Range selection and menu
   moves follow that page. Manual order and folded host totals still use the complete lists.
+  Include a lone remaining item in every batch. Project headers and Collapse all share
+  `foldableProjectKeys` across batches so unstarted General chats alone never add a fold.
 - `useSessionVisibility` partitions closed branches before pagination and provides the same
   visible order to selection. Search and disabling `groupClosedSessions` bypass this partition.
   `protectViewedHistory` applies the active path to archive eligibility after grouping.
@@ -319,6 +323,7 @@ See [sidebar benchmarks](sidebar-benchmark.md) for the built-in comparison and l
 - Project pins (`pinnedProjects`) and host pins (`pinnedHosts`) in `sidebar-state.json` are separate
   from `project-order.json`, which keeps the manual project order and, under `hosts`, the manual host
   order. Pinned lists are stabilized by value, so a fold never reorders the forest. Drags and Move
-  up/down stay within the pinned or unpinned band of a host. Unpinned moves treat pinned slots like
-  hidden ones. The order editor shows the pins of every list as their own group. Reset restores
-  only the normal order of hosts or projects.
+  up/down stay within the pinned or unpinned band of a host. Unpinned project drags refill only
+  the slots measured at drag grant. Newly visible projects keep their slots, and a measured
+  project leaving the band cancels the drop. The order editor shows the pins of every list as
+  their own group. Reset restores only the normal order of hosts or projects.

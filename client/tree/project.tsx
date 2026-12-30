@@ -28,7 +28,11 @@ import { HeadingPin, headingIconSize, SectionHeading } from "./section-heading";
 const DEFAULT_PROJECT_INDEX = { index: 0, last: 0 } as const;
 
 /** A project: its header, then its rows on the indented rail; empty projects keep just the header. */
-export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { project: ProjectTree; ctx: Ctx }) {
+export const ProjectBlock = memo(function ProjectBlock({ project, expandable, ctx }: {
+  project: ProjectTree;
+  expandable: boolean;
+  ctx: Ctx;
+}) {
   const ref = ctx.projectRefs.get(project.projectKey);
   const noProjectHost = noProjectHostId(project.projectKey);
   const synthetic = noProjectHost !== null;
@@ -41,8 +45,7 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
     ctx.runningProjectRoots,
     !open && ctx.settings.keepRunningVisibleWhenCollapsed ? project.projectKey : "",
   ) ?? null;
-  // Even when folded, a project with only idle workspaces can have an Inactive group.
-  const partition = useKeyed(ctx.projectPartitions, open || !project.roots.length ? project.projectKey : "") ?? null;
+  const partition = useKeyed(ctx.projectPartitions, open ? project.projectKey : "") ?? null;
   const shownRoots = useMemo(() => {
     if (open) return project.roots;
     const keepActive = ctx.settings.keepActiveVisibleWhenCollapsed && activeRootKey !== null;
@@ -62,7 +65,6 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
   const activeRoots = open ? (partition?.activeRoots ?? shownRoots) : shownRoots;
   // General's empty workspaces are chats never started (each new chat opens one): not worth a row.
   const inactiveRoots = partition?.inactive ?? (!chat ? (project.idle ?? NO_NODES) : NO_NODES);
-  const expandable = project.roots.length > 0 || !!partition?.activeRoots.length || inactiveRoots.length > 0;
   const inactive = open ? inactiveRoots : NO_NODES;
   const batchGroupKey = `proj:${project.projectKey}`;
   const capped = useKeyed(ctx.groupCaps, open ? batchGroupKey : "") ?? null;

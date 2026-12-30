@@ -11,7 +11,7 @@ import type { OrderEditorData } from "../client/sidebar/order-editor.tsx";
 import * as draft from "../shared/order-draft.ts";
 import * as order from "../shared/project-order.ts";
 import * as perf from "../shared/sidebar-perf.ts";
-import { hoistPinnedProjects } from "../shared/sidebar-logic.ts";
+import { foldableProjectKeys, hoistPinnedProjects } from "../shared/sidebar-logic.ts";
 import { EMPTY_COLLAPSE_STATE, isProjectPinned, moveProjectPin, toggleProjectPin } from "../shared/sidebar-state.ts";
 import * as trees from "../shared/tree.ts";
 import { createReact, findAll, loadClient, plain, textOf, typeName, type El } from "./helpers/client-sandbox.ts";
@@ -139,6 +139,38 @@ function headerCtx({ pinned = false, open = false, compact = false, canMove = tr
   return { ctx, calls, menus, projectKey };
 }
 
+const foldOptions = {
+  isChatProject: (key: string) => key === "general",
+  workspaceStatus: new Map(),
+  isTopPinned: () => false,
+  isLevelPinned: () => false,
+};
+
+test("unstarted General chats give neither a header fold nor a target for Collapse all", () => {
+  const { ProjectBlock, ProjectRow, mount } = loadProject();
+  const { ctx } = headerCtx();
+  const general = {
+    projectKey: "general", roots: [], idle: [{ key: "idle", kind: "workspace", agentKey: null, children: [] }],
+  } as const;
+  const other = { ...general, projectKey: "other" };
+  ctx.projectRefs.set("general", { key: "general", hostId: "srv_1", id: "general" });
+  ctx.chatProjects.set("general", true);
+  ctx.projectOpen.setMap(new Map([["general", true], ["other", false]]));
+  const targets = foldableProjectKeys([general, other], foldOptions);
+  assert.deepEqual([...targets], ["other"]);
+  assert.equal([...targets].some(key => ctx.projectOpen.get(key)), false);
+  assert.equal(foldableProjectKeys([general], foldOptions).size, 0);
+  const block = mount(() => ProjectBlock({ project: general, expandable: targets.has("general"), ctx }), null).tree();
+  assert.equal(findAll(block, el => el.type === ProjectRow)[0]!.props.open, undefined);
+  assert.equal(findAll(block, el => ["View", "TrailProvider", "Node"].includes(typeName(el))).length, 0);
+  for (const promotion of [
+    { isTopPinned: () => true }, { isLevelPinned: () => true },
+    { workspaceStatus: new Map([["idle", [{ bucket: "running" as const, count: 1 }]]]) },
+  ]) {
+    assert.ok(foldableProjectKeys([general], { ...foldOptions, ...promotion }).has("general"));
+  }
+});
+
 test("an empty project is a single header with a working + and no fold, rail or child action", () => {
   const { ProjectBlock, ProjectRow, mount } = loadProject();
   for (const open of [false, true]) {
@@ -147,7 +179,11 @@ test("an empty project is a single header with a working + and no fold, rail or 
     ctx.projectRefs.set(ref.key, ref);
     ctx.projectOpen.setMap(new Map([[ref.key, open]]));
     const context = { ...ctx, beginNavigation: () => ({ navigation: { openProject: (p: unknown) => calls.push([p]) } }) };
-    const render = (idle: unknown[]) => mount(() => ProjectBlock({ project: { projectKey: ref.key, roots: [], idle }, ctx: context }), null).tree();
+    const render = (idle: readonly trees.TreeNode[]) => {
+      const project = { projectKey: ref.key, roots: [], idle };
+      const expandable = foldableProjectKeys([project], foldOptions).has(ref.key);
+      return mount(() => ProjectBlock({ project, expandable, ctx: context }), null).tree();
+    };
     const block = render([]);
     const header = findAll(block, el => el.type === ProjectRow)[0]!;
     assert.equal(header.props.open, undefined);
@@ -172,6 +208,7 @@ test("ProjectBlock gives a host's project-less workspaces a NoProjectRow in the 
   const blockTree = mount(
     () => ProjectBlock({
       project: { projectKey, roots: [{ kind: "workspace", key: "w1", agentKey: "a1", children: [] }] },
+      expandable: true,
       ctx,
     }),
     null,
