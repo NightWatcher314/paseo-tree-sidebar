@@ -72,12 +72,14 @@ export const FONT_SCALE_FACTORS: Record<FontScale, number> = {
 
 export const SIDEBAR_LIMITS = {
   maxRunningRows: { min: 1, max: 10, step: 1 },
+  maxVisibleProjects: { min: 0, max: 20, step: 1 },
   maxVisibleSessions: { min: 0, max: 20, step: 1 },
   olderAfterDays: { min: 1, max: 60, step: 1 },
 } as const;
 
 export const SIDEBAR_STEPPER_PRESETS = {
   maxRunningRows: [2, 4, 6, 8],
+  maxVisibleProjects: [0, 3, 5, 8, 10],
   maxVisibleSessions: [0, 3, 5, 8, 10],
   olderAfterDays: [3, 7, 14, 30],
 } as const;
@@ -118,6 +120,7 @@ export const sidebarSettingsSchema = z.object({
   /** Saved by server ID so renaming a host does not change its icon. */
   hostIcons: z.record(z.string(), hostIcon.catch("Server")).default({}).catch({}),
   showPinnedSection: z.boolean().default(true).catch(true),
+  hideBackgroundOnlyProjects: z.boolean().default(true).catch(true),
   /** The General project for chats outside any project (~/.paseo-chat). Off: not shown, folder not created. */
   showGeneral: z.boolean().default(true).catch(true),
   nestSameProjectDispatches: z.boolean().default(true).catch(true),
@@ -130,6 +133,13 @@ export const sidebarSettingsSchema = z.object({
     .max(SIDEBAR_LIMITS.maxRunningRows.max)
     .default(4)
     .catch(4),
+  maxVisibleProjects: z
+    .number()
+    .int()
+    .min(SIDEBAR_LIMITS.maxVisibleProjects.min)
+    .max(SIDEBAR_LIMITS.maxVisibleProjects.max)
+    .default(5)
+    .catch(5),
   /** Max top-level or direct child sessions shown before folding into "N more"; 0 disables folding. */
   maxVisibleSessions: z
     .number()

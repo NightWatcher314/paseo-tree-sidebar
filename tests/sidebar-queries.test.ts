@@ -208,3 +208,78 @@ test("workspaces without a project group into per-host synthetic no-project bloc
   assert.deepEqual(data.tree[1].idle.map((n: { key: string }) => n.key), ["orphan-remote"]);
   assert.deepEqual(data.tree[2].idle.map((n: { key: string }) => n.key), ["owned"]);
 });
+
+test("background-only projects resolve aliases without invalidating mixed projects or rescanning tabs", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { react, mount } = createReact();
+  const rpc = await import("../shared/project-rpc.ts");
+  const visibility = await import("../client/sidebar-visibility.ts");
+  // Exercise the SDK's actual reference sharing between collection snapshots.
+  const { createCollectionQuery } = await import(new URL("./query.js", import.meta.resolve("@getpaseo/plugin/client")).href);
+  const ref = (key: string) => ({ key, id: key, hostId: "local" });
+  const projects = ["main", "linked", "empty", "manual", "background"].map(ref);
+  const byRoot = projects.map(item => ({ key: "/" + item.key, items: [item] }));
+  const ws = (key: string, project: string, background: boolean, archivingAt: string | null = null) =>
+    ({ ref: ref(key), project: ref(project), background, archivingAt, pinnedAt: null, directory: "/" + project, createdAt: key });
+  const visible = { ...ws("foreground", "linked", false), pinnedAt: "2026-12-01" };
+  const newer = { ...ws("second", "linked", false), pinnedAt: "2026-12-02" };
+  const base = [visible, ws("bg", "background", true), ws("archiving", "empty", true, "now"),
+    ws("leaving", "background", false, "now"), ws("manual-bg", "manual", true)];
+  let rows = base;
+  const { useTreeData, useWorkspacePinsAndBackground } = loadClient("client/sidebar/use-tree-data.ts", [], {
+    react, modules: {
+      "@getpaseo/plugin/client": {
+        useWorkspaces: (query: unknown) => react.useMemo(() => createCollectionQuery(), [])(rows, query),
+        useProjects: ({ orderBy }: { orderBy?: unknown }) => orderBy ? projects : byRoot,
+        useAgents: () => [],
+      },
+      "../../shared/sidebar-perf": perf, "../../shared/project-rpc": rpc, "../../shared/tree": trees,
+      "../../shared/workspace-tree": workspaces, "../tree/context": { ROOT: "-" },
+    },
+  });
+  let reads = 0;
+  const workspaceLayout = () => ({ focus() {}, close() {}, get() { reads++; return { tabs: [] }; } });
+  const { useWorkspaceTabs } = loadClient("client/sidebar/workspace-tabs.ts", [], {
+    react: { ...react, useEffect: react.useMemo },
+    modules: { "../keyed-store": { createKeyedStore, useKeyed: () => undefined } },
+  });
+  const worktrees = new Map([[rpc.worktreeKey("local", "/linked"), { mainWorktreePath: "/main" }]]);
+  const manual = [{ hostId: "local", projectId: "manual" }];
+  const hidden = visibility.hiddenKeySet(manual);
+  const refs = new Map(projects.map(r => [r.key, r]));
+  const harness = mount<boolean>((enabled) => {
+    const data = useTreeData("local", worktrees, false);
+    const { backgroundOnly: auto, pinnedWorkspaces } = useWorkspacePinsAndBackground(enabled, data.workspaceProject, data.projectAlias);
+    useWorkspaceTabs({ workspaceLayout, ownHost: "local", workspaceRefs: data.workspaceRefs });
+    const blocks = projects.filter(r => !data.projectAlias.has(r.key)).map(r => ({ projectKey: r.key }));
+    const shown = visibility.visibleProjectBlocks(blocks, refs, hidden, undefined, auto).map(b => b.projectKey);
+    return { ...data, auto, shown, pinnedWorkspaces };
+  }, true);
+  const initial = harness.tree();
+  t.mock.timers.tick(100);
+  assert.equal(reads, 1);
+  assert.deepEqual(initial.shown, ["main", "empty"]);
+  assert.equal(initial.workspaceProject.get("foreground"), "main");
+  for (const snapshot of [[...base, ws("one", "main", true)], [...base, ws("two", "linked", true)], base]) {
+    rows = snapshot;
+    const mixed = harness.update(true);
+    t.mock.timers.tick(100);
+    assert.equal(mixed.workspaceRefs, initial.workspaceRefs);
+    assert.equal(mixed.workspaceProject, initial.workspaceProject);
+    assert.equal(mixed.auto, initial.auto);
+    assert.equal(mixed.pinnedWorkspaces, initial.pinnedWorkspaces);
+    assert.deepEqual(mixed.shown, initial.shown);
+    assert.equal(reads, 1);
+  }
+  rows = [...base, newer, { ...ws("hidden-pin", "background", true), pinnedAt: "2026-12-03" }];
+  const pins = harness.update(true).pinnedWorkspaces;
+  assert.deepEqual(pins, [newer.ref, visible.ref]);
+  rows = [visible, newer];
+  assert.equal(harness.update(true).pinnedWorkspaces, pins);
+  rows = [...base.slice(1), ws("linked-only", "linked", true)];
+  assert.deepEqual(harness.update(true).shown, ["empty"]);
+  assert.deepEqual(harness.update(false).shown, ["main", "empty", "background"]);
+  rows = [];
+  assert.deepEqual(harness.update(true).shown, ["main", "empty", "background"]);
+  assert.deepEqual(manual, [{ hostId: "local", projectId: "manual" }]);
+});

@@ -148,7 +148,7 @@ function SegmentedControl<Value extends string>({
 function PresetStepper({
   field, value, disabled, patch, p,
 }: {
-  field: "maxVisibleSessions" | "maxRunningRows";
+  field: "maxVisibleProjects" | "maxVisibleSessions" | "maxRunningRows";
   value: number;
   disabled: boolean;
   patch: ReturnType<typeof useSidebarSettingsValues>["patch"];
@@ -570,6 +570,11 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                   hint={t("showGeneralHint")}
                   {...control("showGeneral")}
                 />
+                <SettingsSwitch
+                  label={t("hideBackgroundOnlyProjects")}
+                  hint={t("hideBackgroundOnlyProjectsHint")}
+                  {...control("hideBackgroundOnlyProjects")}
+                />
               </SettingsCard>
             </SettingsSection>
 
@@ -592,6 +597,9 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                 />
                 <SettingsRow label={t("maxVisibleSessions")} hint={t("maxVisibleSessionsHint")}>
                   <PresetStepper field="maxVisibleSessions" value={settings.maxVisibleSessions} disabled={disabled} patch={patch} p={p} />
+                </SettingsRow>
+                <SettingsRow label={t("maxVisibleProjects")} hint={t("maxVisibleProjectsHint")}>
+                  <PresetStepper field="maxVisibleProjects" value={settings.maxVisibleProjects} disabled={disabled} patch={patch} p={p} />
                 </SettingsRow>
                 <SettingsSwitch
                   label={t("nestSameProjectDispatches")}

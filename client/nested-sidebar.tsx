@@ -13,10 +13,9 @@ import {
   useAgents,
   useHosts,
   useTranslation,
-  useWorkspaces,
   type PluginSidebarViewProps,
 } from "@getpaseo/plugin/client";
-import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { checkoutKey, worktreeKey } from "../shared/project-rpc";
 import {
   branchesBelow,
@@ -45,7 +44,6 @@ import {
   type SidebarFilter,
 } from "../shared/sidebar-logic";
 import {
-  comparePinnedDesc,
   computeProjectIndex,
   createProjectOrderCache,
   reuseProjectList,
@@ -124,12 +122,13 @@ import { useSidebarSelection } from "./sidebar/use-sidebar-selection";
 import { TerminalIndexWatcher, type WorkspaceTerminals } from "./terminal-index";
 import { WorktreeBridge, type GitWorktree } from "./worktrees";
 import {
+  capProjectSections,
   displayedOrder,
   foldedHostIds,
   foldedHostStatus,
   hiddenKeySet,
   hostFoldKey,
-  isHiddenProject,
+  hiddenProjectRoots,
   projectSections,
   unsavedLast,
   visibleProjectBlocks,
@@ -148,13 +147,14 @@ import { useSubtreeFocus, useFocusNavigation, FocusBar } from "./sidebar/subtree
 import { focusSubtree } from "../shared/subtree-focus";
 import { useClosedArchive, ClosedArchive } from "./sidebar/closed-archive";
 import { SidebarVisible } from "./sidebar/view-visibility";
-import { useSessionVisibility } from "./sidebar/use-session-visibility";
-import { useTreeData, visibleAgent, visibleWorkspace } from "./sidebar/use-tree-data";
+import { useBatchLimits, useSessionVisibility } from "./sidebar/use-session-visibility";
+import { useTreeData, useWorkspacePinsAndBackground, visibleAgent, visibleWorkspace } from "./sidebar/use-tree-data";
 import { useSessionStatus } from "./sidebar/use-session-status";
 import { SessionTimeBridge } from "./sidebar/session-time-bridge";
 import { OverlayScrollbar } from "./sidebar/overlay-scrollbar";
 import type { SessionTime } from "../shared/session-time";
 import { Node } from "./tree/node";
+import { SessionBatchRow } from "./tree/batch-row";
 import { ProjectBlock } from "./tree/project";
 import { HostSectionHeader } from "./tree/section-heading";
 import { DragItem } from "./tree/row";
@@ -234,8 +234,9 @@ export function NestedSidebar(
     return savedLevelOrder.current = shareUnchanged(savedLevelOrder.current, next, (a, b) => a === b);
   }, [savedCollapse.state.levelPins, agentWorkspace, originalTree, openTabWorkspaceKeys, occupied]);
   const topPins = useStableKeys(savedCollapse.state.topPins);
-  const isPinnedWorkspace = useCallback((w: PluginWorkspaceSnapshot) => inTree(w) && w.pinnedAt !== null, [inTree]);
-  const pinnedWorkspaces = useWorkspaces({ where: isPinnedWorkspace, orderBy: comparePinnedDesc });
+  const { pinnedWorkspaces, backgroundOnly } = useWorkspacePinsAndBackground(
+    settings.hideBackgroundOnlyProjects, workspaceProject, projectAlias,
+  );
   const topPinSet = useMemo(() => pinnedWorkspaceKeys(topPins, pinnedWorkspaces, agentWorkspace),
     [topPins, pinnedWorkspaces, agentWorkspace]);
   const isTopPinned = useCallback((key: string) => topPinSet.has(key), [topPinSet]);
@@ -398,12 +399,6 @@ export function NestedSidebar(
     (projectKey: string) => (hostSections ? (projectRefs.get(projectKey)?.hostId ?? noProjectHostId(projectKey)) : null),
     [hostSections, projectRefs],
   );
-  // Order keys of hidden projects: their place in the saved order survives reordering the rest.
-  const hiddenRoots = useMemo(
-    () => new Set(projects.filter((r) => isHiddenProject(r, hiddenKeys)).map((r) => rootOf(r.key))),
-    [projects, hiddenKeys, rootOf],
-  );
-
   const nodeMeta = useSidebarIndex({
     agentStatus, creationGroups,
     inTree,
@@ -459,7 +454,7 @@ export function NestedSidebar(
   const forest = useMemo(() => {
     // Hidden from this sidebar (project.hide): by host and id, since ids can repeat across hosts.
     // With General turned off its folder's project is left out, like a hidden project.
-    const shown = visibleProjectBlocks(allBlocks, projectRefs, hiddenKeys, hiddenGeneral);
+    const shown = visibleProjectBlocks(allBlocks, projectRefs, hiddenKeys, hiddenGeneral, backgroundOnly);
     // Projects follow saved manual order (or activity/prompt order when selected); sessions inside follow `settings.sortMode`.
     const manualOrdered = unsavedLast(
       applyOrder(shown, savedOrder, (b) => rootOf(b.projectKey), "last"),
@@ -477,7 +472,7 @@ export function NestedSidebar(
       : ordered;
     previousForest.current = reuseProjectList(previousForest.current, next);
     return previousForest.current;
-  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, sortBlock, movedPins, hostSections, hostIds, hostOf, settings.projectSortMode, nodeMeta, chatOrderKeys, hiddenGeneral, pinnedProjects]);
+  }, [allBlocks, projectRefs, hiddenKeys, backgroundOnly, savedOrder, rootOf, sortBlock, movedPins, hostSections, hostIds, hostOf, settings.projectSortMode, nodeMeta, chatOrderKeys, hiddenGeneral, pinnedProjects]);
 
   // Search and focus must be able to follow a visible pin even when its original
   // project is hidden. Do not expose the other rows of that project.
@@ -597,10 +592,22 @@ export function NestedSidebar(
     lastFolds.current = foldedHostIds(collapse.state.expandedNodes, lastFolds.current);
     return lastFolds.current;
   }, [hostSections, focused, filtering, collapse.state.expandedNodes]);
-  const { sections, displayBlocks } = useMemo(
+  const { batchLimits, setBatchLimits, projectThreshold } = useBatchLimits(settings, filtering ? filter : null, focusedKey);
+  const isProjectPinned = useCallback((projectKey: string) => pinnedProjectRoots.has(rootOf(projectKey)), [pinnedProjectRoots, rootOf]);
+  const activeOwner = workspaceProject.get(deferredActiveWorkspaceKey ?? "");
+  const layout = useMemo(
     () => projectSections(projectScope, hostSections && !focused ? hostOf : null, foldedHosts, generalHosts, hostIds),
     [projectScope, hostSections, focused, hostOf, foldedHosts, generalHosts, hostIds],
   );
+  const previousPage = useRef<readonly ProjectTree[]>([]);
+  const { sections, displayBlocks } = useMemo(() => {
+    const page = capProjectSections(layout.sections, {
+      threshold: projectThreshold, limits: batchLimits, isLevelPinned: isProjectPinned,
+      isActive: key => key === activeOwner || activePath.ancestorProjects.has(key), activity: projectMarks,
+    });
+    previousPage.current = reuseProjectList(previousPage.current, page.displayBlocks);
+    return { sections: page.sections, displayBlocks: previousPage.current };
+  }, [layout, projectThreshold, batchLimits, isProjectPinned, activeOwner, activePath.ancestorProjects, projectMarks]);
   const isProjectOpen = useCallback(
     (projectKey: string) => focused || collapse.isProjectOpen(rootOf(projectKey)),
     [focused, collapse, rootOf],
@@ -613,16 +620,20 @@ export function NestedSidebar(
     (projectKey: string) => collapse.toggleProject(rootOf(projectKey)),
     [collapse, rootOf],
   );
-  const allProjectsCollapsed = useMemo(
-    () => projectScope.length > 0 && projectScope.every((b) => !isProjectOpen(b.projectKey)),
-    [projectScope, isProjectOpen],
+  const foldableProjects = useMemo(
+    () => projectScope.filter(b => b.roots.length || b.idle?.length),
+    [projectScope],
   );
-  const toggleAll = { projectScope, allProjectsCollapsed, rootOf, setAll: collapse.setProjectsCollapsed };
+  const allProjectsCollapsed = useMemo(
+    () => foldableProjects.length > 0 && foldableProjects.every((b) => !isProjectOpen(b.projectKey)),
+    [foldableProjects, isProjectOpen],
+  );
+  const toggleAll = { foldableProjects, allProjectsCollapsed, rootOf, setAll: collapse.setProjectsCollapsed };
   const toggleAllProjectsDeps = useRef(toggleAll);
   toggleAllProjectsDeps.current = toggleAll;
   const handleToggleAllProjects = useCallback(() => {
-    const { projectScope, allProjectsCollapsed, rootOf, setAll } = toggleAllProjectsDeps.current;
-    if (projectScope.length) setAll(projectScope.map(b => rootOf(b.projectKey)), !allProjectsCollapsed);
+    const { foldableProjects, allProjectsCollapsed, rootOf, setAll } = toggleAllProjectsDeps.current;
+    if (foldableProjects.length) setAll(foldableProjects.map(b => rootOf(b.projectKey)), !allProjectsCollapsed);
   }, []);
   const openContextMenu = useCallback(
     (
@@ -679,16 +690,6 @@ export function NestedSidebar(
     return all;
   }, [activityBlocks, rowBranches]);
   const branchesBelowStore = useKeyedStore(summaries, sameBranchList);
-
-  const [batchLimits, setBatchLimits] = useState<ReadonlyMap<string, number>>(() => new Map());
-  const previousCap = useRef({ max: settings.maxVisibleSessions, filtering, focusedKey });
-  useEffect(() => {
-    if (previousCap.current.focusedKey === focusedKey &&
-        (previousCap.current.max !== settings.maxVisibleSessions || previousCap.current.filtering !== filtering)) {
-      setBatchLimits(new Map());
-    }
-    previousCap.current = { max: settings.maxVisibleSessions, filtering, focusedKey };
-  }, [settings.maxVisibleSessions, filtering, focusedKey]);
 
   // A focused branch can link to a workspace outside that branch.
   const fullIndex = useMemo(() => indexNodes(withHiddenPins), [withHiddenPins]);
@@ -775,7 +776,6 @@ export function NestedSidebar(
     return orderBandList(shown, (key) => key, { normal: { order: order.nodes[group] ?? [], fresh: "last" } });
   }, [projectPartitionsStore, completeBlocks, nodeByKey, rootGroup, nodeOrders, order.nodes]);
   const dragPins = !selectionActive && !focused && !filtering;
-  const isProjectPinned = useCallback((projectKey: string) => pinnedProjectRoots.has(rootOf(projectKey)), [pinnedProjectRoots, rootOf]);
   const loosePins = useMemo(() => pinLayout.loose.map((item) => item.key), [pinLayout]);
   const pinMembers = useCallback(
     (groupId: string) => pinLayout.sections.find((section) => section.group.id === groupId)?.members.map((item) => item.key) ?? [],
@@ -802,6 +802,7 @@ export function NestedSidebar(
     const node = nodeByKey.get(key);
     return node?.kind === "agent" && node.primary ? "locked" : "normal";
   }, [levelPinOrder, nodeByKey]);
+  const hiddenRoots = useMemo(() => hiddenProjectRoots(baseOrder, displayBlocks, rootOf), [baseOrder, displayBlocks, rootOf]);
   const channels = useMemo(() => createSidebarChannels({
     canDragProjects: canDragProjects && !selectionActive,
     canDragSessions: canDragSessions && !selectionActive,
@@ -809,13 +810,13 @@ export function NestedSidebar(
     canReorderHosts: dragPins && hostSections,
     showPinnedSection: settings.showPinnedSection,
     hosts: hostIds, pinnedHosts, savedHosts: order.hosts, saveHosts: order.saveHosts, moveHostPin: collapse.moveHostPin,
-    blocks, hostOf, rootOf, baseOrder, hiddenRoots, pinnedProjectRoots,
+    blocks: displayBlocks, hostOf, rootOf, baseOrder, hiddenRoots, pinnedProjectRoots,
     saveProjectOrder: order.save, moveProjectPin: collapse.moveProjectPin,
     rowSiblings, visibleRows, rowBand, saveRowOrder: order.saveNodes, isChatPin, moveLevelPin: collapse.movePin,
     pinGroups: collapse.state.pinGroups, pinMembers, editPinGroups: collapse.editPinGroups, loosePins, moveTopPin: collapse.movePin,
   }), [canDragProjects, canDragSessions, selectionActive, dragPins, hostSections, settings.showPinnedSection, hostIds, pinnedHosts,
     order.hosts, order.saveHosts, order.save, order.saveNodes, collapse.moveHostPin, collapse.moveProjectPin, collapse.movePin,
-    collapse.editPinGroups, collapse.state.pinGroups, blocks, hostOf, rootOf, baseOrder, hiddenRoots, pinnedProjectRoots,
+    collapse.editPinGroups, collapse.state.pinGroups, displayBlocks, hostOf, rootOf, baseOrder, hiddenRoots, pinnedProjectRoots,
     rowSiblings, visibleRows, rowBand, isChatPin, pinMembers, loosePins]);
   const {
     scroll, scrollRef, frameRef, listResponder,
@@ -826,7 +827,7 @@ export function NestedSidebar(
     [hostOf],
   );
   const itemPlace = useCallback((target: DragTarget) => channels.placeOf(target.group, target.key), [channels]);
-  const projectIndexMap = useMemo(() => computeProjectIndex(blocks, hostOf, isProjectPinned), [blocks, hostOf, isProjectPinned]);
+  const projectIndexMap = useMemo(() => computeProjectIndex(displayBlocks, hostOf, isProjectPinned), [displayBlocks, hostOf, isProjectPinned]);
   const sharedProjectIndex = useRef<ReadonlyMap<string, ProjectIndexEntry>>(new Map());
   sharedProjectIndex.current = shareUnchanged(sharedProjectIndex.current, projectIndexMap, sameProjectIndex);
   const projectIndexStore = useKeyedStore(sharedProjectIndex.current);
@@ -1171,7 +1172,7 @@ export function NestedSidebar(
           counts={facetCounts}
           orderData={orderData}
           affected={affected}
-          hasProjects={projectScope.length > 0}
+          hasProjects={foldableProjects.length > 0}
           allProjectsCollapsed={allProjectsCollapsed}
           onToggleAllProjects={handleToggleAllProjects}
           onOpenSettings={openSettings ? handleOpenSettings : undefined}
@@ -1198,7 +1199,7 @@ export function NestedSidebar(
         focused ? displayBlocks.flatMap((project) => project.roots.map((node) => (
           <Node key={node.key} node={node} group="focus" depth={0}
             trailContinues={EMPTY_LAST_TRAIL.continues} trailLast ctx={ctx} />
-        ))) : sections.map(({ host, projects, collapsed }, i) => {
+        ))) : sections.map(({ host, projects, collapsed, group, cap }, i) => {
           const info = host !== null ? hosts.find((h) => h.serverId === host) : null;
           const body = (
             <>
@@ -1220,9 +1221,18 @@ export function NestedSidebar(
                   ctx={ctx}
                 />
               ) : null}
-              {!collapsed ? projects.map((project) => (
+              {!collapsed ? cap.visible.map((project) => (
                 <ProjectBlock key={project.projectKey} project={project} ctx={ctx} />
               )) : null}
+              {!collapsed && (cap.hiddenCount > 0 || cap.canCollapse) ? (
+                <SessionBatchRow
+                  projectLevel depth={0} ctx={ctx}
+                  hiddenCount={cap.hiddenCount} canCollapse={cap.canCollapse} hiddenStatus={cap.hiddenStatus}
+                  onExpand={() => expandGroupBatch(group, projects, new Set(cap.visible.map(b => b.projectKey)),
+                    { threshold: projectThreshold, isLevelPinned: isProjectPinned })}
+                  onCollapse={() => collapseGroupBatch(group)}
+                />
+              ) : null}
               {!collapsed && generalHosts.map(id => host === null || host === id ? (
                 <GeneralPlaceholder key={id} hostId={id} hostLabel={hostSections ? null : hostLabel(id)}
                   startChat={startChat} p={p} g={g} />

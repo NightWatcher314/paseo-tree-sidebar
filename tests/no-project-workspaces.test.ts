@@ -42,7 +42,7 @@ function loadProject() {
     react: { ...react, useContext: () => null },
     modules: {
       "@getpaseo/plugin/client": {
-        useProject: () => null,
+        useProject: () => ({ displayName: "Empty", rootPath: "/empty" }),
         useTranslation: translate,
       },
       "@getpaseo/plugin/client/ui": {
@@ -138,6 +138,33 @@ function headerCtx({ pinned = false, open = false, compact = false, canMove = tr
   };
   return { ctx, calls, menus, projectKey };
 }
+
+test("an empty project is a single header with a working + and no fold, rail or child action", () => {
+  const { ProjectBlock, ProjectRow, mount } = loadProject();
+  for (const open of [false, true]) {
+    const { ctx, menus, calls } = headerCtx({ compact: true });
+    const ref = { key: "empty", hostId: "srv_1", id: "empty" };
+    ctx.projectRefs.set(ref.key, ref);
+    ctx.projectOpen.setMap(new Map([[ref.key, open]]));
+    const context = { ...ctx, beginNavigation: () => ({ navigation: { openProject: (p: unknown) => calls.push([p]) } }) };
+    const render = (idle: unknown[]) => mount(() => ProjectBlock({ project: { projectKey: ref.key, roots: [], idle }, ctx: context }), null).tree();
+    const block = render([]);
+    const header = findAll(block, el => el.type === ProjectRow)[0]!;
+    assert.equal(header.props.open, undefined);
+    assert.equal(findAll(block, el => ["StartChatRow", "View", "TrailProvider", "Node"].includes(typeName(el))).length, 0);
+    assert.equal(findAll(block, el => el.type === "DragItem")[0]!.props.paddingBottom, 2);
+    const title = mount(() => ProjectRow(header.props), null).tree();
+    const buttons = findAll(title, el => el.type === "Pressable");
+    assert.equal(buttons[0]!.props["aria-expanded"], undefined);
+    assert.equal(buttons[0]!.props.onPress, undefined);
+    buttons[0]!.props.onLongPress();
+    assert.equal(menus[0]!.items.some(item => item.id === "toggle-project"), false);
+    buttons.find(el => el.props.accessibilityLabel === "New workspace in Empty · Workstation")!.props.onPress();
+    assert.deepEqual(calls, [[ref]]);
+    const withIdle = render([{ key: "idle", kind: "workspace", agentKey: null, children: [] }]);
+    assert.equal(findAll(withIdle, el => el.type === ProjectRow)[0]!.props.open, open);
+  }
+});
 
 test("ProjectBlock gives a host's project-less workspaces a NoProjectRow in the project bands", () => {
   const { ProjectBlock, NoProjectRow, mount } = loadProject();

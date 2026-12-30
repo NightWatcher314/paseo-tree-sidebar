@@ -540,24 +540,29 @@ export interface HiddenStatusSummary {
   readonly unreadCount: number;
 }
 
-export interface CappedSessionsResult {
-  readonly visible: readonly TreeNode[];
+export const FILTER_BATCH_CAP = 25;
+
+type CapItem = TreeNode | ProjectTree;
+const capKey = (item: CapItem) => "projectKey" in item ? item.projectKey : item.key;
+
+export interface CappedSessionsResult<T = TreeNode> {
+  readonly visible: readonly T[];
   readonly hiddenCount: number;
   readonly canCollapse: boolean;
   readonly hiddenStatus: HiddenStatusSummary;
 }
 
-export interface CapSessionOptions {
+export interface CapSessionOptions<T = TreeNode> {
   /** Base threshold (`0` disables folding). */
   readonly threshold: number;
   /** Current limit for this group (defaults to `threshold`; grows by batches on expand). */
   readonly limit?: number;
   readonly isLevelPinned?: (nodeKey: string) => boolean;
   readonly isActive?: (nodeKey: string) => boolean;
-  readonly isUrgent?: (node: TreeNode) => boolean;
-  readonly isWaiting?: (node: TreeNode) => boolean;
-  readonly isFailed?: (node: TreeNode) => boolean;
-  readonly isUnread?: (node: TreeNode) => boolean;
+  readonly isUrgent?: (node: T) => boolean;
+  readonly isWaiting?: (node: T) => boolean;
+  readonly isFailed?: (node: T) => boolean;
+  readonly isUnread?: (node: T) => boolean;
 }
 
 const EMPTY_HIDDEN_STATUS: HiddenStatusSummary = { waitingCount: 0, failedCount: 0, unreadCount: 0 };
@@ -642,21 +647,22 @@ export function partitionWorkspaceRoots(block: ProjectTree, options: WorkspaceGr
   return { activeRoots, inactive };
 }
 
-function selectWithLimit(
-  nodes: readonly TreeNode[],
+function selectWithLimit<T extends CapItem>(
+  nodes: readonly T[],
   limit: number,
-  options: CapSessionOptions,
-): { visible: TreeNode[]; hidden: TreeNode[] } {
+  options: CapSessionOptions<T>,
+): { visible: T[]; hidden: T[] } {
   const isPinned = options.isLevelPinned;
   const isActive = options.isActive;
   const isUrgent = options.isUrgent;
-  const visible: TreeNode[] = [];
-  const hidden: TreeNode[] = [];
+  const visible: T[] = [];
+  const hidden: T[] = [];
   let normalSeen = 0;
 
   for (const node of nodes) {
+    const key = capKey(node);
     // Level-pinned rows lead the list and do not consume the quota.
-    if (isPinned?.(node.key)) {
+    if (isPinned?.(key)) {
       visible.push(node);
       continue;
     }
@@ -665,7 +671,7 @@ function selectWithLimit(
       visible.push(node);
       continue;
     }
-    if (isActive?.(node.key) || isUrgent?.(node)) {
+    if (isActive?.(key) || isUrgent?.(node)) {
       visible.push(node);
       continue;
     }
@@ -675,15 +681,15 @@ function selectWithLimit(
 }
 
 /**
- * Caps a list of sibling session nodes (project roots or a parent's direct children) to `limit`
+ * Caps sibling projects, workspaces or chats to `limit`
  * ordinary rows while keeping level-pinned rows (quota-free), active-path rows, and urgent rows
  * visible. Avoids a wasteful "1 more" row when only a single node would be hidden at the base
  * threshold.
  */
-export function capSessionNodes(
-  nodes: readonly TreeNode[],
-  options: CapSessionOptions,
-): CappedSessionsResult {
+export function capSessionNodes<T extends CapItem>(
+  nodes: readonly T[],
+  options: CapSessionOptions<T>,
+): CappedSessionsResult<T> {
   const threshold = Math.max(0, Math.floor(options.threshold));
   if (threshold <= 0 || nodes.length <= threshold + 1) {
     return { visible: nodes, hiddenCount: 0, canCollapse: false, hiddenStatus: EMPTY_HIDDEN_STATUS };
@@ -731,7 +737,7 @@ export function capSessionNodes(
  * skipping rows that are already visible (such as exempt urgent/active rows).
  */
 export function nextSessionBatchLimit(
-  nodes: readonly TreeNode[],
+  nodes: readonly CapItem[],
   visibleKeys: ReadonlySet<string>,
   currentLimit: number,
   step: number,
@@ -740,9 +746,10 @@ export function nextSessionBatchLimit(
   let remaining = Math.max(1, Math.floor(step));
   let nonPinnedCount = 0;
   for (const node of nodes) {
-    if (isLevelPinned?.(node.key)) continue;
+    const key = capKey(node);
+    if (isLevelPinned?.(key)) continue;
     nonPinnedCount += 1;
-    if (!visibleKeys.has(node.key)) {
+    if (!visibleKeys.has(key)) {
       remaining -= 1;
       if (remaining === 0) return Math.max(currentLimit, nonPinnedCount);
     }

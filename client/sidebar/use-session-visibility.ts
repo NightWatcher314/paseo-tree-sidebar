@@ -1,9 +1,13 @@
-import { useCallback, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { applyOrder, type NodeOrders } from "../../shared/project-order";
 import type { buildPinLayout } from "../../shared/pin-layout";
 import type { ProjectTree, TreeNode } from "../../shared/tree";
 import { closedGroupKey, dispatchEnded, workspaceRows, partitionClosedSessions, protectViewedHistory, sameClosedPartition, type ClosedPartition } from "../../shared/closed-sessions";
-import { capSessionNodes, computeRunningProjectRoots, isNodeUnreadForCap, partitionWorkspaceRoots, isNodeUrgentForCap, sameStringSet, type WorkspaceGrouping, nextSessionBatchLimit, type ActivePath, type CappedSessionsResult } from "../../shared/sidebar-logic";
+import {
+  FILTER_BATCH_CAP, capSessionNodes, computeRunningProjectRoots, isNodeUnreadForCap, isNodeUrgentForCap,
+  nextSessionBatchLimit, partitionWorkspaceRoots, sameStringSet,
+  type ActivePath, type CappedSessionsResult, type SidebarFilter, type WorkspaceGrouping,
+} from "../../shared/sidebar-logic";
 import { sameCappedSessions, sameProjectPartition, type NodeDescendantSummary } from "../../shared/sidebar-perf";
 import type { SidebarSettings } from "../../shared/sidebar-settings";
 import { flattenVisibleRowKeys } from "../../shared/sidebar-selection";
@@ -12,8 +16,28 @@ import type { ProjectPartition } from "../tree/context";
 import { markToggle } from "../tree/reveal";
 import type { SidebarCollapseController } from "./use-sidebar-prefs";
 
-const FILTER_BATCH_CAP = 25;
 const EMPTY_RUNNING_ROOTS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+
+/** Focus restores its own limits. New searches start on the first page at every level. */
+export function useBatchLimits(
+  { maxVisibleProjects, maxVisibleSessions }: SidebarSettings, search: SidebarFilter | null, focusedKey?: string,
+) {
+  const [limits, setBatchLimits] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const previous = useRef({ maxVisibleProjects, maxVisibleSessions, search, focusedKey });
+  const batchLimits = useMemo(() => {
+    const prev = previous.current;
+    if (!limits.size || prev.focusedKey !== focusedKey) return limits;
+    if (prev.search !== search) return new Map<string, number>();
+    if (prev.maxVisibleProjects === maxVisibleProjects && prev.maxVisibleSessions === maxVisibleSessions) return limits;
+    return new Map([...limits].filter(([key]) => key.startsWith("projects:")
+      ? prev.maxVisibleProjects === maxVisibleProjects : prev.maxVisibleSessions === maxVisibleSessions));
+  }, [limits, maxVisibleProjects, maxVisibleSessions, search, focusedKey]);
+  useLayoutEffect(() => {
+    previous.current = { maxVisibleProjects, maxVisibleSessions, search, focusedKey };
+    if (batchLimits !== limits) setBatchLimits(batchLimits);
+  }, [limits, batchLimits, maxVisibleProjects, maxVisibleSessions, search, focusedKey]);
+  return { batchLimits, setBatchLimits, projectThreshold: search ? FILTER_BATCH_CAP : maxVisibleProjects };
+}
 
 interface VisibilityOptions {
   grouping: WorkspaceGrouping;
@@ -138,10 +162,11 @@ export function useSessionVisibility({
   const expandGroupBatchDeps = useRef({ threshold, isLevelPinned });
   expandGroupBatchDeps.current = { threshold, isLevelPinned };
   const expandGroupBatch = useCallback(
-    (groupKey: string, nodes: readonly TreeNode[], visibleKeys: ReadonlySet<string>) => {
+    (groupKey: string, nodes: readonly TreeNode[] | readonly ProjectTree[], visibleKeys: ReadonlySet<string>,
+      projects?: { threshold: number; isLevelPinned(key: string): boolean }) => {
       markToggle();
       setBatchLimits((prev) => {
-        const { threshold, isLevelPinned: pinned } = expandGroupBatchDeps.current;
+        const { threshold, isLevelPinned: pinned } = projects ?? expandGroupBatchDeps.current;
         if (threshold <= 0) return prev;
         const current = prev.get(groupKey) ?? threshold;
         const nextLimit = nextSessionBatchLimit(nodes, visibleKeys, current, threshold, pinned);

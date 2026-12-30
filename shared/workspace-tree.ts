@@ -199,8 +199,7 @@ export function withoutTopPins(blocks: readonly ProjectTree[], moved: ReadonlySe
   return blocks.map(block => {
     const roots = block.roots.filter(node => !moved.has(node.key));
     const idle = block.idle?.filter(node => !moved.has(node.key));
-    const movedOut = block.roots.length - roots.length + (block.idle?.length ?? 0) - (idle?.length ?? 0);
-    return movedOut ? { ...block, roots, idle, movedOut } : block;
+    return roots.length === block.roots.length && idle?.length === block.idle?.length ? block : { ...block, roots, idle };
   });
 }
 

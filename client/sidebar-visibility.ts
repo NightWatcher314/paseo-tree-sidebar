@@ -2,7 +2,9 @@
 // React or react-native, so tests import it directly.
 import { legacyRoot } from "../shared/project-order";
 import { hiddenProjectKey, type HiddenProject } from "../shared/project-rpc";
-import { isNoProjectKey } from "../shared/tree";
+import { capSessionNodes } from "../shared/sidebar-logic";
+import type { Activity } from "../shared/workspace-activity";
+import { isNoProjectKey, type ProjectTree } from "../shared/tree";
 export { foldedHostStatus } from "../shared/workspace-activity";
 
 /** Host-scoped keys of the hidden projects: ids alone can repeat across hosts. */
@@ -21,11 +23,13 @@ export function visibleProjectBlocks<B extends { projectKey: string }>(
   projectRefs: ReadonlyMap<string, { hostId: string; id: string }>,
   hiddenKeys: ReadonlySet<string>,
   hiddenGeneral?: ReadonlyMap<string, boolean>,
+  backgroundOnly?: ReadonlySet<string>,
 ): B[] {
   return blocks.filter((b) => {
     if (isNoProjectKey(b.projectKey)) return true;
     const ref = projectRefs.get(b.projectKey);
-    return ref !== undefined && !hiddenGeneral?.has(b.projectKey) && !isHiddenProject(ref, hiddenKeys);
+    return ref !== undefined && !hiddenGeneral?.has(b.projectKey)
+      && !isHiddenProject(ref, hiddenKeys) && !backgroundOnly?.has(b.projectKey);
   });
 }
 
@@ -66,6 +70,45 @@ export function projectSections<B extends { projectKey: string }>(
   })).sort((a, b) => rankOf(a.host) - rankOf(b.host));
   const displayBlocks = sections.flatMap((s) => s.collapsed ? [] : s.projects);
   return { sections, displayBlocks };
+}
+
+/** Folded hosts still summarize every project. Only open pages contribute rows to selection. */
+export function capProjectSections(
+  sections: readonly { host: string | null; collapsed: boolean; projects: readonly ProjectTree[] }[],
+  options: {
+    threshold: number;
+    limits: ReadonlyMap<string, number>;
+    isLevelPinned(key: string): boolean;
+    isActive(key: string): boolean;
+    activity: ReadonlyMap<string, Activity>;
+  },
+) {
+  const displayBlocks: ProjectTree[] = [];
+  const pages = sections.map(section => {
+    const group = `projects:${section.host ?? ""}`;
+    const cap = capSessionNodes(section.projects, {
+      threshold: section.collapsed ? 0 : options.threshold,
+      limit: options.limits.get(group),
+      isLevelPinned: options.isLevelPinned,
+      isActive: options.isActive,
+      // All project marks, including unread, qualify for automatic reveal.
+      isUrgent: project => options.activity.has(project.projectKey),
+    });
+    if (!section.collapsed) displayBlocks.push(...cap.visible);
+    return { ...section, group, cap };
+  });
+  return { sections: pages, displayBlocks };
+}
+
+/** Only the displayed page may move. This also fixes unsaved auto-hidden and offline slots. */
+export function hiddenProjectRoots(
+  baseOrder: readonly string[],
+  displayed: readonly { projectKey: string }[],
+  rootOf: (key: string) => string,
+) {
+  const hidden = new Set(baseOrder);
+  for (const block of displayed) hidden.delete(rootOf(block.projectKey));
+  return hidden;
 }
 
 /**

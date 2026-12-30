@@ -421,6 +421,25 @@ describe("SidebarSettingsScreen", () => {
     assert.equal(findAll(mounted.tree(), (el) => el.type === "SettingsRow" && el.props.label === "olderAfterDays").length, 0);
   });
 
+  test("project limits and automatic hiding save independently in each locale", () => {
+    assert.equal(extText.resources.zh, extText.resources["zh-CN"]);
+    for (const locale of ["en", "zh-CN", "ko"] as const) {
+      const { mounted, patches } = setupScreen(DEFAULT_SIDEBAR_SETTINGS, { locale });
+      const labels = extText.resources[locale];
+      const toggle = findAll(mounted.tree(), el => el.type === "SettingsSwitch" &&
+        el.props.label === labels.hideBackgroundOnlyProjects)[0]!;
+      assert.equal(toggle.props.value, true);
+      assert.ok(toggle.props.hint);
+      toggle.props.onValueChange(false);
+      const row = findAll(mounted.tree(), el => el.type === "SettingsRow" && el.props.label === labels.maxVisibleProjects)[0]!;
+      assert.ok(row.props.hint);
+      findAll(expand(row), el => el.props.accessibilityLabel === labels.maxVisibleSessionsOff)[0]!.props.onPress();
+      assert.deepEqual(plain(patches), [
+        { key: "hideBackgroundOnlyProjects", value: false }, { key: "maxVisibleProjects", value: 0 },
+      ]);
+    }
+  });
+
   test("same-project dispatches default to nested and the switch saves only that choice", () => {
     const { mounted, patches } = setupScreen(DEFAULT_SIDEBAR_SETTINGS);
     const toggle = findAll(mounted.tree(), el => el.type === "SettingsSwitch" && el.props.label === "nestSameProjectDispatches")[0]!;

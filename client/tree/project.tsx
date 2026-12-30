@@ -20,15 +20,15 @@ import {
   IDLE_CONTINUES,
   EMPTY_MID_TRAIL,
 } from "./context";
-import { DragItem, Row, titleStyle, FoldGlyph, Glyph, HoverButton, useDragSource, useRowHover } from "./row";
+import { DragItem, Row, titleStyle, FoldGlyph, HoverButton, useDragSource, useRowHover } from "./row";
 import { SessionBatchRow } from "./batch-row";
 import { Node } from "./node";
 import { HeadingPin, headingIconSize, SectionHeading } from "./section-heading";
 
 const DEFAULT_PROJECT_INDEX = { index: 0, last: 0 } as const;
 
-/** A project: its header, then its rows on the indented rail; an empty project offers a new chat. */
-export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { project: ProjectTree & { readonly movedOut?: number }; ctx: Ctx }) {
+/** A project: its header, then its rows on the indented rail; empty projects keep just the header. */
+export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { project: ProjectTree; ctx: Ctx }) {
   const ref = ctx.projectRefs.get(project.projectKey);
   const noProjectHost = noProjectHostId(project.projectKey);
   const synthetic = noProjectHost !== null;
@@ -41,7 +41,8 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
     ctx.runningProjectRoots,
     !open && ctx.settings.keepRunningVisibleWhenCollapsed ? project.projectKey : "",
   ) ?? null;
-  const partition = useKeyed(ctx.projectPartitions, open ? project.projectKey : "") ?? null;
+  // Even when folded, a project with only idle workspaces can have an Inactive group.
+  const partition = useKeyed(ctx.projectPartitions, open || !project.roots.length ? project.projectKey : "") ?? null;
   const shownRoots = useMemo(() => {
     if (open) return project.roots;
     const keepActive = ctx.settings.keepActiveVisibleWhenCollapsed && activeRootKey !== null;
@@ -59,9 +60,10 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
     runningRootKeys,
   ]);
   const activeRoots = open ? (partition?.activeRoots ?? shownRoots) : shownRoots;
-  const empty = !activeRoots.length && !project.roots.length && !project.movedOut;
   // General's empty workspaces are chats never started (each new chat opens one): not worth a row.
-  const inactive = open ? (partition?.inactive ?? (!chat ? (project.idle ?? NO_NODES) : NO_NODES)) : NO_NODES;
+  const inactiveRoots = partition?.inactive ?? (!chat ? (project.idle ?? NO_NODES) : NO_NODES);
+  const expandable = project.roots.length > 0 || !!partition?.activeRoots.length || inactiveRoots.length > 0;
+  const inactive = open ? inactiveRoots : NO_NODES;
   const batchGroupKey = `proj:${project.projectKey}`;
   const capped = useKeyed(ctx.groupCaps, open ? batchGroupKey : "") ?? null;
   const visibleRoots = open && capped ? capped.visible : activeRoots;
@@ -74,7 +76,7 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
   const visibleInactive = open && inactiveOpen && cappedInactive ? cappedInactive.visible : inactive;
   const showInactiveBatchRow =
     open && inactiveOpen && cappedInactive !== null && (cappedInactive.hiddenCount > 0 || cappedInactive.canCollapse);
-  const hasVisibleBody = visibleRoots.length > 0 || showBatchRow || inactive.length > 0 || (open && empty);
+  const hasVisibleBody = visibleRoots.length > 0 || showBatchRow || inactive.length > 0;
   // Pinned and unpinned projects are separate drag bands.
   const pinned = useKeyed(ctx.projectPinned, ctx.compact ? "" : project.projectKey) === true;
   const projectsGroup = ctx.projectsGroup(project.projectKey, pinned);
@@ -85,8 +87,8 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
   return (
     <DragItem target={target} inset={0} paddingBottom={hasVisibleBody ? g.projectBlockGap : 2} ctx={ctx}>
       <DragTargetContext.Provider value={target}>
-        {ref ? <ProjectRow reference={ref} open={open} ctx={ctx} />
-          : <NoProjectRow projectKey={project.projectKey} hostId={noProjectHost!} open={open} ctx={ctx} />}
+        {ref ? <ProjectRow reference={ref} open={expandable ? open : undefined} ctx={ctx} />
+          : <NoProjectRow projectKey={project.projectKey} hostId={noProjectHost!} open={expandable ? open : undefined} ctx={ctx} />}
       </DragTargetContext.Provider>
       {hasVisibleBody ? (
         // The project's line leaves its leading icon and runs down to the first row.
@@ -102,11 +104,6 @@ export const ProjectBlock = memo(function ProjectBlock({ project, ctx }: { proje
             backgroundColor: p.guide,
           }}
         />
-      ) : null}
-      {open && empty && ref ? (
-        <TrailContext.Provider value={EMPTY_LAST_TRAIL}>
-          <StartChatRow reference={ref} ctx={ctx} />
-        </TrailContext.Provider>
       ) : null}
       {visibleRoots.map((node, i) => (
         <Node
@@ -230,24 +227,6 @@ export function FoldGroupRow({
   );
 }
 
-/** The one row of a project with no sessions: opens Paseo's new workspace screen for it. */
-export function StartChatRow({ reference, ctx }: { reference: ProjectRef; ctx: Ctx }) {
-  const { t } = useTranslation(sidebarText);
-  const { p } = ctx;
-  return (
-    <Row depth={0} active={false} label={t("startChat")} onPress={() => ctx.beginNavigation().navigation.openProject(reference)} ctx={ctx}>
-      {(hovered) => (
-        <>
-          <Glyph name="SquarePen" ctx={ctx} />
-          <Text numberOfLines={1} style={{ ...titleStyle(ctx, hovered), color: hovered ? p.foreground : p.muted }}>
-            {t("startChat")}
-          </Text>
-        </>
-      )}
-    </Row>
-  );
-}
-
 /** The leading slot anchors the tree rail. New workspace and hover actions stay at the right. */
 export const ProjectRow = memo(function ProjectRow({
   reference,
@@ -255,7 +234,7 @@ export const ProjectRow = memo(function ProjectRow({
   ctx,
 }: {
   reference: ProjectRef;
-  open: boolean;
+  open?: boolean;
   ctx: Ctx;
 }) {
   const toast = useToast();
@@ -273,10 +252,10 @@ export const ProjectRow = memo(function ProjectRow({
   const dragTarget = useContext(DragTargetContext);
   const dragSource = useDragSource(dragTarget, ctx);
   // Folded, the header stands in for its rows: it shows the most urgent state among them.
-  const activity = useKeyed(ctx.projectActivity, !open ? reference.key : "");
+  const activity = useKeyed(ctx.projectActivity, open === false ? reference.key : "");
   // Folded over the workspace that is open right now: the header is the only place left to show it.
   const activeInProject = useKeyed(ctx.activeWorkspaceProject, reference.key) === true;
-  const holdsActive = !open && activeInProject;
+  const holdsActive = open === false && activeInProject;
   const pinned = useKeyed(ctx.projectPinned, reference.key) === true;
   const { p, g } = ctx;
   if (!displayName || !project) return null;
@@ -291,12 +270,12 @@ export const ProjectRow = memo(function ProjectRow({
       icon: "SquarePen",
       onPress: () => ctx.beginNavigation().navigation.openProject(reference),
     },
-    {
+    ...(open === undefined ? [] : [{
       id: "toggle-project",
       label: open ? te("collapse") : te("expand"),
       icon: open ? "ChevronUp" : "ChevronDown",
       onPress: () => ctx.toggleProject(reference.key),
-    },
+    }]),
     {
       id: "toggle-project-pin",
       label: pinned ? t("unpinProject") : t("pinProject"),
@@ -378,11 +357,11 @@ export const ProjectRow = memo(function ProjectRow({
       onPointerLeave={onPointerLeave}
     >
       <Pressable
-        accessibilityRole="button"
+        accessibilityRole={open === undefined ? "header" : "button"}
         aria-expanded={open}
         accessibilityState={{ selected: holdsActive }}
         accessibilityLabel={name}
-        onPress={ctx.guard(() => ctx.toggleProject(reference.key))}
+        onPress={open === undefined ? undefined : ctx.guard(() => ctx.toggleProject(reference.key))}
         onLongPress={ctx.compact ? () => ctx.openContextMenu(name, 16, 16, buildMenuItems()) : undefined}
         style={({ pressed }) => ({
           minHeight: g.rowMinHeight,
@@ -471,7 +450,7 @@ export const NoProjectRow = memo(function NoProjectRow({
 }: {
   projectKey: string;
   hostId: string;
-  open: boolean;
+  open?: boolean;
   ctx: Ctx;
 }) {
   const { t } = useTranslation(sidebarText);
@@ -482,21 +461,21 @@ export const NoProjectRow = memo(function NoProjectRow({
   const { index, last } = useKeyed(ctx.projectIndex, projectKey) ?? DEFAULT_PROJECT_INDEX;
   const dragTarget = useContext(DragTargetContext);
   const dragSource = useDragSource(dragTarget, ctx);
-  const activity = useKeyed(ctx.projectActivity, !open ? projectKey : "");
+  const activity = useKeyed(ctx.projectActivity, open === false ? projectKey : "");
   const activeInProject = useKeyed(ctx.activeWorkspaceProject, projectKey) === true;
-  const holdsActive = !open && activeInProject;
+  const holdsActive = open === false && activeInProject;
   const pinned = useKeyed(ctx.projectPinned, projectKey) === true;
   const { p, g } = ctx;
   const name = host ? `${displayName} · ${host}` : displayName;
   const projectsGroup = ctx.projectsGroup(projectKey, pinned);
 
   const buildMenuItems = (): ContextMenuItem[] => [
-    {
+    ...(open === undefined ? [] : [{
       id: "toggle-project",
       label: open ? te("collapse") : te("expand"),
       icon: open ? "ChevronUp" : "ChevronDown",
       onPress: () => ctx.toggleProject(projectKey),
-    },
+    }]),
     {
       id: "toggle-project-pin",
       label: pinned ? t("unpinProject") : t("pinProject"),
@@ -536,11 +515,11 @@ export const NoProjectRow = memo(function NoProjectRow({
         onPointerLeave={onPointerLeave}
       >
         <Pressable
-          accessibilityRole="button"
+          accessibilityRole={open === undefined ? "header" : "button"}
           aria-expanded={open}
           accessibilityState={{ selected: holdsActive }}
           accessibilityLabel={name}
-          onPress={ctx.guard(() => ctx.toggleProject(projectKey))}
+          onPress={open === undefined ? undefined : ctx.guard(() => ctx.toggleProject(projectKey))}
           onLongPress={ctx.compact ? () => ctx.openContextMenu(name, 16, 16, buildMenuItems()) : undefined}
           style={({ pressed }) => ({
             minHeight: g.rowMinHeight,

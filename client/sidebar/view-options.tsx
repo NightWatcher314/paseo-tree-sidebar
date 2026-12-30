@@ -178,48 +178,53 @@ export function ViewOptions(props: ViewOptionsProps) {
   }
 
   if (page === "idle" || page === "settings") {
-    const idle = page === "idle";
-    const field = idle ? "olderAfterDays" : "maxVisibleSessions";
-    const { min, max, step } = SIDEBAR_LIMITS[field];
-    const update = (n: number) => onPatch({ [field]: n }, { debounceMs: 250 });
-    const format = (n: number) => idle ? dayLabel(n) : n ? String(n) : text("maxVisibleSessionsOff");
-    const current = settings[field];
-    const buttonSize = compact ? 37 : 29;
-    const stepper = (direction: "decrease" | "increase") => {
-      const next = current + (direction === "increase" ? step : -step);
-      const disabled = next < min || next > max;
+    function stepperView(field: "olderAfterDays" | "maxVisibleSessions" | "maxVisibleProjects") {
+      const idle = field === "olderAfterDays";
+      const id = idle ? "idle" : field === "maxVisibleProjects" ? "project-limit" : "limit";
+      const { min, max, step } = SIDEBAR_LIMITS[field];
+      const update = (n: number) => onPatch({ [field]: n }, { debounceMs: 250 });
+      const format = (n: number) => idle ? dayLabel(n) : n ? String(n) : text("maxVisibleSessionsOff");
+      const current = settings[field];
+      const buttonSize = compact ? 37 : 29;
+      const stepper = (direction: "decrease" | "increase") => {
+        const next = current + (direction === "increase" ? step : -step);
+        const disabled = next < min || next > max;
+        return (
+          <Pressable testID={`sidebar-${id}-${direction}`} accessibilityRole="button" accessibilityLabel={idle ? t(direction) : text(direction === "decrease" ? "stepperDecrease" : "stepperIncrease")}
+            disabled={disabled} accessibilityState={{ disabled }} onPress={() => { if (!disabled) update(next); }}
+            style={({ pressed }) => ({ ...row, justifyContent: "center", width: buttonSize, height: buttonSize,
+              borderRadius: 7, opacity: disabled ? 0.37 : 1, backgroundColor: pressed ? p.pressed : p.hover })}>
+            <Icon name={direction === "increase" ? "Plus" : "Minus"} size={14} color={p.foreground} />
+          </Pressable>
+        );
+      };
       return (
-        <Pressable testID={`sidebar-${idle ? "idle" : "limit"}-${direction}`} accessibilityRole="button" accessibilityLabel={idle ? t(direction) : text(direction === "decrease" ? "stepperDecrease" : "stepperIncrease")}
-          disabled={disabled} accessibilityState={{ disabled }} onPress={() => { if (!disabled) update(next); }}
-          style={({ pressed }) => ({ ...row, justifyContent: "center", width: buttonSize, height: buttonSize,
-            borderRadius: 7, opacity: disabled ? 0.37 : 1, backgroundColor: pressed ? p.pressed : p.hover })}>
-          <Icon name={direction === "increase" ? "Plus" : "Minus"} size={14} color={p.foreground} />
-        </Pressable>
-      );
-    };
-    const stepperView = (
-      <View style={{ ...divider, gap: 9, marginTop: 14, paddingTop: 11 }}>
-        <View style={subline}>
-          <Text style={{ ...subtitle, fontSize: 13, color: p.foreground }}>{idle ? t("quietDays") : text("maxVisibleSessions")}</Text>
-          <View style={{ ...row, gap: 4 }}>
-            {stepper("decrease")}
-            <Text accessibilityLiveRegion="polite" style={{ minWidth: 47, textAlign: "center", fontSize: 13,
-              fontVariant: ["tabular-nums"], color: p.foreground }}>{format(current)}</Text>
-            {stepper("increase")}
+        <View style={{ ...divider, gap: 9, marginTop: 14, paddingTop: 11 }}>
+          <View style={subline}>
+            <Text style={{ ...subtitle, fontSize: 13, color: p.foreground }}>{idle ? t("quietDays") : text(field)}</Text>
+            <View style={{ ...row, gap: 4 }}>
+              {stepper("decrease")}
+              <Text accessibilityLiveRegion="polite" style={{ minWidth: 47, textAlign: "center", fontSize: 13,
+                fontVariant: ["tabular-nums"], color: p.foreground }}>{format(current)}</Text>
+              {stepper("increase")}
+            </View>
           </View>
+          {segments(idle ? "sidebar-days" : `sidebar-${id}`, idle ? t("presets") : text(field),
+            idle ? dayPresets : SIDEBAR_STEPPER_PRESETS[field], current, format, update)}
         </View>
-        {segments(idle ? "sidebar-days" : "sidebar-limit", idle ? t("presets") : text("maxVisibleSessions"),
-          idle ? dayPresets : SIDEBAR_STEPPER_PRESETS.maxVisibleSessions, current, format, update)}
-      </View>
-    );
-    if (!idle) return (
+      );
+    }
+    if (page === "settings") return (
       <>
         {toggle("sidebar-extra-search", "Search", text("showSearchBar"), "showSearchBar")}
         {toggle("sidebar-extra-general", "Folder", text("showGeneral"), "showGeneral")}
         {toggle("sidebar-extra-keep", "Eye", text("keepActiveVisible"), "keepActiveVisibleWhenCollapsed")}
         {toggle("sidebar-extra-fold", "Layers", text("defaultCollapseSubagents"), "defaultCollapseSubagents")}
         {toggle("sidebar-extra-icons", "LayoutList", text("showProjectIcons"), "showProjectIcons")}
-        <View style={{ marginHorizontal: 10 }}>{stepperView}</View>
+        <View style={{ marginHorizontal: 10 }}>
+          {stepperView("maxVisibleSessions")}
+          {stepperView("maxVisibleProjects")}
+        </View>
         <Text style={note}>{text("listLimitHint")}</Text>
         {onOpenSettings ? <View style={{ ...divider, marginTop: 10, paddingTop: 5 }}>
           {option("sidebar-sort-open-settings", "Settings", text("viewMore"), onOpenSettings, { next: true })}
@@ -232,7 +237,7 @@ export function ViewOptions(props: ViewOptionsProps) {
           <View style={subline}><Text style={subtitle}>{t("scope")}</Text></View>
           {segments("sidebar-idle", t("scope"), settings.showGeneral ? ["all", "general", "off"] : ["all", "off"],
             scope, (v) => t(v), (olderSessions) => onPatch({ olderSessions }))}
-          {scope !== "off" ? stepperView : null}
+          {scope !== "off" ? stepperView("olderAfterDays") : null}
         </View>
         <Text style={note}>{t(scope === "off" ? "idleOff" : "idleHint")}{filtering ? " " + t("filteredIdle") : ""}</Text>
         {scope !== "off" && affected ? <Affected p={p} compact={compact} page={page} affected={affected} /> : null}

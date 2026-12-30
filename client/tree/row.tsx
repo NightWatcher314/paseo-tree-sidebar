@@ -386,6 +386,7 @@ export function useRowHover(compact: boolean, card?: { open(): void; close(): vo
 
 export function Row({
   depth,
+  projectLevel,
   singleLine,
   active,
   contextOnly = false,
@@ -404,6 +405,7 @@ export function Row({
   children,
 }: {
   depth: number;
+  projectLevel?: boolean;
   singleLine?: boolean;
   active: boolean;
   contextOnly?: boolean;
@@ -469,6 +471,7 @@ export function Row({
       // Indent is row padding, so hover and selection still span the full width.
       style={({ pressed }) => ({
         ...rowFrameStyle(g, depth, singleLine),
+        ...(projectLevel && { paddingLeft: g.x0 - 8 }),
         opacity: dimmed && !hovered && !active && !selected ? 0.58 : 1,
         backgroundColor: selected
           ? p.accentTint
@@ -480,7 +483,7 @@ export function Row({
       })}
     >
       {showBorder ? <RowOutline color={selected ? p.accentBorder : sel.borderColor} /> : null}
-      <Connectors ctx={ctx} pinOccupied={showElbowPin} />
+      {projectLevel ? null : <Connectors ctx={ctx} pinOccupied={showElbowPin} />}
       {showElbowPin && pin ? (
         <ElbowPin depth={depth} pin={pin} interactive={pinInteractive} rowHovered={hovered} ctx={ctx} />
       ) : null}

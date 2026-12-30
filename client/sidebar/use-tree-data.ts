@@ -4,7 +4,7 @@ import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plu
 import { worktreeKey } from "../../shared/project-rpc";
 import { buildWorkspaceTree } from "../../shared/workspace-tree";
 import { noProjectKey, worktreeProjectAliases, type ProjectRoot } from "../../shared/tree";
-import { compareCreatedAsc, compareCreatedDesc, compareDisplayNameAsc, shareUnchanged } from "../../shared/sidebar-perf";
+import { compareCreatedAsc, compareCreatedDesc, compareDisplayNameAsc, comparePinnedDesc, shareUnchanged } from "../../shared/sidebar-perf";
 import { ROOT } from "../tree/context";
 import type { GitWorktree } from "../worktrees";
 
@@ -13,6 +13,36 @@ const STRUCT_SEP = "\u001f";
 export const visibleWorkspace = (w: PluginWorkspaceSnapshot) => !w.background && !w.archivingAt;
 // Closed sessions can be resumed. Only background agents are excluded from the forest.
 export const visibleAgent = (a: PluginAgentSnapshot) => !a.background;
+
+const NO_PINS: readonly WorkspaceRef[] = [];
+
+// Share the sparse native pin query, never the foreground structure or tab index.
+// The empty key holds only foreground pins. Other groups name background-only owners.
+export function useWorkspacePinsAndBackground(
+  hideBackgroundOnly: boolean,
+  workspaceProject: ReadonlyMap<string, string>,
+  aliases: ReadonlyMap<string, string>,
+) {
+  const foreground = useMemo(() => new Set(hideBackgroundOnly ? workspaceProject.values() : []),
+    [hideBackgroundOnly, workspaceProject]);
+  const owner = (key: string) => aliases.get(key) ?? key;
+  const groups = useWorkspaces({
+    where: w => !w.archivingAt && (w.background
+      ? hideBackgroundOnly && !!w.project && !foreground.has(owner(w.project.key))
+      : w.pinnedAt !== null),
+    groupBy: w => w.background && w.project ? owner(w.project.key) : "",
+    orderBy: comparePinnedDesc,
+  });
+  return useMemo(() => {
+    let pinnedWorkspaces = NO_PINS;
+    const backgroundOnly = new Set<string>();
+    for (const group of groups) {
+      if (group.key) backgroundOnly.add(group.key);
+      else pinnedWorkspaces = group.items;
+    }
+    return { pinnedWorkspaces, backgroundOnly };
+  }, [groups]);
+}
 
 function grouped(input: readonly Group<AgentRef>[] | readonly AgentRef[]): input is readonly Group<AgentRef>[] {
   return input.length > 0 && "items" in input[0]!;

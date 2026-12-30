@@ -156,7 +156,11 @@ test("quick settings preserve toggle order and debounce both row presets and ste
   for (const button of switches) button.props.onPress();
   const fields = ["showSearchBar", "showGeneral", "keepActiveVisibleWhenCollapsed", "defaultCollapseSubagents", "showProjectIcons"] as const;
   assert.deepEqual(events, fields.map(key => ({ patch: { [key]: !settings.DEFAULT_SIDEBAR_SETTINGS[key] } })));
-  assert.deepEqual(radios.map(textOf), ["Off", "3", "5", "8", "10"]);
+  const presets = ["Off", "3", "5", "8", "10"];
+  assert.deepEqual(radios.map(textOf), [...presets, ...presets]);
+  press("sidebar-project-limit-0");
+  press("sidebar-project-limit-increase");
+  assert.deepEqual(events.slice(-2), [0, 6].map(maxVisibleProjects => ({ patch: { maxVisibleProjects }, options: { debounceMs: 250 } })));
   press("sidebar-limit-0");
   press("sidebar-limit-increase");
   assert.deepEqual(events.slice(-2), [0, 6].map(maxVisibleSessions => ({ patch: { maxVisibleSessions }, options: { debounceMs: 250 } })));

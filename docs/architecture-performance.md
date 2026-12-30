@@ -49,7 +49,7 @@ Follow these rules in every client change:
    - Use `< / >` comparator functions (`compareCreatedDesc`, `compareCreatedAsc`, `comparePinnedDesc`, `compareDisplayNameAsc`) instead of tuple `orderBy` strings.
    - Never call `useWorkspace` or `useAgent` unconditionally on rows that do not own that entity. Workspace actions and terminal subscriptions belong to workspace rows. A conversation only subscribes to its own agent.
    - Lazy-mount modals (`ArchiveModal`, `RenameModal`, `BatchArchiveModal`, `BatchBroadcastModal`) only while open, and skip mounting empty sections (`GeneralPlaceholder` once General exists, `HiddenProjects` when empty).
-5. **Every expandable list must be bounded.** Both active project roots, child sub-trees, and `Inactive` groups must go through `capSessionNodes` + `SessionBatchRow`. When an explicit bulk action ("Archive all") requires all descriptors, expand via `expandGroupAll`.
+5. **Every expandable list must be bounded.** Project lists, active workspace roots, child sub-trees and `Inactive` groups must go through `capSessionNodes` + `SessionBatchRow`. When an explicit bulk action ("Archive all") requires all descriptors, expand via `expandGroupAll`.
 6. **Cap animations and share native drivers.**
    - `StatusRing` shares one `Animated.Value` and one cached `rotate` interpolation across all running rows — never call `.interpolate()` inside render.
    - `useReveal` enforces `MAX_CONCURRENT_REVEALS` per toggle window so bulk expansions never spawn dozens of concurrent `Animated.timing` loops.
@@ -130,6 +130,13 @@ Before merging any client change:
   Each frame keeps local fold overrides and the previous filter, page limits and scroll offset.
   Pin changes still persist. The full forest owns manual order cleanup, even while focused.
 - Cached background task counts remain in `backgroundWorkMap` for archive protection when a host disconnects. Only the per-agent online flag controls live subscriptions. Recheck availability at subscription setup to cover connections lost since render.
+- `useWorkspacePinsAndBackground` groups native foreground pins separately from background-only
+  project owners. Resolve checkout aliases on both sides and exclude mixed projects before
+  grouping. Keep `workspacesStructure`, workspace refs and tab scans independent of this query.
+- `capProjectSections` uses project marks after pin placement and filtering. Each open host has
+  its own `projects:<host>` page in the focus frame’s batch limits. The flat list uses `projects:`.
+  Share the visible project array until membership or order changes. Range selection and menu
+  moves follow that page. Manual order and folded host totals still use the complete lists.
 - `useSessionVisibility` partitions closed branches before pagination and provides the same
   visible order to selection. Search and disabling `groupClosedSessions` bypass this partition.
   `protectViewedHistory` applies the active path to archive eligibility after grouping.

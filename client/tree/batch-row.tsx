@@ -12,6 +12,7 @@ export function SessionBatchRow({
   canCollapse,
   hiddenStatus,
   depth,
+  projectLevel,
   onExpand,
   onCollapse,
   ctx,
@@ -20,6 +21,7 @@ export function SessionBatchRow({
   canCollapse: boolean;
   hiddenStatus: HiddenStatusSummary;
   depth: number;
+  projectLevel?: boolean;
   onExpand(): void;
   onCollapse(): void;
   ctx: Ctx;
@@ -32,6 +34,7 @@ export function SessionBatchRow({
   return (
     <Row
       depth={depth}
+      projectLevel={projectLevel}
       active={false}
       label={label}
       onPress={hasHidden ? onExpand : onCollapse}
