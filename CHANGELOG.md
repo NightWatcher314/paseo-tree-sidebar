@@ -7,6 +7,18 @@ features or behavior changes go in a minor release (0.2.0).
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-31
+
+### Added
+
+- Cap project lists (`maxVisibleProjects`, default `5`, configurable in **Sort and display** and Settings, or **Off**) with per-host paging when grouped by host. Pinned projects, the active workspace's project, and projects with running, waiting, failed, or unread activity stay visible; remaining projects fold into **N more** with anti-orphan batching across every expansion and preserved manual-order slots during drag (#64).
+- Add **Hide background-only projects** (on by default) to hide projects whose workspaces all run in the background while keeping foreground indexes stable across background churn and preserving manual-order slots (#60, #64).
+- Add **Remove empty projects (N)…** in **Sort and display** to bulk-remove own-host projects that have strictly zero workspaces (foreground, background, archiving, or linked worktree activity), skipping General, pinned, and hidden projects, with a confirmation list, fresh pre-removal re-checks, chunked execution, and disk files kept untouched (#65).
+
+### Changed
+
+- Keep empty projects as a single compact header row with the `+` button instead of expanding a redundant **Start new chat** row, fold arrow, or guide rail (#64).
+
 ## [0.22.1] - 2026-12-27
 
 ### Fixed
