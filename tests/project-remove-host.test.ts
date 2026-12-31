@@ -13,6 +13,7 @@ import { getProjectOrder, MAX_SAVED_NODE_GROUPS, projectOrderKey, saveNodeOrders
 import { deleteEmptyProjects, deleteProject, hiddenProjectKey, hideProject, removeProject, unhideProject } from "../shared/project-rpc.ts";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 import { createLocalDaemonPool, type LocalDaemon } from "../server/core/local-daemon.ts";
+import { getWorktreeInfo } from "../server/core/worktree.ts";
 
 type Handler = (input: unknown, context?: unknown) => Promise<unknown>;
 interface Hidden { hostId: string; projectId: string }
@@ -300,10 +301,10 @@ describe("project hide / unhide / remove", () => {
     /** A daemon that names itself through paseo.hosts, as Paseo does. */
     const self = (serverId: string) => ({ paseo: { hosts: { list: async () => ({ self: { serverId } }) } } });
 
-    function cleanup(ids: string[]) {
+    function cleanup(ids: string[], occupied: string[] = []) {
       const hostId = "srv_a";
       const projects = ids.map(projectId => ({ projectId, rootPath: join(home, projectId) }));
-      const records = projects.map(p => ({ projectId: p.projectId, projectRootPath: p.rootPath }));
+      const records = [...ids, ...occupied].map(projectId => ({ projectId, projectRootPath: join(home, projectId) }));
       let update: (event: unknown) => void;
       let projectUpdate: (event: unknown) => void;
       let subscribed = false;
@@ -319,7 +320,7 @@ describe("project hide / unhide / remove", () => {
           },
         },
         workspaces: { list: async () => ({
-          entries: [], pageInfo: { hasMore: false }, subscription: {
+          entries: occupied.map(projectId => ({ projectId, background: true })), pageInfo: { hasMore: false }, subscription: {
             subscribe(observer: { update(event: unknown): void }) { update = observer.update; },
             async release() { released = true; },
           },
@@ -343,26 +344,40 @@ describe("project hide / unhide / remove", () => {
       };
     }
 
+    async function prepareCheckout(suffix: string) {
+      const mainId = "main-" + suffix;
+      const linkedId = "linked-" + suffix;
+      const main = join(home, mainId);
+      const linked = join(home, linkedId);
+      mkdirSync(main);
+      mkdirSync(linked);
+      const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+      const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args],
+        { cwd: main, env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
+      git("init", "-q", "-b", "main");
+      git("commit", "-q", "--allow-empty", "-m", "test");
+      assert.equal((await getWorktreeInfo(linked)).kind, "none", "prime the cache before the checkout exists");
+      return { mainId, linkedId, linked, create: () => git("worktree", "add", "-q", "--detach", linked) };
+    }
+
+    test("initial cleanup bypasses a cached none and protects the main project of an occupied checkout", async () => {
+      const { mainId, linkedId, linked, create } = await prepareCheckout("initial");
+      create();
+      assert.equal((await getWorktreeInfo(linked)).kind, "none", "the cached result is stale");
+      const result = await cleanup([mainId, "empty"], [linkedId]).run();
+      assert.deepEqual(result, { removed: 1, failures: [], hiddenProjects: [] });
+      assert.deepEqual(removedIds, ["empty"]);
+    });
+
     for (const notifyProject of [true, false]) {
       test(`a linked checkout created during removal protects its main project (project event: ${notifyProject})`, async () => {
-        const { getWorktreeInfo } = await import("../server/core/worktree.ts");
-        const mainId = "main-" + notifyProject;
-        const main = join(home, mainId);
-        const linked = join(home, "linked-" + notifyProject);
-        mkdirSync(main);
-        mkdirSync(linked);
-        const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-        const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args],
-          { cwd: main, env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
-        git("init", "-q", "-b", "main");
-        git("commit", "-q", "--allow-empty", "-m", "test");
-        assert.equal((await getWorktreeInfo(linked)).kind, "none", "prime the cache before the checkout exists");
+        const { mainId, linkedId, linked, create } = await prepareCheckout(String(notifyProject));
         const batch = cleanup(["first", mainId, "last"]);
         onRemove = key => {
           if (key !== "first") return;
-          git("worktree", "add", "-q", "--detach", linked);
-          if (notifyProject) batch.newProject("linked", linked);
-          batch.workspace("linked", notifyProject ? undefined : linked);
+          create();
+          if (notifyProject) batch.newProject(linkedId, linked);
+          batch.workspace(linkedId, notifyProject ? undefined : linked);
         };
         assert.deepEqual(await batch.run(), { removed: 2, failures: [], hiddenProjects: [] });
         assert.deepEqual(removedIds, ["first", "last"]);
@@ -405,6 +420,32 @@ describe("project hide / unhide / remove", () => {
       assert.deepEqual(result.archivedWorkspaces, { projectId: "first", ids: daemonRemovedWorkspaces });
       assert.equal(result.removed, 1);
       assert.deepEqual(removedIds, ["first"]);
+    });
+
+    test("a blocked removal reports already archived workspaces as well as the failure and stops the batch", async () => {
+      const ids = ["archived-1", "archived-2"];
+      onRemove = key => {
+        if (key === "blocked") throw Object.assign(new Error("workspace busy"), {
+          name: "ProjectRemoveBlockedError", removedWorkspaceIds: ids,
+        });
+      };
+      const result = await cleanup(["first", "blocked", "never"]).run();
+      assert.deepEqual(removedIds, ["first", "blocked"]);
+      assert.deepEqual(result, {
+        removed: 1, failures: [{ projectId: "blocked", message: "workspace busy" }], hiddenProjects: [],
+        archivedWorkspaces: { projectId: "blocked", ids },
+      });
+    });
+
+    test("a blocked removal with no archived workspaces allows the next project to proceed", async () => {
+      onRemove = key => {
+        if (key === "blocked") throw Object.assign(new Error("workspace busy"), { removedWorkspaceIds: [] });
+      };
+      const result = await cleanup(["blocked", "next"]).run();
+      assert.deepEqual(removedIds, ["blocked", "next"]);
+      assert.deepEqual(result, {
+        removed: 1, failures: [{ projectId: "blocked", message: "workspace busy" }], hiddenProjects: [],
+      });
     });
 
     test("the 20s budget covers the whole call and late native completion cannot start another deletion", async t => {

@@ -87,7 +87,7 @@ export async function cleanEmptyProjects({ hostId, projects }: Request, paseo: P
     if (await ownHostId(paseo) !== hostId) throw new Error("Only projects on this plugin's own host can be removed.");
     const { projects: current } = await paseo.projects.list();
     const paths = new Map(current.map(p => [p.projectId, p.projectRootPath]));
-    const worktrees = await lookUpWorktrees([...paths.values()], false, stopped);
+    const worktrees = await lookUpWorktrees([...paths.values()], true, stopped);
     if (stopped()) return;
     const owners = trackOwners(hostId, paths, worktrees);
     unsubscribe = paseo.projects.subscribe?.(event => {
@@ -148,7 +148,11 @@ export async function cleanEmptyProjects({ hostId, projects }: Request, paseo: P
         }, Math.max(1, deadline - Date.now()));
         if (outcome === null) result.stopped = "disconnected";
       } catch (error) {
-        if (stopped()) break;
+        // Paseo can archive some workspaces before another blocks removal.
+        const ids = error && typeof error === "object" && "removedWorkspaceIds" in error
+          ? error.removedWorkspaceIds : undefined;
+        if (Array.isArray(ids) && ids.length) result.archivedWorkspaces = { projectId, ids };
+        else if (stopped()) break;
         delete result.unconfirmedProjectId;
         result.failures.push({ projectId, message: error instanceof Error ? error.message : String(error) });
       }
