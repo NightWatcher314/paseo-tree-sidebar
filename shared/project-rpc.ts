@@ -35,19 +35,25 @@ export const deleteProject = defineRpc({
   }),
 });
 
+export const EMPTY_PROJECT_BATCH_SIZE = 12;
+
 /** A separate method keeps an older daemon from interpreting cleanup as unconditional deletion. */
 export const deleteEmptyProjects = defineRpc({
   name: "project.delete.empty",
   input: z.object({
     hostId: projectHostIdSchema,
-    projects: z.array(z.object({ projectId: z.string().min(1), rootPath: z.string().min(1) })).min(1),
+    projects: z.array(z.object({ projectId: z.string().min(1), rootPath: z.string().min(1) })).min(1).max(EMPTY_PROJECT_BATCH_SIZE),
   }),
   output: z.object({
     removed: z.number().int().nonnegative(),
     failures: z.array(z.object({ projectId: z.string(), message: z.string() })),
-    hiddenProjects: z.array(hiddenProjectSchema),
+    hiddenProjects: z.array(hiddenProjectSchema).optional(),
+    stopped: z.enum(["timeout", "ownership", "disconnected"]).optional(),
+    unconfirmedProjectId: z.string().optional(),
+    archivedWorkspaces: z.object({ projectId: z.string(), ids: z.array(z.string()) }).optional(),
   }),
 });
+export type EmptyProjectResult = z.infer<typeof deleteEmptyProjects.output>;
 
 /** A host-scoped key; project ids alone can collide across connected hosts. */
 export const hiddenProjectKey = (hostId: string, projectId: string): string => JSON.stringify([hostId, projectId]);

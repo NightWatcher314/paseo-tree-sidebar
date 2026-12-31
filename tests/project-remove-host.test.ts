@@ -1,10 +1,9 @@
 import "./helpers/isolated-home.ts";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-// Removing a project in Tree Sidebar only hides it in the sidebar. The hidden list is a preference of the
-// daemon serving this plugin, keyed by the project's own host id, which may be any host. No Paseo
-// project, workspace, session or file is touched, no host is looked up and no CLI is run.
+// Use a fake daemon and a temporary home for preferences and real Git worktrees.
 import { after, before, beforeEach, describe, test } from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,7 +27,7 @@ describe("project hide / unhide / remove", () => {
   let daemonServerId = "srv_a";
   let removedIds: string[] = [];
   let daemonRemovedWorkspaces: string[] = [];
-  let onRemove: ((projectId: string) => void) | undefined;
+  let onRemove: ((projectId: string) => void | Promise<void>) | undefined;
   let touched: string[] = [];
 
   /** A context whose Paseo API must never be used: any access is recorded and fails. */
@@ -62,7 +61,7 @@ describe("project hide / unhide / remove", () => {
       updateAgent: async () => {},
       removeProject: async (projectId: string) => {
         removedIds.push(projectId);
-        onRemove?.(projectId);
+        await onRemove?.(projectId);
         return { removedWorkspaceIds: daemonRemovedWorkspaces };
       },
     }));
@@ -300,6 +299,135 @@ describe("project hide / unhide / remove", () => {
   describe("project.delete removes the project from Paseo, on this host only", () => {
     /** A daemon that names itself through paseo.hosts, as Paseo does. */
     const self = (serverId: string) => ({ paseo: { hosts: { list: async () => ({ self: { serverId } }) } } });
+
+    function cleanup(ids: string[]) {
+      const hostId = "srv_a";
+      const projects = ids.map(projectId => ({ projectId, rootPath: join(home, projectId) }));
+      const records = projects.map(p => ({ projectId: p.projectId, projectRootPath: p.rootPath }));
+      let update: (event: unknown) => void;
+      let projectUpdate: (event: unknown) => void;
+      let subscribed = false;
+      let released = false;
+      const context = { paseo: {
+        ...self(hostId).paseo,
+        projects: {
+          list: async () => ({ projects: records }),
+          subscribe(listener: typeof projectUpdate) {
+            projectUpdate = listener;
+            subscribed = true;
+            return () => { subscribed = false; };
+          },
+        },
+        workspaces: { list: async () => ({
+          entries: [], pageInfo: { hasMore: false }, subscription: {
+            subscribe(observer: { update(event: unknown): void }) { update = observer.update; },
+            async release() { released = true; },
+          },
+        }) },
+      } };
+      return {
+        async run() {
+          const input = deleteEmptyProjects.input.parse({ hostId, projects });
+          const output = await call(deleteEmptyProjects, input, context);
+          assert.ok(released && !subscribed);
+          return deleteEmptyProjects.output.parse(output);
+        },
+        newProject(projectId: string, projectRootPath: string) {
+          const project = { projectId, projectRootPath };
+          records.push(project);
+          projectUpdate({ kind: "upsert", project });
+        },
+        workspace(projectId: string, projectRootPath?: string) {
+          update({ type: "workspace_update", payload: { kind: "upsert", workspace: { projectId, projectRootPath, background: true } } });
+        },
+      };
+    }
+
+    for (const notifyProject of [true, false]) {
+      test(`a linked checkout created during removal protects its main project (project event: ${notifyProject})`, async () => {
+        const { getWorktreeInfo } = await import("../server/core/worktree.ts");
+        const mainId = "main-" + notifyProject;
+        const main = join(home, mainId);
+        const linked = join(home, "linked-" + notifyProject);
+        mkdirSync(main);
+        mkdirSync(linked);
+        const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+        const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args],
+          { cwd: main, env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
+        git("init", "-q", "-b", "main");
+        git("commit", "-q", "--allow-empty", "-m", "test");
+        assert.equal((await getWorktreeInfo(linked)).kind, "none", "prime the cache before the checkout exists");
+        const batch = cleanup(["first", mainId, "last"]);
+        onRemove = key => {
+          if (key !== "first") return;
+          git("worktree", "add", "-q", "--detach", linked);
+          if (notifyProject) batch.newProject("linked", linked);
+          batch.workspace("linked", notifyProject ? undefined : linked);
+        };
+        assert.deepEqual(await batch.run(), { removed: 2, failures: [], hiddenProjects: [] });
+        assert.deepEqual(removedIds, ["first", "last"]);
+      });
+    }
+
+    test("an unknown owner with no resolvable checkout stops further deletions", async () => {
+      const batch = cleanup(["first", "second"]);
+      onRemove = () => batch.workspace("unknown");
+      assert.equal((await batch.run()).stopped, "ownership");
+      assert.deepEqual(removedIds, ["first"]);
+    });
+
+    test("a new project's root alone is insufficient if Git cannot verify the checkout", async () => {
+      const batch = cleanup(["first", "second"]);
+      onRemove = () => batch.newProject("new", join(home, "unavailable"));
+      assert.equal((await batch.run()).stopped, "ownership");
+      assert.deepEqual(removedIds, ["first"]);
+    });
+
+    test("pins and hides changed by another client take effect between removals, including final hidden state", async () => {
+      const batch = cleanup(["first", "hidden", "pinned", "last"]);
+      onRemove = async key => {
+        if (key === "first") {
+          await hide({ hostId: "srv_a", projectId: "hidden" });
+          writeFileSync(join(home, "tree-sidebar", "sidebar-state.json"), JSON.stringify({
+            pinnedProjects: [projectOrderKey("srv_a", join(home, "pinned"))],
+          }));
+        }
+        if (key === "last") await hide({ hostId: "other", projectId: "another" });
+      };
+      const result = await batch.run();
+      assert.deepEqual(removedIds, ["first", "last"]);
+      assert.deepEqual(result.hiddenProjects, [{ hostId: "srv_a", projectId: "hidden" }, { hostId: "other", projectId: "another" }]);
+    });
+
+    test("a workspace restored during native removal is reported with its project and stops the batch", async () => {
+      daemonRemovedWorkspaces = ["restored", "another"];
+      const result = await cleanup(["first", "second"]).run();
+      assert.deepEqual(result.archivedWorkspaces, { projectId: "first", ids: daemonRemovedWorkspaces });
+      assert.equal(result.removed, 1);
+      assert.deepEqual(removedIds, ["first"]);
+    });
+
+    test("the 20s budget covers the whole call and late native completion cannot start another deletion", async t => {
+      t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+      let started!: () => void;
+      const deleting = new Promise<void>(resolve => { started = resolve; });
+      let finish!: () => void;
+      const pending = new Promise<void>(resolve => { finish = resolve; });
+      onRemove = async key => {
+        if (key === "first") t.mock.timers.tick(12_000);
+        if (key === "slow") { started(); await pending; }
+      };
+      const request = cleanup(["first", "slow", "never"]).run();
+      await deleting;
+      t.mock.timers.tick(8_000);
+      const result = await request;
+      assert.equal(result.stopped, "timeout");
+      assert.equal(result.removed, 1);
+      assert.equal(result.unconfirmedProjectId, "slow");
+      finish();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(removedIds, ["first", "slow"]);
+    });
 
     test("bulk cleanup reads every page, protects late owners and continues after a failed deletion without writing order", async () => {
       const { CHAT_DIR } = await import("../server/chat.ts");

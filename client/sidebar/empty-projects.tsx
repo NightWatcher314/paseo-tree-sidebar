@@ -1,9 +1,9 @@
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Text, View } from "react-native";
 import { useProjects, useRpc, useTranslation, useWorkspaces } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { deleteEmptyProjects } from "../../shared/project-rpc";
+import { deleteEmptyProjects, EMPTY_PROJECT_BATCH_SIZE, type HiddenProject } from "../../shared/project-rpc";
 import { ArchiveModal } from "../archive";
 import type { Palette } from "../look";
 import { PROJECT_ORDER_KEY, type Saved } from "../project-order";
@@ -31,6 +31,12 @@ export function EmptyProjectsModal({ reviewed, scope, p, onClose }: {
   const client = useQueryClient();
   const remove = useRpc(deleteEmptyProjects);
   const current = useEmptyProjects(scope);
+  const index = useMemo(() => new Map(current.map(project => [project.key, project])), [current]);
+  const live = useRef(index);
+  useLayoutEffect(() => {
+    live.current = index;
+    return () => { live.current = new Map(); };
+  }, [index]);
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
 
@@ -38,36 +44,60 @@ export function EmptyProjectsModal({ reviewed, scope, p, onClose }: {
     if (submitting.current) return;
     submitting.current = true;
     setPending(true);
-    // Keep the review fixed. A replacement project at the same path needs a new confirmation.
-    const live = new Map(current.map(project => [project.key, project]));
-    const projects = reviewed.filter(({ key, hostId, projectId, rootPath }) => {
-      const next = live.get(key);
-      return next?.hostId === hostId && next.projectId === projectId && next.rootPath === rootPath;
-    });
-    const summary = (removed: number, failed: number) =>
-      t("removeEmptyResult", { removed, skipped: reviewed.length - removed - failed, failed });
+    const previous = client.getQueryData<Saved>(PROJECT_ORDER_KEY);
+    let hiddenProjects: HiddenProject[] | undefined;
+    let submitted = false;
+    let removed = 0;
+    let failed = 0;
+    let unconfirmed = 0;
+    let detail = "";
     try {
-      if (!projects.length) {
-        toast.show(summary(0, 0));
-        return;
+      for (let offset = 0; offset < reviewed.length; offset += EMPTY_PROJECT_BATCH_SIZE) {
+        // Keep the review fixed, but check identity and eligibility again before each call.
+        const batch = reviewed.slice(offset, offset + EMPTY_PROJECT_BATCH_SIZE).filter(({ key, hostId, projectId, rootPath }) => {
+          const next = live.current.get(key);
+          return next?.hostId === hostId && next.projectId === projectId && next.rootPath === rootPath;
+        });
+        if (!batch.length) continue;
+        submitted = true;
+        const name = (id: string) => batch.find(project => project.projectId === id)?.name ?? id;
+        try {
+          const result = await remove({
+            hostId: batch[0].hostId,
+            projects: batch.map(({ projectId, rootPath }) => ({ projectId, rootPath })),
+          });
+          removed += result.removed;
+          failed += result.failures.length;
+          hiddenProjects = result.hiddenProjects ?? hiddenProjects;
+          const archived = result.archivedWorkspaces;
+          if (archived) {
+            detail = t("removeEmptyArchived", { name: name(archived.projectId), n: archived.ids.length });
+            break;
+          }
+          if (result.stopped) {
+            if (result.unconfirmedProjectId) unconfirmed = 1;
+            detail = t(result.stopped === "timeout" ? "removeEmptyTimeout" : "removeEmptyStopped");
+            if (result.unconfirmedProjectId) detail += " · " + name(result.unconfirmedProjectId);
+            break;
+          }
+          const first = result.failures[0];
+          if (first && !detail) detail = name(first.projectId) + " · " + (first.message || text("removeProjectFailed"));
+        } catch (error) {
+          // A lost response cannot tell us which of these removals reached the daemon.
+          unconfirmed = batch.length;
+          detail = error instanceof Error && error.message ? error.message : text("removeProjectFailed");
+          break;
+        }
       }
-      const previous = client.getQueryData<Saved>(PROJECT_ORDER_KEY);
-      const { removed, failures, hiddenProjects } = await remove({
-        hostId: projects[0].hostId,
-        projects: projects.map(({ projectId, rootPath }) => ({ projectId, rootPath })),
-      });
-      client.setQueryData<Saved>(PROJECT_ORDER_KEY, saved => saved && saved.hiddenProjects === previous?.hiddenProjects
+      if (hiddenProjects) client.setQueryData<Saved>(PROJECT_ORDER_KEY, saved => saved && saved.hiddenProjects === previous?.hiddenProjects
         ? { ...saved, hiddenProjects } : saved);
-      const message = summary(removed, failures.length);
-      const first = failures[0];
-      if (first) {
-        const name = projects.find(project => project.projectId === first.projectId)?.name ?? first.projectId;
-        toast.error(message + "\n" + name + " · " + (first.message || text("removeProjectFailed")));
-      } else toast.show(message);
-    } catch (error) {
-      toast.error(error instanceof Error && error.message ? error.message : text("removeProjectFailed"));
+      const skipped = reviewed.length - removed - failed - unconfirmed;
+      let message = t("removeEmptyResult", { removed, skipped, failed });
+      if (unconfirmed) message += " · " + t("removeEmptyUnconfirmed", { n: unconfirmed });
+      if (detail) toast.error(message + "\n" + detail);
+      else toast.show(message);
     } finally {
-      if (projects.length) void client.invalidateQueries({ queryKey: PROJECT_ORDER_KEY });
+      if (submitted) void client.invalidateQueries({ queryKey: PROJECT_ORDER_KEY });
       onClose();
     }
   }

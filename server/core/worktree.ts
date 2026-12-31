@@ -254,3 +254,16 @@ export function clearWorktreeCache(): void {
   defaultBranchCache.clear();
   inFlightDefaultBranch.clear();
 }
+
+export async function lookUpWorktrees(cwds: string[], fresh?: boolean, stopped?: () => boolean) {
+  const directories = [...new Set(cwds)];
+  const entries: Array<readonly [string, WorktreeInfo]> = [];
+  // Keep a sidebar full of cold entries from starting every Git subprocess at once.
+  const concurrency = 16;
+  for (let offset = 0; offset < directories.length; offset += concurrency) {
+    if (stopped?.()) break;
+    const batch = directories.slice(offset, offset + concurrency);
+    entries.push(...await Promise.all(batch.map(async cwd => [cwd, await getWorktreeInfo(cwd, { fresh })] as const)));
+  }
+  return Object.fromEntries(entries);
+}

@@ -7,7 +7,7 @@ import { sidebarText } from "../client/sidebar-strings.ts";
 import type { Saved } from "../client/project-order.tsx";
 import { chatProjects } from "../shared/chat/paths.ts";
 import { projectOrderKey } from "../shared/project-order.ts";
-import { deleteEmptyProjects } from "../shared/project-rpc.ts";
+import { deleteEmptyProjects, EMPTY_PROJECT_BATCH_SIZE } from "../shared/project-rpc.ts";
 import { noProjectKey, worktreeProjectAliases, type ProjectTree } from "../shared/tree.ts";
 import { withoutTopPins } from "../shared/workspace-tree.ts";
 import { createReact, loadClient, plain, textOf } from "./helpers/client-sandbox.ts";
@@ -51,7 +51,7 @@ test("both active and idle rows prevent cleanup even before the workspace query 
   assert.deepEqual(visibility.emptyProjects({ ...scope([]), blocks }, [root("active"), root("idle")], []), []);
 });
 
-async function dialog(remove: (payload: unknown) => Promise<unknown>) {
+async function dialog(remove: (payload: unknown) => Promise<unknown>, extra: string[] = []) {
   const { react, mount } = createReact();
   const { createCollectionQuery } = await import(new URL("./query.js", import.meta.resolve("@getpaseo/plugin/client")).href);
   const runtime = new PluginTranslationRuntime({ getLocale: () => "en", subscribe: () => () => {} });
@@ -67,6 +67,7 @@ async function dialog(remove: (payload: unknown) => Promise<unknown>) {
     invalidateQueries({ queryKey }: { queryKey: string[] }) { events.push(["invalidate", queryKey]); },
   };
   const keys = ["a", "b", "c", "d", "gone", "pinned", "changed", "linked", "bg", "archiving", "moving", "remote"];
+  keys.push(...extra);
   const options = scope(keys);
   const projects = keys.map(key => ({ ref: ref(key), hostId: "local", rootPath: "/" + key, displayName: "Name " + key }));
   const rows = [
@@ -77,9 +78,9 @@ async function dialog(remove: (payload: unknown) => Promise<unknown>) {
   const aliases = worktreeProjectAliases(projects.map(pr => ({ ...pr, key: pr.ref.key })),
     (_, path) => path === "/linked" ? "/b" : null);
   const { useEmptyProjects, EmptyProjectsModal } = loadClient("client/sidebar/empty-projects.tsx", [], {
-    react, modules: {
+    react: { ...react, useLayoutEffect: (effect: () => void) => effect() }, modules: {
       "../sidebar-visibility": visibility, "../sidebar-strings": { sidebarText }, "./view-options-strings": { viewOptionsText },
-      "../../shared/project-rpc": { deleteEmptyProjects },
+      "../../shared/project-rpc": { deleteEmptyProjects, EMPTY_PROJECT_BATCH_SIZE },
       "../project-order": { PROJECT_ORDER_KEY: cacheKey },
       "@tanstack/react-query": { useQueryClient: () => client },
       "@getpaseo/plugin/client": {
@@ -95,12 +96,12 @@ async function dialog(remove: (payload: unknown) => Promise<unknown>) {
   });
   const initial = { ...options, aliases };
   const reviewed = mount(useEmptyProjects, initial).tree() as visibility.EmptyProject[];
-  assert.deepEqual(reviewed.map(p => p.key), ["a", "b", "c", "d", "gone", "pinned", "changed", "remote"]);
+  assert.deepEqual(reviewed.map(p => p.key), ["a", "b", "c", "d", "gone", "pinned", "changed", "remote", ...extra]);
   const modal = mount<visibility.EmptyProjectScope>(next => EmptyProjectsModal({
     reviewed, scope: next, onClose: () => events.push("close"), p: {},
   }), initial);
   const { title, warning } = modal.tree().props;
-  assert.equal(title.props.data.length, 8);
+  assert.equal(title.props.data.length, 8 + extra.length);
   assert.equal(textOf(title.props.renderItem({ item: reviewed[0] })), "Name a/a");
   assert.match(warning, /Paseo.*Folders and files on disk/);
 
@@ -140,6 +141,61 @@ test("a lost host skips the whole review without a request, and an RPC failure c
   skipped.dispose();
   const failed = await dialog(async () => { throw new Error("Offline"); });
   await failed.modal.tree().props.state.confirm();
-  assert.deepEqual(failed.events, [["error", "Offline"], ["invalidate", ["projectOrder", 2]], "close"]);
+  assert.deepEqual(failed.events, [["error", "Removed 0 · Skipped 6 · Failed 0 · Unconfirmed 2\nOffline"], ["invalidate", ["projectOrder", 2]], "close"]);
   failed.dispose();
+});
+
+test("bounded sequential requests preserve successes, skips and failures if a later RPC times out", async () => {
+  const extra = Array.from({ length: EMPTY_PROJECT_BATCH_SIZE * 2 }, (_, i) => "extra" + i);
+  const calls: string[][] = [];
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const hiddenProjects = [{ hostId: "local", projectId: "hidden" }];
+  const review = await dialog(async payload => {
+    const { projects } = deleteEmptyProjects.input.parse(payload);
+    calls.push(projects.map(p => p.projectId));
+    if (calls.length === 1) {
+      await pending;
+      return { removed: projects.length - 2, failures: [{ projectId: "d", message: "Denied" }], hiddenProjects };
+    }
+    throw new Error("RPC timed out");
+  }, extra);
+  const confirmation = review.modal.tree().props.state.confirm();
+  assert.equal(calls.length, 1);
+  assert.ok(review.modal.tree().props.state.pending);
+  finish();
+  await confirmation;
+  assert.deepEqual(calls, [["d", "remote", ...extra.slice(0, 4)], extra.slice(4, 16)]);
+  assert.deepEqual(review.events, [
+    ["error", "Removed 4 · Skipped 15 · Failed 1 · Unconfirmed 12\nRPC timed out"], ["invalidate", ["projectOrder", 2]], "close",
+  ]);
+  assert.deepEqual(review.saved().hiddenProjects, hiddenProjects);
+  review.dispose();
+});
+
+test("a native archive warning takes priority over a success toast and stops later calls", async () => {
+  let requests = 0;
+  const review = await dialog(async () => {
+    requests++;
+    return { removed: 1, failures: [], archivedWorkspaces: { projectId: "d", ids: ["ws1", "ws2"] } };
+  }, ["e", "f", "g", "h", "i"]);
+  await review.modal.tree().props.state.confirm();
+  assert.equal(requests, 1);
+  const [kind, message] = review.events[0] as string[];
+  assert.equal(kind, "error");
+  assert.match(message, /Removed 1 .*Skipped 12 .*Failed 0/);
+  assert.match(message, /Name d.*archived 2/);
+  review.dispose();
+});
+
+test("the server deadline preserves confirmed results and distinguishes the in-flight project from skips", async () => {
+  const review = await dialog(async () => ({
+    removed: 1, failures: [], stopped: "timeout", unconfirmedProjectId: "remote",
+  }));
+  await review.modal.tree().props.state.confirm();
+  assert.deepEqual(review.events, [
+    ["error", "Removed 1 · Skipped 6 · Failed 0 · Unconfirmed 1\nCleanup timed out. Check the project list before retrying. · Name remote"],
+    ["invalidate", ["projectOrder", 2]], "close",
+  ]);
+  review.dispose();
 });
