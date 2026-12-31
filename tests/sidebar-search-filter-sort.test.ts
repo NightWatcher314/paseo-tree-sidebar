@@ -433,6 +433,7 @@ describe("SidebarHeader UI and compact invariants", () => {
         useTranslation: () => ({ t: (k: string, opts?: Record<string, unknown>) => (opts?.n !== undefined ? `${k}:${opts.n}` : k) }),
       },
       "@getpaseo/plugin/client/ui": { Icon: "Icon", TextInput: "TextInput" },
+      "./empty-projects": { useEmptyProjects: () => [{ projectId: "local" }] },
       "../../shared/sidebar-logic": { activeSidebarFilterCount, isSidebarFilterActive },
       "../../shared/sidebar-settings": { effectiveOlderScope: (s: Any) => s.olderSessions },
       "../../shared/ordered-list": orderedList,
@@ -494,6 +495,20 @@ describe("SidebarHeader UI and compact invariants", () => {
     }, props);
     return { rendered, events, mod, props, grid: () => findAll(raw, el => el.type === modules["./filter-grid"].FilterGrid)[0] };
   }
+
+  test("cleanup closes the sort popover before opening the exact review on desktop and compact", () => {
+    for (const compact of [false, true]) {
+      const reviews: unknown[] = [];
+      const view = mountHeader({ compact, emptyProjectScope: {}, onReviewProjects: (projects: unknown) => {
+        assert.equal(view.props.viewPage, null);
+        reviews.push(projects);
+      } });
+      const press = (id: string) => findAll(view.rendered.tree(), n => n.props.testID === id)[0].props.onPress();
+      press("sidebar-sort-button");
+      press("sidebar-remove-empty-projects");
+      assert.deepEqual(reviews, [[{ projectId: "local" }]]);
+    }
+  });
 
   test("the host picker and active chip use the same host icon, even for identical labels", () => {
     const view = mountHeader({

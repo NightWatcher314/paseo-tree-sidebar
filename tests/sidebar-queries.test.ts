@@ -261,7 +261,8 @@ test("background-only projects resolve aliases without invalidating mixed projec
   assert.equal(reads, 1);
   assert.deepEqual(initial.shown, ["main", "empty"]);
   assert.equal(initial.workspaceProject.get("foreground"), "main");
-  for (const snapshot of [[...base, ws("one", "main", true)], [...base, ws("two", "linked", true)], base]) {
+  for (const snapshot of [[...base, ws("one", "main", true)], [...base, ws("two", "linked", true)],
+    [...base, ws("leaving-main", "linked", false, "now"), ws("leaving-bg", "empty", true, "now")], base]) {
     rows = snapshot;
     const mixed = harness.update(true);
     t.mock.timers.tick(100);

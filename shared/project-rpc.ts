@@ -35,6 +35,20 @@ export const deleteProject = defineRpc({
   }),
 });
 
+/** A separate method keeps an older daemon from interpreting cleanup as unconditional deletion. */
+export const deleteEmptyProjects = defineRpc({
+  name: "project.delete.empty",
+  input: z.object({
+    hostId: projectHostIdSchema,
+    projects: z.array(z.object({ projectId: z.string().min(1), rootPath: z.string().min(1) })).min(1),
+  }),
+  output: z.object({
+    removed: z.number().int().nonnegative(),
+    failures: z.array(z.object({ projectId: z.string(), message: z.string() })),
+    hiddenProjects: z.array(hiddenProjectSchema),
+  }),
+});
+
 /** A host-scoped key; project ids alone can collide across connected hosts. */
 export const hiddenProjectKey = (hostId: string, projectId: string): string => JSON.stringify([hostId, projectId]);
 

@@ -51,6 +51,8 @@ export interface ViewOptionsProps {
   hasProjects?: boolean;
   allProjectsCollapsed?: boolean;
   onToggleAllProjects?(): void;
+  emptyProjectCount?: number;
+  onRemoveEmptyProjects?(): void;
   onOpenSettings?(): void;
   affected?: { count: number; items: readonly { title: string; detail?: string; days?: number }[] };
 }
@@ -94,7 +96,7 @@ function Affected({ p, compact, page, affected }: Pick<ViewOptionsProps, "p" | "
 export function ViewOptions(props: ViewOptionsProps) {
   const {
     p, compact, settings, page, onPatch, onPage, onOrder, focusedSubtree, filtering, multiHost,
-    hasProjects, allProjectsCollapsed, onToggleAllProjects, onOpenSettings, affected,
+    hasProjects, allProjectsCollapsed, onToggleAllProjects, emptyProjectCount = 0, onRemoveEmptyProjects, onOpenSettings, affected,
   } = props;
   const { t } = useTranslation(viewOptionsText);
   const { t: text } = useTranslation(extText);
@@ -289,6 +291,7 @@ export function ViewOptions(props: ViewOptionsProps) {
 
   const group = { ...divider, paddingTop: short ? 4 : 6, marginTop: short ? 5 : 7, marginHorizontal: 2 };
   const toggleProjects = !focusedSubtree && onToggleAllProjects;
+  const cleanup = !focusedSubtree && emptyProjectCount > 0 && onRemoveEmptyProjects;
   const foldLabel = filtering
     ? t(allProjectsCollapsed ? "expandFiltered" : "collapseFiltered")
     : t(allProjectsCollapsed ? "sortExpandAllProjects" : "sortCollapseAllProjects");
@@ -307,10 +310,11 @@ export function ViewOptions(props: ViewOptionsProps) {
         {!focusedSubtree ? option("sidebar-view-idle", "Archive", t("idle"), () => onPage("idle"),
           { summary: scope === "off" ? t("off") : `${t(scope)} · ${dayLabel(days)}`, next: true }) : null}
       </View>
-      {toggleProjects || onOpenSettings ? (
+      {toggleProjects || cleanup || onOpenSettings ? (
         <View style={group}>
           {toggleProjects ? option("sidebar-sort-toggle-all-projects", allProjectsCollapsed ? "ChevronsUpDown" : "ChevronsDownUp",
             foldLabel, toggleProjects, { disabled: !hasProjects }) : null}
+          {cleanup ? option("sidebar-remove-empty-projects", "Trash2", t("removeEmpty", { n: emptyProjectCount }), cleanup) : null}
           {onOpenSettings ? option("sidebar-view-settings", "Settings", t("settings"), onOpenSettings, { next: true }) : null}
         </View>
       ) : null}

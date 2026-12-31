@@ -127,6 +127,22 @@ test("the view shows current summaries, scopes folding to results and leaves the
   assert.equal(panel({ hasProjects: false }).find("sidebar-sort-toggle-all-projects").props.disabled, true);
 });
 
+test("empty project cleanup needs a nonempty list outside focus and opens a review", () => {
+  const id = "sidebar-remove-empty-projects";
+  let opened = 0;
+  const action = { emptyProjectCount: 3, onRemoveEmptyProjects: () => { opened++; } };
+  assert.equal(panel({ ...action, emptyProjectCount: 0 }).find(id), undefined);
+  assert.equal(panel({ ...action, focusedSubtree: true }).find(id), undefined);
+  assert.equal(panel({ ...action, page: "settings" }).find(id), undefined);
+  for (const [locale, label] of [["en", "Remove empty projects (3)…"], ["zh-CN", "清理空项目 (3)…"],
+    ["zh", "清理空项目 (3)…"], ["ko", "빈 프로젝트 제거 (3개)…"]]) {
+    const view = panel({ ...action, hasProjects: false }, {}, locale);
+    assert.equal(textOf(view.find(id)), label);
+    view.press(id);
+  }
+  assert.equal(opened, 4);
+});
+
 test("focused views omit project actions and single-host views omit grouping", () => {
   const { find, radios } = panel({ focusedSubtree: true });
   assert.equal(radios.length, 3);

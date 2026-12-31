@@ -26,7 +26,7 @@ function migrateOrder(): Promise<void> {
   return adoptLegacyFile(FILE, legacyDataFiles("project-order.json"));
 }
 
-async function read(): Promise<Stored> {
+export async function readProjectOrder(): Promise<Stored> {
   migration ??= migrateOrder().catch((error: unknown) => {
     migration = undefined;
     throw error;
@@ -70,7 +70,7 @@ async function write(stored: Stored) {
 let queue: Promise<unknown> = Promise.resolve();
 function update(change: (stored: Stored) => boolean | void): Promise<Stored> {
   const next = queue.then(async () => {
-    const stored = await read();
+    const stored = await readProjectOrder();
     const changed = change(stored);
     if (changed !== false) await write(stored);
     return stored;
@@ -96,7 +96,7 @@ function saveGroups(changes: Record<string, string[]>) {
 }
 
 export function registerProjectOrder(server: PluginServerContext) {
-  server.handle(getProjectOrder, async () => read());
+  server.handle(getProjectOrder, async () => readProjectOrder());
   server.handle(setProjectOrder, async ({ order }) => {
     await update((stored) => {
       stored.order = order;

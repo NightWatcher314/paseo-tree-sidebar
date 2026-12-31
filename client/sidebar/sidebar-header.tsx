@@ -19,6 +19,7 @@ import { HostMark, StatusGlyph } from "../marks";
 import { extText } from "./ext-strings";
 import { FilterGrid, type SidebarHostOption } from "./filter-grid";
 import { HeaderSurface, ViewPanel, type ViewPage, type PatchView } from "./header-panel";
+import type { EmptyProject, EmptyProjectScope } from "../sidebar-visibility";
 import type { ViewOptionsProps } from "./view-options";
 import type { OrderEditorData } from "./order-editor";
 
@@ -167,6 +168,8 @@ export const SidebarHeader = memo(function SidebarHeader({
   hasProjects = false,
   allProjectsCollapsed = false,
   onToggleAllProjects,
+  emptyProjectScope,
+  onReviewProjects,
   onOpenSettings,
   availableProviders,
   hosts,
@@ -197,6 +200,8 @@ export const SidebarHeader = memo(function SidebarHeader({
   hasProjects?: boolean;
   allProjectsCollapsed?: boolean;
   onToggleAllProjects: () => void;
+  emptyProjectScope?: EmptyProjectScope;
+  onReviewProjects(projects: readonly EmptyProject[]): void;
   onOpenSettings?: () => void;
   availableProviders: readonly string[];
   hosts: readonly SidebarHostOption[];
@@ -627,6 +632,7 @@ export const SidebarHeader = memo(function SidebarHeader({
           page={viewPage} navigate={onViewPage} savingOrder={savingOrder} orderData={orderData} affected={affected}
           focusedSubtree={focusedSubtree} filtering={filtering} multiHost={hosts.length > 1}
           hasProjects={hasProjects} allProjectsCollapsed={allProjectsCollapsed}
+          emptyProjectScope={emptyProjectScope} onReviewProjects={onReviewProjects}
           onToggleAllProjects={onToggleAllProjects} onOpenSettings={onOpenSettings} />
       ) : null}
     </View>

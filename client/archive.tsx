@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { usePaseo, useTranslation, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
@@ -107,7 +107,7 @@ export async function archiveTarget(paseo: ReturnType<typeof usePaseo>, target: 
 
 type ArchiveModalProps = {
   state: ArchiveState;
-  title: string;
+  title: ReactNode;
   danger: boolean;
   p: Palette;
   /** Why the last attempt failed, under the warning. The dialog stays open to show it. */
@@ -172,9 +172,11 @@ function ArchiveModalInner({
       }}
     >
       <Modal.Content>
-        <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 14, fontWeight: "600" }}>
-          {title}
-        </Text>
+        {typeof title === "string" ? (
+          <Text numberOfLines={2} style={{ color: p.foreground, fontSize: 14, fontWeight: "600" }}>
+            {title}
+          </Text>
+        ) : title}
         <Text style={{ color: destructive ? p.danger : p.muted, fontSize: 13, lineHeight: 19 }}>
           {warning}
         </Text>

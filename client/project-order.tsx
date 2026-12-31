@@ -23,6 +23,7 @@ export interface Saved {
 }
 
 export interface ProjectOrder {
+  ready: boolean;
   /** Project root paths in the saved order; empty for the default order. */
   saved: readonly string[];
   /** Per parent, its children's keys in the saved order. */
@@ -117,6 +118,7 @@ export function useProjectOrder(): ProjectOrder {
   const hosts = query.data?.hosts ?? NONE;
   return useMemo(
     () => ({
+      ready: query.isSuccess,
       saved,
       nodes,
       hidden,
@@ -126,7 +128,7 @@ export function useProjectOrder(): ProjectOrder {
       saveHosts,
       pruneNodes,
     }),
-    [saved, nodes, hidden, hosts, save, saveNodes, saveHosts, pruneNodes],
+    [query.isSuccess, saved, nodes, hidden, hosts, save, saveNodes, saveHosts, pruneNodes],
   );
 }
 

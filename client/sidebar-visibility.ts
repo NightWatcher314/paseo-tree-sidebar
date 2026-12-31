@@ -1,6 +1,6 @@
 // Which projects Tree Sidebar shows, and where hidden ones keep their place (U-1). Pure: no
 // React or react-native, so tests import it directly.
-import { legacyRoot } from "../shared/project-order";
+import { legacyRoot, projectOrderKey } from "../shared/project-order";
 import { hiddenProjectKey, type HiddenProject } from "../shared/project-rpc";
 import { capSessionNodes } from "../shared/sidebar-logic";
 import type { Activity } from "../shared/workspace-activity";
@@ -31,6 +31,48 @@ export function visibleProjectBlocks<B extends { projectKey: string }>(
     return ref !== undefined && !hiddenGeneral?.has(b.projectKey)
       && !isHiddenProject(ref, hiddenKeys) && !backgroundOnly?.has(b.projectKey);
   });
+}
+
+export interface EmptyProjectScope {
+  ownHost: string | null;
+  /** After manual hides and filters, before folding hosts or paging projects. */
+  blocks: readonly ProjectTree[];
+  aliases: ReadonlyMap<string, string>;
+  chatProjects: ReadonlyMap<string, boolean>;
+  pinnedProjects: ReadonlySet<string>;
+}
+
+export interface EmptyProject {
+  key: string;
+  hostId: string;
+  projectId: string;
+  name: string;
+  rootPath: string;
+}
+
+/** Workspace ownership includes rows moved to the sidebar, background work and archives in flight. */
+export function emptyProjects(
+  scope: EmptyProjectScope,
+  projects: readonly { key: string; title: string | null; items: readonly { key: string; hostId: string; id: string }[] }[],
+  workspaceOwners: readonly { key: string }[],
+): EmptyProject[] {
+  const { ownHost, aliases, blocks, pinnedProjects, chatProjects } = scope;
+  if (ownHost === null) return [];
+  const occupied = new Set(workspaceOwners.map(({ key }) => aliases.get(key) ?? key));
+  const local = new Map<string, EmptyProject>();
+  for (const { key: rootPath, title, items } of projects) {
+    if (!rootPath || pinnedProjects.has(projectOrderKey(ownHost, rootPath))) continue;
+    for (const { hostId, key, id } of items) {
+      if (hostId !== ownHost || isNoProjectKey(key) || chatProjects.has(key) || aliases.has(key) || occupied.has(key)) continue;
+      local.set(key, { key, hostId, projectId: id, rootPath, name: title || id });
+    }
+  }
+  const result: EmptyProject[] = [];
+  for (const { projectKey, roots, idle } of blocks) {
+    const project = local.get(projectKey);
+    if (project && !roots.length && !idle?.length) result.push(project);
+  }
+  return result;
 }
 
 // Hosts start open. Save only explicit folds alongside the other group flags.

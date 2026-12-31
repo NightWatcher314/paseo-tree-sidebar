@@ -12,6 +12,8 @@ import { extText } from "./ext-strings";
 import { OrderEditor, type OrderEditorData, type UnifiedOrderChanges } from "./order-editor";
 import { orderText } from "./order-strings";
 import { ViewOptions, type ViewOptionsProps } from "./view-options";
+import { useEmptyProjects } from "./empty-projects";
+import type { EmptyProject, EmptyProjectScope } from "../sidebar-visibility";
 import { viewOptionsText } from "./view-options-strings";
 import type { PatchSettingOptions } from "./use-sidebar-prefs";
 
@@ -148,6 +150,8 @@ export function HeaderSurface({
 interface ViewPanelProps extends Pick<ViewOptionsProps, "p" | "compact" | "settings" | "focusedSubtree" |
   "filtering" | "multiHost" | "hasProjects" | "allProjectsCollapsed" | "onOpenSettings" | "affected"> {
   onToggleAllProjects(): void;
+  emptyProjectScope?: EmptyProjectScope;
+  onReviewProjects(projects: readonly EmptyProject[]): void;
   anchor: Trigger;
   page: ViewPage;
   navigate(page: ViewPage | null): void;
@@ -209,6 +213,14 @@ function CommitEditor({ data, options, back, busy }: {
     manual={manual} filtering={options.filtering} onCancel={back} onCommit={submit} />;
 }
 
+function ProjectViewOptions({ scope, review, ...props }: ViewOptionsProps & {
+  scope: EmptyProjectScope;
+  review(projects: readonly EmptyProject[]): void;
+}) {
+  const projects = useEmptyProjects(scope);
+  return <ViewOptions {...props} emptyProjectCount={projects.length} onRemoveEmptyProjects={() => review(projects)} />;
+}
+
 export function ViewPanel(props: ViewPanelProps) {
   const { anchor, compact, p, page, navigate, orderData, onOpenSettings } = props;
   const { t } = useTranslation(viewOptionsText);
@@ -225,6 +237,11 @@ export function ViewPanel(props: ViewPanelProps) {
   const backButton = page === "view" ? undefined : () => { if (!busy) back(); };
   const title = t(moving ? "reorder" : page);
   const size = compact ? 38 : 32;
+  const options: ViewOptionsProps | null = moving ? null : {
+    ...props, page, onPage: navigate, onOrder: () => navigate("order"),
+    onOpenSettings: page === "settings" ? onOpenSettings && (() => { close(); onOpenSettings(); }) : () => navigate("settings"),
+    onToggleAllProjects: () => { props.onToggleAllProjects(); if (compact) close(); },
+  };
   return (
     <HeaderSurface anchor={anchor} compact={compact} p={p} focus={page} onClose={close} onBack={backButton}>
       <View style={{ flexDirection: "row", alignItems: "center", minHeight: size + 2, paddingLeft: backButton ? 0 : 10 }}>
@@ -241,11 +258,10 @@ export function ViewPanel(props: ViewPanelProps) {
           <Icon name="X" size={16} color={p.muted} />
         </Pressable>
       </View>
-      {moving ? orderData && <CommitEditor data={orderData} options={props} busy={lockEditor} back={back} /> :
+      {!options ? orderData && <CommitEditor data={orderData} options={props} busy={lockEditor} back={back} /> :
         <ScrollView key={page} style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          <ViewOptions {...props} page={page} onPage={navigate} onOrder={() => navigate("order")}
-            onOpenSettings={page === "settings" ? onOpenSettings && (() => { close(); onOpenSettings(); }) : () => navigate("settings")}
-            onToggleAllProjects={() => { props.onToggleAllProjects(); if (compact) close(); }} />
+          {props.emptyProjectScope ? <ProjectViewOptions {...options} scope={props.emptyProjectScope}
+            review={projects => { close(); props.onReviewProjects(projects); }} /> : <ViewOptions {...options} />}
         </ScrollView>}
     </HeaderSurface>
   );

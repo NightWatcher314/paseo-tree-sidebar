@@ -133,6 +133,7 @@ import {
   projectSections,
   unsavedLast,
   visibleProjectBlocks,
+  type EmptyProject,
 } from "./sidebar-visibility";
 import {
   NEVER,
@@ -147,6 +148,7 @@ import {
 import { useSubtreeFocus, useFocusNavigation, FocusBar } from "./sidebar/subtree-focus";
 import { focusSubtree } from "../shared/subtree-focus";
 import { useClosedArchive, ClosedArchive } from "./sidebar/closed-archive";
+import { EmptyProjectsModal } from "./sidebar/empty-projects";
 import { SidebarVisible } from "./sidebar/view-visibility";
 import { useBatchLimits, useSessionVisibility } from "./sidebar/use-session-visibility";
 import { useTreeData, useWorkspacePinsAndBackground, visibleAgent, visibleWorkspace } from "./sidebar/use-tree-data";
@@ -193,6 +195,7 @@ export function NestedSidebar(
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [viewPage, setViewPage] = useState<ViewPage | null>(null);
+  const [reviewProjects, setReviewProjects] = useState<readonly EmptyProject[] | null>(null);
   const headerFocusRef = useRef<(() => void) | null>(null);
   const filtering = isSidebarFilterActive(filter);
   const handleChangeFilter = useCallback((next: SidebarFilter) => runTransition(() => setFilter(next)), []);
@@ -539,6 +542,11 @@ export function NestedSidebar(
     const projects = withoutTopPins(filteredTree.blocks, movedPins);
     return projects.filter((block, i) => block.roots.length || !filteredTree.blocks[i]!.roots.length);
   }, [filtering, filteredTree.blocks, movedPins]);
+  // Wait for manual hides, project pins and General before treating any visible header as disposable.
+  const checkingProjects = !focused && order.ready && savedCollapse.ready && (viewPage === "view" || !!reviewProjects);
+  const emptyProjectScope = useMemo(() => checkingProjects && local && ownHost && onlineHostsSet.has(ownHost)
+    ? { ownHost, blocks: projectScope, aliases: projectAlias, chatProjects: chatKeys, pinnedProjects: pinnedProjectRoots }
+    : undefined, [checkingProjects, local, ownHost, onlineHostsSet, projectScope, projectAlias, chatKeys, pinnedProjectRoots]);
   const projectMarks = useMemo(
     () => projectActivity(projectScope, visibleWorkspaceStatus),
     [projectScope, visibleWorkspaceStatus],
@@ -1176,6 +1184,8 @@ export function NestedSidebar(
           hasProjects={foldableProjects.size > 0}
           allProjectsCollapsed={allProjectsCollapsed}
           onToggleAllProjects={handleToggleAllProjects}
+          emptyProjectScope={emptyProjectScope}
+          onReviewProjects={setReviewProjects}
           onOpenSettings={openSettings ? handleOpenSettings : undefined}
           availableProviders={searchIndex.availableProviders}
           hosts={headerHosts}
@@ -1270,6 +1280,9 @@ export function NestedSidebar(
       <ClosedArchive request={closedRequest} onClose={cancelClosedArchive} agentRefs={agentRefs} p={p} />
     ) : null}
     <ArchiveRecovery navigation={archiveNavigation} p={p} />
+    {reviewProjects ? (
+      <EmptyProjectsModal reviewed={reviewProjects} scope={emptyProjectScope} p={p} onClose={() => setReviewProjects(null)} />
+    ) : null}
     {batch.archiveOpen ? (
       <BatchArchiveModal
         open={batch.archiveOpen}

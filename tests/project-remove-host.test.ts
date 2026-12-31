@@ -10,8 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { getProjectOrder, MAX_SAVED_NODE_GROUPS, saveNodeOrders, setNodeOrder, setProjectOrder } from "../shared/project-order.ts";
-import { deleteProject, hiddenProjectKey, hideProject, removeProject, unhideProject } from "../shared/project-rpc.ts";
+import { getProjectOrder, MAX_SAVED_NODE_GROUPS, projectOrderKey, saveNodeOrders, setNodeOrder, setProjectOrder } from "../shared/project-order.ts";
+import { deleteEmptyProjects, deleteProject, hiddenProjectKey, hideProject, removeProject, unhideProject } from "../shared/project-rpc.ts";
 import { clearOwnHostId } from "../server/core/host-id.ts";
 import { createLocalDaemonPool, type LocalDaemon } from "../server/core/local-daemon.ts";
 
@@ -28,6 +28,7 @@ describe("project hide / unhide / remove", () => {
   let daemonServerId = "srv_a";
   let removedIds: string[] = [];
   let daemonRemovedWorkspaces: string[] = [];
+  let onRemove: ((projectId: string) => void) | undefined;
   let touched: string[] = [];
 
   /** A context whose Paseo API must never be used: any access is recorded and fails. */
@@ -61,6 +62,7 @@ describe("project hide / unhide / remove", () => {
       updateAgent: async () => {},
       removeProject: async (projectId: string) => {
         removedIds.push(projectId);
+        onRemove?.(projectId);
         return { removedWorkspaceIds: daemonRemovedWorkspaces };
       },
     }));
@@ -76,6 +78,7 @@ describe("project hide / unhide / remove", () => {
     daemonServerId = "srv_a";
     removedIds = [];
     daemonRemovedWorkspaces = [];
+    onRemove = undefined;
     clearOwnHostId();
     rmSync(join(home, "server-id"), { force: true });
     rmSync(join(home, "tree-sidebar"), { recursive: true, force: true });
@@ -297,6 +300,69 @@ describe("project hide / unhide / remove", () => {
   describe("project.delete removes the project from Paseo, on this host only", () => {
     /** A daemon that names itself through paseo.hosts, as Paseo does. */
     const self = (serverId: string) => ({ paseo: { hosts: { list: async () => ({ self: { serverId } }) } } });
+
+    test("bulk cleanup reads every page, protects late owners and continues after a failed deletion without writing order", async () => {
+      const { CHAT_DIR } = await import("../server/chat.ts");
+      const hostId = "srv_a";
+      const ids = ["visible", "hidden", "pinned", "chat", "gone", "changed", "bg", "archiving", "late", "bad", "last"];
+      const projects = ids.map(projectId => ({ projectId, rootPath: projectId === "chat" ? CHAT_DIR : join(home, projectId) }));
+      const input = deleteEmptyProjects.input.parse({ hostId, projects: [...projects, projects[0]] });
+      await assert.rejects(call(deleteEmptyProjects, { ...input, hostId: "remote" }, self(hostId)), /own host/);
+      await hide({ hostId, projectId: "hidden" });
+      await call(setProjectOrder, { order: ["offline", "visible"] });
+      const saved = onDisk();
+      writeFileSync(join(home, "tree-sidebar", "sidebar-state.json"), JSON.stringify({
+        pinnedProjects: [projectOrderKey(hostId, join(home, "pinned"))],
+      }));
+      const pages: (string | undefined)[] = [];
+      let released = false;
+      let update: (event: unknown) => void;
+      const context = { paseo: {
+        ...self(hostId).paseo,
+        projects: { list: async () => ({
+          projects: projects.filter(p => p.projectId !== "gone").map(({ projectId, rootPath }) =>
+            ({ projectId, projectRootPath: projectId === "changed" ? "/different" : rootPath })),
+        }) },
+        workspaces: { list: async ({ page, includeBackground }: { page: { cursor?: string }; includeBackground: boolean }) => {
+          assert.equal(includeBackground, true);
+          pages.push(page.cursor);
+          if (page.cursor) return { entries: [{ projectId: "archiving", archivingAt: "now" }], pageInfo: { hasMore: false } };
+          return {
+            entries: [{ projectId: "bg", background: true }], pageInfo: { hasMore: true, nextCursor: "second" },
+            subscription: {
+              subscribe(observer: { update(event: unknown): void }) { update = observer.update; },
+              async release() { released = true; },
+            },
+          };
+        } },
+      } };
+      onRemove = key => {
+        if (key === "visible") update({ type: "workspace_update", payload: { kind: "upsert", workspace: { projectId: "late" } } });
+        if (key === "bad") throw new Error("denied");
+      };
+      const result = deleteEmptyProjects.output.parse(await call(deleteEmptyProjects, input, context));
+      assert.deepEqual(result, { removed: 2, failures: [{ projectId: "bad", message: "denied" }], hiddenProjects: saved.hiddenProjects });
+      assert.deepEqual(removedIds, ["visible", "bad", "last"]);
+      assert.deepEqual(pages, [undefined, "second"]);
+      assert.ok(released);
+      assert.deepEqual(onDisk(), saved);
+    });
+
+    test("incomplete workspace pages abort cleanup and release the subscription", async () => {
+      let released = false;
+      await assert.rejects(call(deleteEmptyProjects, { hostId: "srv_a", projects: [{ projectId: "p", rootPath: home }] }, {
+        paseo: {
+          ...self("srv_a").paseo,
+          projects: { list: async () => ({ projects: [{ projectId: "p", projectRootPath: home }] }) },
+          workspaces: { list: async () => ({
+            entries: [], pageInfo: { hasMore: true, nextCursor: null },
+            subscription: { subscribe() {}, async release() { released = true; } },
+          }) },
+        },
+      }), /Incomplete workspace list/);
+      assert.ok(released);
+      assert.deepEqual(removedIds, []);
+    });
 
     test("a project on another host is refused before any daemon call runs", async () => {
       await assert.rejects(call(deleteProject, { projectId: "p1", hostId: "srv_other" }, self("srv_a")), /own host/);

@@ -240,6 +240,7 @@ export function useSidebarSettingsValues(): {
 }
 
 export interface SidebarCollapseController {
+  readonly ready: boolean;
   readonly state: SidebarCollapseState;
   isProjectOpen(projectStableKey: string): boolean;
   isNodeOpen(nodeKey: string, hasChildren: boolean): boolean;
@@ -452,9 +453,9 @@ export function useSidebarCollapse(defaultCollapseSubagents: boolean, agentWorks
   );
 
   return useMemo(
-    () => ({ state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
+    () => ({ ready: query.isSuccess, state: current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
       isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder, setPinGroups }),
-    [current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
+    [query.isSuccess, current, isProjectOpen, isNodeOpen, toggleProject, setProjectsCollapsed, toggleNode, setNodeOpen, isGroupOpen, toggleGroup, setPins, setMainChat, movePin, editPinGroups,
       isProjectPinned, toggleProjectPin, moveProjectPin, setProjectPins, toggleHostPin, moveHostPin, setHostPins, setLevelPins, setTopPinOrder, setPinGroups],
   );
 }
